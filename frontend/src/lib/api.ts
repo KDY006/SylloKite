@@ -1,7 +1,29 @@
 import type { ChatResponse, DocumentMeta, StudyPack } from "./types";
+import type { messages } from "./messages";
+import type { Locale } from "./preferences";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const BYOK_STORAGE_KEY = "syllokite_byok_gemini_key";
+
+type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed"
+  | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError";
+export type ErrorMessage = ErrorFallback | { code: string; fallback: ErrorFallback };
+
+class ApiError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+export function getApiError(error: unknown, fallback: ErrorFallback): ErrorMessage {
+  return error instanceof ApiError && error.code ? { code: error.code, fallback } : fallback;
+}
+
+export function getErrorText(error: ErrorMessage, t: (typeof messages)[Locale]): string {
+  if (typeof error === "string") return t[error];
+  if (Object.hasOwn(t.errors, error.code)) return t.errors[error.code as keyof typeof t.errors];
+  return t[error.fallback];
+}
 
 export function getApiBaseUrl(): string {
   return API_BASE.replace(/\/+$/, "");
@@ -34,13 +56,15 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let code: string | undefined;
     try {
       const body = await res.json();
       if (typeof body?.detail === "string") message = body.detail;
+      if (typeof body?.code === "string") code = body.code;
     } catch {
       // ignore non-json error body
     }
-    throw new Error(message);
+    throw new ApiError(message, code);
   }
   return res.json() as Promise<T>;
 }
@@ -86,11 +110,12 @@ export function getDocumentPdfUrl(id: string): string {
 export async function sendChat(
   documentId: string,
   question: string,
-  mode: "direct" | "socratic"
+  mode: "direct" | "socratic",
+  locale: Locale = "en"
 ): Promise<ChatResponse> {
   const res = await fetch(`${getApiBaseUrl()}/api/chat`, {
     method: "POST",
-    headers: buildHeaders({ "Content-Type": "application/json" }),
+    headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
     body: JSON.stringify({ document_id: documentId, question, mode }),
   });
   return handleJson(res);
@@ -101,10 +126,10 @@ export async function generateStudyPack(params: {
   start_page: number;
   end_page: number;
   regenerate?: boolean;
-}): Promise<StudyPack> {
+}, locale: Locale = "en"): Promise<StudyPack> {
   const res = await fetch(`${getApiBaseUrl()}/api/study-packs/generate`, {
     method: "POST",
-    headers: buildHeaders({ "Content-Type": "application/json" }),
+    headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
     body: JSON.stringify(params),
   });
   return handleJson(res);

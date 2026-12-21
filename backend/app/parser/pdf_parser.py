@@ -31,10 +31,11 @@ class ParsedDocument:
 
 
 class PdfValidationError(ValueError):
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, code: str) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.code = code
 
 
 def normalize_search_text(text: str) -> str:
@@ -91,27 +92,27 @@ def parse_pdf_bytes(
 ) -> ParsedDocument:
     """Validate and parse PDF locally with PyMuPDF (0 AI API calls)."""
     if not data:
-        raise PdfValidationError(400, "Uploaded file is empty.")
+        raise PdfValidationError(400, "Uploaded file is empty.", "empty_pdf")
     if len(data) > max_bytes:
-        raise PdfValidationError(413, f"File exceeds the {max_bytes // (1024 * 1024)} MB limit.")
+        raise PdfValidationError(413, f"File exceeds the {max_bytes // (1024 * 1024)} MB limit.", "pdf_size_limit")
     if not data.lstrip().startswith(b"%PDF"):
-        raise PdfValidationError(422, "Only valid PDF files are supported.")
+        raise PdfValidationError(422, "Only valid PDF files are supported.", "invalid_pdf")
 
     sha256 = hashlib.sha256(data).hexdigest()
 
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:
-        raise PdfValidationError(422, "Password-protected or corrupted PDFs are not supported.") from exc
+        raise PdfValidationError(422, "Password-protected or corrupted PDFs are not supported.", "unreadable_pdf") from exc
 
     try:
         if doc.is_encrypted or doc.needs_pass:
-            raise PdfValidationError(422, "Password-protected or corrupted PDFs are not supported.")
+            raise PdfValidationError(422, "Password-protected or corrupted PDFs are not supported.", "unreadable_pdf")
         page_count = doc.page_count
         if page_count < 1:
-            raise PdfValidationError(422, "PDF contains no readable pages.")
+            raise PdfValidationError(422, "PDF contains no readable pages.", "no_pdf_pages")
         if page_count > max_pages:
-            raise PdfValidationError(422, f"Document exceeds the {max_pages}-page limit.")
+            raise PdfValidationError(422, f"Document exceeds the {max_pages}-page limit.", "pdf_page_limit")
 
         raw_title = (doc.metadata or {}).get("title") or ""
         title = raw_title.strip() or filename.rsplit(".", 1)[0].strip() or "Untitled Lecture"

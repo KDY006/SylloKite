@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react";
+import { usePreferences } from "@/components/Preferences";
 import type { Citation } from "@/lib/types";
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
@@ -23,6 +24,7 @@ export function PdfViewer({
   singlePageOnly = false,
   onPageChange,
 }: PdfViewerProps) {
+  const { t } = usePreferences();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const firstHighlightRef = useRef<HTMLDivElement | null>(null);
 
@@ -79,27 +81,27 @@ export function PdfViewer({
     : Array.from({ length: numPages }, (_, i) => i + 1);
 
   return (
-    <div className="flex h-full flex-col bg-slate-100">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs">
+    <div className="flex h-full flex-col bg-inset">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 text-xs">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => jumpToPage(currentPage - 1)}
             disabled={currentPage <= 1}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-            aria-label="Previous page"
+            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas disabled:opacity-40"
+            aria-label={t.previousPage}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[82px] text-center font-medium text-slate-700">
-            Page {currentPage} / {numPages || "–"}
+          <span className="min-w-[82px] text-center font-medium text-muted">
+            {t.pageNumber(currentPage)} / {numPages || "–"}
           </span>
           <button
             type="button"
             onClick={() => jumpToPage(currentPage + 1)}
             disabled={!numPages || currentPage >= numPages}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-            aria-label="Next page"
+            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas disabled:opacity-40"
+            aria-label={t.nextPage}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -109,17 +111,17 @@ export function PdfViewer({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-            aria-label="Zoom out"
+            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas"
+            aria-label={t.zoomOut}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-11 text-center font-medium text-slate-600">{Math.round(zoom * 100)}%</span>
+          <span className="w-11 text-center font-medium text-muted">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
-            aria-label="Zoom in"
+            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas"
+            aria-label={t.zoomIn}
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -127,19 +129,13 @@ export function PdfViewer({
       </div>
 
       {activeCitation && (
-        <div className="border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+        <div className="border-b border-warning-line bg-warning-soft px-3 py-1.5 text-xs text-warning">
           <span className="font-semibold">
-            {activeCitation.match_level === "exact"
-              ? `Highlighted on p. ${activeCitation.page}:`
-              : activeCitation.match_level === "block"
-                ? `Closest matching passage on p. ${activeCitation.page}:`
-                : `Visual / Page Reference · p. ${activeCitation.page}:`}
+            {t.citationLabel(activeCitation.match_level, activeCitation.page)}
           </span>{" "}
           {activeCitation.quote ? (
             <span className="italic">&ldquo;{activeCitation.quote}&rdquo;</span>
-          ) : (
-            <span>Slide graphic highlighted</span>
-          )}
+          ) : null}
         </div>
       )}
 
@@ -148,13 +144,13 @@ export function PdfViewer({
           file={pdfUrl}
           onLoadSuccess={({ numPages: total }) => setNumPages(total)}
           loading={
-            <div className="flex h-64 items-center justify-center text-sm text-slate-500">
-              Loading PDF document...
+            <div className="flex h-64 items-center justify-center text-sm text-subtle">
+              {t.pdfLoading}
             </div>
           }
           error={
-            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
-              Unable to load PDF preview. Please ensure the backend server is running.
+            <div className="rounded-xl border border-danger-line bg-danger-soft p-4 text-sm text-danger">
+              {t.pdfLoadError}
             </div>
           }
         >
@@ -165,11 +161,13 @@ export function PdfViewer({
                 <div
                   key={pageNum}
                   data-page-number={pageNum}
-                  className="relative overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200"
+                  className="relative overflow-hidden rounded-lg bg-pdf shadow-sm ring-1 ring-line"
                 >
                   <Page
                     pageNumber={pageNum}
                     width={Math.floor(containerWidth * zoom)}
+                    loading={t.pdfLoading}
+                    error={t.pdfPageError}
                     renderAnnotationLayer={true}
                     renderTextLayer={true}
                   />
@@ -200,8 +198,8 @@ export function PdfViewer({
                   {/* Tier 3: Page-level spotlight pulse for visual/unmatched slides */}
                   {isCitedPage && activeCitation.match_level === "page" && (
                     <div className="syllokite-page-pulse pointer-events-none absolute inset-0 z-20 rounded-sm">
-                      <span className="absolute right-3 top-3 rounded-full bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white shadow">
-                        Referenced · p. {pageNum}
+                      <span className="absolute right-3 top-3 rounded-full bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white shadow">
+                        {t.pageCitation(pageNum)}
                       </span>
                     </div>
                   )}

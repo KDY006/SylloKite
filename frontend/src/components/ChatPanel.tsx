@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { GraduationCap, Send, Sparkles } from "lucide-react";
-import { sendChat } from "@/lib/api";
+import { usePreferences } from "@/components/Preferences";
+import { getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
 import type { Citation } from "@/lib/types";
 
 interface ChatMessage {
@@ -16,15 +17,17 @@ interface ChatMessage {
 interface ChatPanelProps {
   documentId: string;
   documentTitle: string;
+  isSample: boolean;
   onSelectCitation: (citation: Citation) => void;
 }
 
-export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatPanelProps) {
+export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitation }: ChatPanelProps) {
+  const { locale, t } = usePreferences();
   const storageKey = `syllokite_chat_${documentId}`;
   const [mode, setMode] = useState<"direct" | "socratic">("direct");
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorMessage | "">("");
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -59,7 +62,7 @@ export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatP
     setLoading(true);
 
     try {
-      const res = await sendChat(documentId, trimmed, mode);
+      const res = await sendChat(documentId, trimmed, mode, locale);
       const assistantMsg: ChatMessage = {
         id: `a-${Date.now()}`,
         role: "assistant",
@@ -72,68 +75,67 @@ export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatP
         onSelectCitation(res.citations[0]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to get answer.");
+      setError(getApiError(err, "chatError"));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex h-full flex-col bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5">
-        <div className="text-xs font-medium text-slate-600">
-          Tutor Mode:{" "}
-          <span className="text-slate-900">
-            {mode === "direct" ? "Direct Answer" : "Socratic Hint"}
+    <div className="flex h-full flex-col bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+        <div className="text-xs font-medium text-muted">
+          {t.tutorMode} ?{" "}
+          <span className="text-ink">
+            {mode === "direct" ? t.directAnswer : t.guidedHint}
           </span>
         </div>
 
-        <div className="inline-flex rounded-xl bg-slate-100 p-0.5 text-xs">
+        <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs">
           <button
             type="button"
             onClick={() => setMode("direct")}
             className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "direct" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+              mode === "direct" ? "bg-surface text-accent shadow-xs" : "text-muted"
             }`}
           >
             <Sparkles className="h-3 w-3" />
-            Direct
+            {t.direct}
           </button>
           <button
             type="button"
             onClick={() => setMode("socratic")}
             className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "socratic" ? "bg-white text-amber-700 shadow-xs" : "text-slate-600"
+              mode === "socratic" ? "bg-surface text-warning shadow-xs" : "text-muted"
             }`}
           >
             <GraduationCap className="h-3 w-3" />
-            Socratic
+            {t.guided}
           </button>
         </div>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
-            <p className="font-medium text-slate-800">Ask anything about {documentTitle}</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Answers include clickable page citations like <code>[p. 1]</code> that highlight the exact source passage on the PDF viewer.
+          <div className="rounded-2xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
+            <p className="font-medium text-ink">{t.askAbout(documentTitle)}</p>
+            <p className="mt-1 text-xs text-subtle">
+              {t.chatIntro}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {[
-                "What does gradient descent update?",
-                "What happens if learning rate is too large?",
-              ].map((sampleQ) => (
-                <button
-                  key={sampleQ}
-                  type="button"
-                  onClick={() => setInput(sampleQ)}
-                  className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
-                >
-                  {sampleQ}
-                </button>
-              ))}
-            </div>
+            {isSample && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {t.sampleQuestions.map((sampleQ) => (
+                  <button
+                    key={sampleQ}
+                    type="button"
+                    onClick={() => setInput(sampleQ)}
+                    className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-muted hover:border-accent hover:text-accent"
+                  >
+                    {sampleQ}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -146,21 +148,21 @@ export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatP
               className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                 msg.role === "user"
                   ? "bg-indigo-600 text-white"
-                  : "border border-slate-200 bg-slate-50 text-slate-800"
+                  : "border border-line bg-canvas text-ink"
               }`}
             >
               <p className="whitespace-pre-wrap">{msg.content}</p>
               {msg.citations && msg.citations.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-200/80 pt-2">
+                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-line/80 pt-2">
                   {msg.citations.map((cit) => (
                     <button
                       key={cit.id}
                       type="button"
                       onClick={() => onSelectCitation(cit)}
-                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-200"
-                      title={cit.quote || "Jump to cited slide"}
+                      className="inline-flex items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 text-xs font-semibold text-warning ring-1 ring-warning-line hover:bg-warning-soft"
+                      title={cit.quote || t.jumpToSource}
                     >
-                      [p. {cit.page}]
+                      {t.pageCitation(cit.page)}
                     </button>
                   ))}
                 </div>
@@ -170,23 +172,24 @@ export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatP
         ))}
 
         {loading && (
-          <div className="text-xs font-medium text-slate-500">Searching pages and locating highlights...</div>
+          <div className="text-xs font-medium text-subtle">{t.chatLoading}</div>
         )}
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            {error}
+          <div className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
+            {getErrorText(error, t)}
           </div>
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="border-t border-slate-200 p-3">
+      <form onSubmit={handleSubmit} className="border-t border-line p-3">
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a question (English or Vietnamese)..."
-            className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            aria-label={t.questionPlaceholder}
+            placeholder={t.questionPlaceholder}
+            className="flex-1 rounded-xl border border-line-strong px-3.5 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
           />
           <button
             type="submit"
@@ -194,7 +197,7 @@ export function ChatPanel({ documentId, documentTitle, onSelectCitation }: ChatP
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
-            Ask
+            {t.ask}
           </button>
         </div>
       </form>

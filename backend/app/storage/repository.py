@@ -47,6 +47,7 @@ class StoredStudyPack:
     edit_token: str
     view_count: int
     created_at: str
+    locale: str = "en"
 
 
 @dataclass
@@ -273,12 +274,15 @@ class WalkingSkeletonRepository:
             pack.view_count += 1
         return pack
 
-    def find_pack_by_range(self, document_id: str, start_page: int, end_page: int) -> StoredStudyPack | None:
+    def find_pack_by_range(
+        self, document_id: str, start_page: int, end_page: int, locale: str = "en"
+    ) -> StoredStudyPack | None:
         for pack in self.study_packs.values():
             if (
                 pack.document_id == document_id
                 and pack.start_page == start_page
                 and pack.end_page == end_page
+                and (pack.locale == locale or pack.id == SAMPLE_PACK_ID)
             ):
                 return pack
         return None
@@ -292,6 +296,7 @@ class WalkingSkeletonRepository:
         summary_md: str,
         flashcards: list[dict[str, Any]],
         quizzes: list[dict[str, Any]],
+        locale: str = "en",
     ) -> StoredStudyPack:
         pack = StoredStudyPack(
             id=str(uuid.uuid4()),
@@ -306,6 +311,7 @@ class WalkingSkeletonRepository:
             edit_token=secrets.token_urlsafe(32),
             view_count=0,
             created_at=self._now_iso(),
+            locale=locale,
         )
         self.study_packs[pack.id] = pack
         return pack

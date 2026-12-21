@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Literal
 
-from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
@@ -13,7 +14,32 @@ from app.core.rate_limit import get_trusted_client_ip, has_byok_key
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import PdfValidationError, normalize_search_text, parse_pdf_bytes
 from app.retrieval.highlighter import locate_citation
-from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, WalkingSkeletonRepository
+from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack, WalkingSkeletonRepository
+from app.study_tools.localization import VIETNAMESE_SAMPLE_QUERIES, study_language, vietnamese_sample_content
+
+
+class ApiProblem(HTTPException):
+    def __init__(self, status_code: int, detail: str, code: str) -> None:
+        super().__init__(status_code, detail)
+        self.code = code
+
+
+def pack_content(pack: StoredStudyPack, locale: str) -> dict:
+    content = {
+        "title": pack.title,
+        "summary_md": pack.summary_md,
+        "flashcards": pack.flashcards,
+        "quizzes": pack.quizzes,
+    }
+    if pack.id == SAMPLE_PACK_ID and locale == "vi":
+        content = vietnamese_sample_content(pack.flashcards, pack.quizzes)
+    return {
+        **content,
+        "id": pack.id,
+        "document_id": pack.document_id,
+        "start_page": pack.start_page,
+        "end_page": pack.end_page,
+    }
 
 
 @lru_cache
@@ -57,6 +83,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(ApiProblem)
+    async def handle_api_problem(_request: Request, error: ApiProblem) -> JSONResponse:
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": error.detail, "code": error.code},
+        )
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "service": "syllokite-api", "stage": "walking-skeleton"}
@@ -76,7 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 max_pages=cfg.max_pages,
             )
         except PdfValidationError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+            raise ApiProblem(exc.status_code, exc.message, exc.code) from exc
 
         repo = get_repository()
         doc, cached = repo.save_uploaded_document(parsed, raw)
@@ -95,7 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         repo = get_repository()
         doc = repo.get_document(document_id)
         if not doc:
-            raise HTTPException(status_code=404, detail="Document not found.")
+            raise ApiProblem(404, "Document not found.", "document_not_found")
         return {
             "id": doc.id,
             "title": doc.title,
@@ -161,25 +194,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/chat")
-    def chat_with_document(body: ChatRequest, request: Request) -> dict:
+    def chat_with_document(
+        body: ChatRequest, request: Request, accept_language: str = Header(default="en")
+    ) -> dict:
         repo = get_repository()
         doc = repo.get_document(body.document_id)
         pdf_path = repo.get_pdf_path(body.document_id)
         if not doc or not pdf_path:
-            raise HTTPException(status_code=404, detail="Document not found.")
+            raise ApiProblem(404, "Document not found.", "document_not_found")
 
         _ = get_trusted_client_ip(request, cfg.trusted_proxy_count)
         _ = has_byok_key(request)
 
-        # Stage 1 walking skeleton: deterministic page-ranked excerpt retrieval + real 3-tier BBox highlighter
-        q_terms = {t for t in normalize_search_text(body.question).split() if len(t) >= 2}
+        language = study_language(accept_language)
+        normalized_question = normalize_search_text(body.question)
+        if doc.is_sample:
+            normalized_question = VIETNAMESE_SAMPLE_QUERIES.get(
+                normalized_question.rstrip("?!."), normalized_question
+            )
+        q_terms = set(re.findall(r"\w{2,}", normalized_question))
         scored: list[tuple[int, dict]] = []
         for chunk in doc.chunks:
-            text_terms = set(chunk["search_text"].split())
+            text_terms = set(re.findall(r"\w{2,}", chunk["search_text"]))
             score = len(q_terms & text_terms)
             scored.append((score, chunk))
         scored.sort(key=lambda item: item[0], reverse=True)
-        top_score, top_chunk = scored[0] if scored else (0, {"page_number": 1, "content": "", "has_visual": False})
+        if not scored or scored[0][0] == 0:
+            return {
+                "answer": language.no_match.format(title=doc.title),
+                "mode": body.mode,
+                "citations": [],
+            }
+        _, top_chunk = scored[0]
 
         # Extract a clean 6-12 word quote for Click-to-Highlight verification
         words = " ".join((top_chunk.get("content") or "").split()).split()
@@ -192,24 +238,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             has_visual=bool(top_chunk.get("has_visual", False)),
         )
 
-        if top_score == 0 and not words:
-            answer = (
-                f"I could not find matching text in **{doc.title}**. "
-                f"See slide `[p. {top_chunk['page_number']}]` or run Analyze Slide for visual diagrams."
-            )
-        elif body.mode == "socratic":
-            answer = (
-                f"Let's reason through this step by step! Look closely at `[p. {top_chunk['page_number']}]` "
-                f"where the lecture mentions: *\"{quote}\"*. "
-                "How do you think this mechanism affects convergence when the step size changes?"
-            )
+        page_ref = f"[{language.citation_prefix} {top_chunk['page_number']}]"
+        if body.mode == "socratic":
+            answer = language.socratic_reply.format(citation=page_ref, quote=quote)
         else:
-            excerpt = " ".join(words[:32])
-            answer = (
-                f"Based on **{doc.title}** `[p. {top_chunk['page_number']}]`: {excerpt}"
-                f"{'...' if len(words) > 32 else ''}\n\n"
-                "*(Walking Skeleton local retrieval — Gemini LLM synthesis connects in Stage 2.)*"
-            )
+            excerpt = " ".join(words[:32]) + ("…" if len(words) > 32 else "")
+            answer = language.direct_reply.format(title=doc.title, citation=page_ref, excerpt=excerpt)
 
         return {
             "answer": answer,
@@ -218,31 +252,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.post("/api/study-packs/generate")
-    def generate_study_pack(body: GenerateStudyPackRequest) -> dict:
+    def generate_study_pack(
+        body: GenerateStudyPackRequest, accept_language: str = Header(default="en")
+    ) -> dict:
+        language = study_language(accept_language)
         repo = get_repository()
         doc = repo.get_document(body.document_id)
         pdf_path = repo.get_pdf_path(body.document_id)
         if not doc or not pdf_path:
-            raise HTTPException(status_code=404, detail="Document not found.")
+            raise ApiProblem(404, "Document not found.", "document_not_found")
 
         end_page = min(body.end_page, doc.page_count)
         if body.start_page > end_page:
-            raise HTTPException(status_code=400, detail="start_page cannot exceed end_page.")
+            raise ApiProblem(400, "start_page cannot exceed end_page.", "invalid_page_range")
         if end_page - body.start_page + 1 > 40:
-            raise HTTPException(status_code=400, detail="Each Study Pack is limited to 40 pages max.")
+            raise ApiProblem(400, "Each Study Pack is limited to 40 pages max.", "pack_page_limit")
 
         if not body.regenerate:
-            cached_pack = repo.find_pack_by_range(doc.id, body.start_page, end_page)
+            cached_pack = repo.find_pack_by_range(doc.id, body.start_page, end_page, language.locale)
             if cached_pack:
                 return {
-                    "id": cached_pack.id,
-                    "document_id": cached_pack.document_id,
-                    "title": cached_pack.title,
-                    "start_page": cached_pack.start_page,
-                    "end_page": cached_pack.end_page,
-                    "summary_md": cached_pack.summary_md,
-                    "flashcards": cached_pack.flashcards,
-                    "quizzes": cached_pack.quizzes,
+                    **pack_content(cached_pack, language.locale),
                     "share_url": f"/pack/{cached_pack.id}",
                     "cached": True,
                 }
@@ -257,77 +287,69 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             words = " ".join(ch["content"].split()).split()
             snippet = " ".join(words[: min(10, len(words))])
             cit = locate_citation(pdf_path, ch["page_number"], snippet, citation_id=f"fc_{idx + 1}")
-            bullets.append(f"- **Page {ch['page_number']}:** {' '.join(words[:24])}...")
+            page = ch["page_number"]
+            excerpt = " ".join(words[:24]) + ("…" if len(words) > 24 else "")
+            bullets.append(f"- **{language.page.format(page=page)}:** {excerpt}")
             flashcards.append(
                 {
-                    "q": f"What key concept is introduced on page {ch['page_number']}?",
+                    "q": language.flashcard_question.format(page=page),
                     "a": " ".join(words[:22]) + ("..." if len(words) > 22 else ""),
                     "page": ch["page_number"],
                     "citation": cit,
                 }
             )
 
-        summary_md = f"## Summary ({body.start_page}–{end_page})\n\n" + (
-            "\n".join(bullets) if bullets else "No extractable text found in this page range."
+        summary_md = f"## {language.summary} ({body.start_page}–{end_page})\n\n" + (
+            "\n".join(bullets) if bullets else language.no_text
         )
-        quizzes = (
-            [
+        quizzes = []
+        if flashcards:
+            first_card = flashcards[0]
+            page = first_card["page"]
+            other_page = page + 1 if page < doc.page_count else page - 1
+            options = [language.page.format(page=page)]
+            if other_page > 0:
+                options.append(language.page.format(page=other_page))
+            options.extend([language.appendix_only, language.not_covered])
+            quizzes.append(
                 {
-                    "question": f"Which page introduces: \"{flashcards[0]['citation']['quote']}\"?",
-                    "options": [
-                        f"Page {flashcards[0]['page']}",
-                        f"Page {min(doc.page_count, flashcards[0]['page'] + 1)}",
-                        "Appendix only",
-                        "Not covered in this range",
-                    ],
+                    "question": language.quiz_question.format(quote=first_card["citation"]["quote"]),
+                    "options": options,
                     "answer_idx": 0,
-                    "explanation": f"Directly referenced on page {flashcards[0]['page']}.",
-                    "page": flashcards[0]["page"],
-                    "citation": flashcards[0]["citation"],
+                    "explanation": language.explanation.format(page=page),
+                    "page": page,
+                    "citation": first_card["citation"],
                 }
-            ]
-            if flashcards
-            else []
-        )
+            )
 
         pack = repo.create_study_pack(
             document_id=doc.id,
-            title=(body.title or f"{doc.title} (pp. {body.start_page}–{end_page})"),
+            title=(body.title or f"{doc.title} ({language.citation_prefix} {body.start_page}–{end_page})"),
             start_page=body.start_page,
             end_page=end_page,
             summary_md=summary_md,
             flashcards=flashcards,
             quizzes=quizzes,
+            locale=language.locale,
         )
         return {
-            "id": pack.id,
-            "document_id": pack.document_id,
-            "title": pack.title,
-            "start_page": pack.start_page,
-            "end_page": pack.end_page,
-            "summary_md": pack.summary_md,
-            "flashcards": pack.flashcards,
-            "quizzes": pack.quizzes,
+            **pack_content(pack, language.locale),
             "edit_token": pack.edit_token,
             "share_url": f"/pack/{pack.id}",
             "cached": False,
         }
 
     @app.get("/api/study-packs/{pack_id}")
-    def get_study_pack(pack_id: str) -> dict:
+    def get_study_pack(
+        pack_id: str, response: Response, accept_language: str = Header(default="en")
+    ) -> dict:
         repo = get_repository()
         pack = repo.get_study_pack(pack_id, increment_view=True)
         if not pack:
-            raise HTTPException(status_code=404, detail="Study pack not found.")
+            raise ApiProblem(404, "Study pack not found.", "pack_not_found")
+        response.headers["Vary"] = "Accept-Language"
         return {
-            "id": pack.id,
-            "document_id": pack.document_id,
-            "title": pack.title,
-            "start_page": pack.start_page,
-            "end_page": pack.end_page,
-            "summary_md": pack.summary_md,
-            "flashcards": pack.flashcards,
-            "quizzes": pack.quizzes,
+            **pack_content(pack, study_language(accept_language).locale),
             "view_count": pack.view_count,
             "created_at": pack.created_at,
         }
@@ -340,9 +362,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         repo = get_repository()
         result = repo.delete_study_pack(pack_id, x_edit_token)
         if result is None:
-            raise HTTPException(status_code=404, detail="Study pack not found.")
+            raise ApiProblem(404, "Study pack not found.", "pack_not_found")
         if result is False:
-            raise HTTPException(status_code=403, detail="Invalid or missing X-Edit-Token.")
+            raise ApiProblem(403, "Invalid or missing X-Edit-Token.", "invalid_edit_token")
         return {"deleted": True, "id": pack_id}
 
     return app

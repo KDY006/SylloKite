@@ -5,10 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BookOpen, Layers, MessageSquare, Settings } from "lucide-react";
+import { PreferenceControls, usePreferences } from "@/components/Preferences";
 import { ByokModal } from "@/components/ByokModal";
 import { ChatPanel } from "@/components/ChatPanel";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
-import { fetchDocument, getDocumentPdfUrl } from "@/lib/api";
+import { fetchDocument, getApiError, getDocumentPdfUrl, getErrorText, type ErrorMessage } from "@/lib/api";
 import type { Citation, DocumentMeta } from "@/lib/types";
 
 const PdfViewer = dynamic(
@@ -17,11 +18,12 @@ const PdfViewer = dynamic(
 );
 
 export default function WorkspacePage() {
+  const { t } = usePreferences();
   const params = useParams<{ id: string }>();
   const documentId = params.id;
 
   const [doc, setDoc] = useState<DocumentMeta | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ErrorMessage | "">("");
   const [rightTab, setRightTab] = useState<"chat" | "study">("chat");
   const [mobileTab, setMobileTab] = useState<"pdf" | "chat" | "study">("chat");
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
@@ -30,7 +32,7 @@ export default function WorkspacePage() {
   useEffect(() => {
     fetchDocument(documentId)
       .then(setDoc)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load document."));
+      .catch((err) => setError(getApiError(err, "workspaceError")));
   }, [documentId]);
 
   const handleSelectCitation = useCallback((citation: Citation) => {
@@ -41,9 +43,10 @@ export default function WorkspacePage() {
   if (error) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
-        <p className="text-sm font-medium text-rose-600">{error}</p>
-        <Link href="/" className="mt-4 text-xs font-semibold text-indigo-600 hover:underline">
-          Back to Home
+        <PreferenceControls />
+        <p className="mt-4 text-sm font-medium text-danger">{getErrorText(error, t)}</p>
+        <Link href="/" className="mt-4 text-xs font-semibold text-accent hover:underline">
+          {t.backHome}
         </Link>
       </div>
     );
@@ -51,8 +54,9 @@ export default function WorkspacePage() {
 
   if (!doc) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
-        Loading workspace...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 text-sm text-subtle">
+        <PreferenceControls />
+        <p role="status">{t.workspaceLoading}</p>
       </div>
     );
   }
@@ -60,49 +64,52 @@ export default function WorkspacePage() {
   const pdfUrl = getDocumentPdfUrl(doc.id);
 
   return (
-    <div className="flex h-screen flex-col bg-slate-100">
-      <header className="no-print flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
+    <div className="flex h-screen flex-col bg-inset">
+      <header className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
         <div className="flex items-center gap-3 overflow-hidden">
           <Link
             href="/"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-muted hover:bg-canvas"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Home
+            {t.home}
           </Link>
           <div className="truncate">
-            <h1 className="truncate text-sm font-bold text-slate-900">{doc.title}</h1>
-            <p className="text-[11px] text-slate-500">
-              {doc.page_count} pages · ~{doc.token_estimate.toLocaleString()} tokens
-              {doc.is_sample ? " · Sample Deck" : ""}
+            <h1 className="truncate text-sm font-bold text-ink">{doc.title}</h1>
+            <p className="text-[11px] text-subtle">
+              {t.pages(doc.page_count)} · {t.tokenCount(doc.token_estimate)}
+              {doc.is_sample ? ` · ${t.sample}` : ""}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <Settings className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">BYOK</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <PreferenceControls />
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label={t.apiSettings}
+            className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t.settings}</span>
+          </button>
+        </div>
       </header>
 
       {doc.is_scanned_like && (
-        <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          This PDF appears to be image/scan-heavy. Extract pages on demand (up to 15 pages per batch)
-          in Stage 2 to enable full text search and Study Packs.
+        <div className="no-print border-b border-warning-line bg-warning-soft px-4 py-2 text-xs text-warning">
+          {t.scannedNotice}
         </div>
       )}
 
       {/* Mobile Tab Switcher */}
-      <div className="no-print grid grid-cols-3 border-b border-slate-200 bg-white text-xs font-medium lg:hidden">
+      <div className="no-print grid grid-cols-3 border-b border-line bg-surface text-xs font-medium lg:hidden">
         <button
           type="button"
           onClick={() => setMobileTab("pdf")}
           className={`flex items-center justify-center gap-1 py-2.5 ${
-            mobileTab === "pdf" ? "border-b-2 border-indigo-600 text-indigo-700" : "text-slate-600"
+            mobileTab === "pdf" ? "border-b-2 border-accent text-accent" : "text-muted"
           }`}
         >
           <BookOpen className="h-3.5 w-3.5" />
@@ -112,28 +119,28 @@ export default function WorkspacePage() {
           type="button"
           onClick={() => setMobileTab("chat")}
           className={`flex items-center justify-center gap-1 py-2.5 ${
-            mobileTab === "chat" ? "border-b-2 border-indigo-600 text-indigo-700" : "text-slate-600"
+            mobileTab === "chat" ? "border-b-2 border-accent text-accent" : "text-muted"
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          Chat
+          {t.chat}
         </button>
         <button
           type="button"
           onClick={() => setMobileTab("study")}
           className={`flex items-center justify-center gap-1 py-2.5 ${
-            mobileTab === "study" ? "border-b-2 border-indigo-600 text-indigo-700" : "text-slate-600"
+            mobileTab === "study" ? "border-b-2 border-accent text-accent" : "text-muted"
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
-          Study
+          {t.study}
         </button>
       </div>
 
       {/* Desktop Split-Screen / Mobile Tab View */}
       <div className="flex flex-1 overflow-hidden">
         <div
-          className={`h-full w-full border-r border-slate-200 lg:block lg:w-1/2 ${
+          className={`h-full w-full border-r border-line lg:block lg:w-1/2 ${
             mobileTab === "pdf" ? "block" : "hidden"
           }`}
         >
@@ -141,53 +148,54 @@ export default function WorkspacePage() {
         </div>
 
         <div
-          className={`flex h-full w-full flex-col bg-white lg:flex lg:w-1/2 ${
+          className={`h-full w-full flex-col bg-surface lg:flex lg:w-1/2 ${
             mobileTab !== "pdf" ? "flex" : "hidden"
           }`}
         >
-          <div className="no-print hidden border-b border-slate-200 px-3 pt-2 lg:flex lg:gap-1">
+          <div className="no-print hidden border-b border-line px-3 pt-2 lg:flex lg:gap-1">
             <button
               type="button"
               onClick={() => setRightTab("chat")}
               className={`inline-flex items-center gap-1.5 rounded-t-xl px-4 py-2 text-xs font-semibold ${
                 rightTab === "chat"
-                  ? "border-b-2 border-indigo-600 text-indigo-700"
-                  : "text-slate-500 hover:text-slate-800"
+                  ? "border-b-2 border-accent text-accent"
+                  : "text-subtle hover:text-ink"
               }`}
             >
               <MessageSquare className="h-3.5 w-3.5" />
-              Cited Q&amp;A
+              {t.citedQa}
             </button>
             <button
               type="button"
               onClick={() => setRightTab("study")}
               className={`inline-flex items-center gap-1.5 rounded-t-xl px-4 py-2 text-xs font-semibold ${
                 rightTab === "study"
-                  ? "border-b-2 border-indigo-600 text-indigo-700"
-                  : "text-slate-500 hover:text-slate-800"
+                  ? "border-b-2 border-accent text-accent"
+                  : "text-subtle hover:text-ink"
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              Study Pack
+              {t.studyPack}
             </button>
           </div>
 
           <div className="flex-1 overflow-hidden">
             <div
-              className={`h-full ${
-                rightTab === "chat" && mobileTab !== "study" ? "block" : "hidden"
-              } ${mobileTab === "chat" ? "lg:block" : ""}`}
+              className={`h-full ${mobileTab === "chat" ? "block" : "hidden"} ${
+                rightTab === "chat" ? "lg:block" : "lg:hidden"
+              }`}
             >
               <ChatPanel
                 documentId={doc.id}
                 documentTitle={doc.title}
+                isSample={doc.is_sample}
                 onSelectCitation={handleSelectCitation}
               />
             </div>
 
             <div
-              className={`h-full ${
-                rightTab === "study" || mobileTab === "study" ? "block" : "hidden"
+              className={`h-full ${mobileTab === "study" ? "block" : "hidden"} ${
+                rightTab === "study" ? "lg:block" : "lg:hidden"
               }`}
             >
               <StudyPackPanel

@@ -1,8 +1,84 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-surface: var(--sk-surface);
+  --color-canvas: var(--sk-canvas);
+  --color-inset: var(--sk-inset);
+  --color-ink: var(--sk-ink);
+  --color-muted: var(--sk-muted);
+  --color-subtle: var(--sk-subtle);
+  --color-line: var(--sk-line);
+  --color-line-strong: var(--sk-line-strong);
+  --color-accent: var(--sk-accent);
+  --color-accent-soft: var(--sk-accent-soft);
+  --color-accent-hover: var(--sk-accent-hover);
+  --color-accent-line: var(--sk-accent-line);
+  --color-success: var(--sk-success);
+  --color-success-soft: var(--sk-success-soft);
+  --color-warning: var(--sk-warning);
+  --color-warning-soft: var(--sk-warning-soft);
+  --color-warning-hover: var(--sk-warning-hover);
+  --color-warning-line: var(--sk-warning-line);
+  --color-danger: var(--sk-danger);
+  --color-danger-soft: var(--sk-danger-soft);
+  --color-danger-line: var(--sk-danger-line);
+  --color-pdf: #fff;
+  --color-scrim: #020617;
+}
+
 @layer base {
+  :root {
+    color-scheme: light;
+    --sk-surface: #fff;
+    --sk-canvas: #f8fafc;
+    --sk-inset: #f1f5f9;
+    --sk-ink: #0f172a;
+    --sk-muted: #475569;
+    --sk-subtle: #526278;
+    --sk-line: #e2e8f0;
+    --sk-line-strong: #94a3b8;
+    --sk-accent: #4338ca;
+    --sk-accent-soft: #eef2ff;
+    --sk-accent-hover: #e0e7ff;
+    --sk-accent-line: #a5b4fc;
+    --sk-success: #065f46;
+    --sk-success-soft: #ecfdf5;
+    --sk-warning: #78350f;
+    --sk-warning-soft: #fffbeb;
+    --sk-warning-hover: #fef3c7;
+    --sk-warning-line: #fcd34d;
+    --sk-danger: #9f1239;
+    --sk-danger-soft: #fff1f2;
+    --sk-danger-line: #fda4af;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --sk-surface: #172033;
+    --sk-canvas: #0f1728;
+    --sk-inset: #202c40;
+    --sk-ink: #f1f5f9;
+    --sk-muted: #c0cde0;
+    --sk-subtle: #a4b3ca;
+    --sk-line: #34445e;
+    --sk-line-strong: #647994;
+    --sk-accent: #b9c4ff;
+    --sk-accent-soft: #253056;
+    --sk-accent-hover: #313d70;
+    --sk-accent-line: #5867a2;
+    --sk-success: #9debc9;
+    --sk-success-soft: #113b32;
+    --sk-warning: #ffdda2;
+    --sk-warning-soft: #382b1c;
+    --sk-warning-hover: #533a20;
+    --sk-warning-line: #8d652c;
+    --sk-danger: #ffc0ca;
+    --sk-danger-soft: #3e2534;
+    --sk-danger-line: #9e5369;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply bg-canvas text-ink antialiased;
   }
 }
 
@@ -33,6 +109,22 @@
 }
 
 @media print {
+  :root[data-theme="dark"] {
+    color-scheme: light;
+  }
+
+  body, body :where(*) {
+    color: #111827 !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    border-color: #d1d5db !important;
+  }
+
+  body {
+    background-color: #fff !important;
+  }
+
   .no-print {
     display: none !important;
   }

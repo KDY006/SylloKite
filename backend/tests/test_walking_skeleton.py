@@ -124,6 +124,45 @@ def test_upload_deduplication_and_validation(tmp_path) -> None:
     assert good_del.status_code == 200
 
 
+def test_vietnamese_study_pack_cache_is_scoped_by_language() -> None:
+    uploaded = client.post(
+        "/api/documents/upload",
+        files={"file": ("language.pdf", _make_pdf_bytes(["Gradient descent updates parameters."]), "application/pdf")},
+    )
+    payload = {"document_id": uploaded.json()["document_id"], "start_page": 1, "end_page": 1}
+    vi = client.post("/api/study-packs/generate", json=payload, headers={"Accept-Language": "vi"})
+    en = client.post("/api/study-packs/generate", json=payload)
+    assert vi.status_code == en.status_code == 200
+    assert vi.json()["id"] != en.json()["id"]
+    assert vi.json()["summary_md"].startswith("## Tóm tắt")
+    assert en.json()["summary_md"].startswith("## Summary")
+    assert vi.json()["flashcards"][0]["a"] == en.json()["flashcards"][0]["a"]
+
+    vi_again = client.post("/api/study-packs/generate", json=payload, headers={"Accept-Language": "vi-VN"})
+    assert vi_again.json()["cached"]
+    assert vi_again.json()["id"] == vi.json()["id"]
+    shared_vi = client.get(f"/api/study-packs/{vi.json()['id']}", headers={"Accept-Language": "en"})
+    assert shared_vi.json()["summary_md"] == vi.json()["summary_md"]
+
+
+def test_vietnamese_sample_keeps_original_citations() -> None:
+    url = f"/api/study-packs/{SAMPLE_PACK_ID}"
+    en = client.get(url).json()
+    vi = client.get(url, headers={"Accept-Language": "vi"}).json()
+    assert vi["summary_md"].startswith("## Nội dung chính")
+    assert vi["flashcards"][0]["citation"] == en["flashcards"][0]["citation"]
+    assert vi["quizzes"][0]["answer_idx"] == en["quizzes"][0]["answer_idx"]
+
+    reply = client.post(
+        "/api/chat",
+        json={"document_id": SAMPLE_DOC_ID, "question": "Hạ gradient cập nhật những gì?"},
+        headers={"Accept-Language": "vi"},
+    ).json()
+    assert reply["answer"].startswith("Trích từ ")
+    assert "[tr. 1]" in reply["answer"]
+    assert reply["citations"][0]["page"] == 1
+
+
 def test_rotated_page_highlight_bounds(tmp_path) -> None:
     doc = pymupdf.open()
     page = doc.new_page(width=595, height=842)
