@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+npm-debug.log*
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+
+# Local cache / OS
+/tmp/
+*.log
+.DS_Store
+Thumbs.db
+frontend/public/pdf.worker.min.mjs
+
+# Local Vietnamese planning & analysis docs (keep public GitHub repo 100% English per Cosmo Hacks rules)
+tổng-hợp-cosmo-hacks-2026---syllokite.md
+đặc-tả-dự-án-syllokite-v1-0-v2-0-roadmap.md
+phân-tích-nghiệp-vụ-hệ-thống-syllokite-v1-0.md
+phân-tích-chức-năng-hệ-thống-syllokite-v1-0.md
+congnghe.md
