@@ -1,12 +1,34 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
+import { Be_Vietnam_Pro, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
 import { PreferencesProvider } from "@/components/Preferences";
+import { AccountProvider } from "@/components/AccountNav";
 import { messages } from "@/lib/messages";
-import { LOCALE_COOKIE, resolveLocale, resolveTheme, THEME_COOKIE } from "@/lib/preferences";
+import { getAccountId, getServerPreferences } from "@/lib/supabase/server";
 import "./globals.css";
 
+const sansFont = Be_Vietnam_Pro({
+  subsets: ["latin", "vietnamese"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-sans-family",
+  display: "swap",
+});
+
+const displayFont = Source_Serif_4({
+  subsets: ["latin", "vietnamese"],
+  weight: ["600", "700"],
+  variable: "--font-display-family",
+  display: "swap",
+});
+
+const monoFont = JetBrains_Mono({
+  subsets: ["latin", "vietnamese"],
+  weight: ["500", "600"],
+  variable: "--font-mono-family",
+  display: "swap",
+});
+
 export async function generateMetadata(): Promise<Metadata> {
-  const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+  const { locale } = await getServerPreferences();
   return { title: messages[locale].metaTitle, description: messages[locale].metaDescription };
 }
 
@@ -15,15 +37,18 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const preferences = await cookies();
-  const locale = resolveLocale(preferences.get(LOCALE_COOKIE)?.value);
-  const theme = resolveTheme(preferences.get(THEME_COOKIE)?.value);
+  const accountId = await getAccountId();
+  const { locale, theme } = await getServerPreferences();
 
   return (
-    <html lang={locale} data-theme={theme}>
-      <body className="min-h-screen">
-        <PreferencesProvider initialLocale={locale} initialTheme={theme}>
-          {children}
+    <html
+      lang={locale}
+      data-theme={theme}
+      className={`${sansFont.variable} ${displayFont.variable} ${monoFont.variable}`}
+    >
+      <body className="min-h-screen font-sans">
+        <PreferencesProvider initialLocale={locale} initialTheme={theme} accountId={accountId}>
+          <AccountProvider accountId={accountId ?? null}>{children}</AccountProvider>
         </PreferencesProvider>
       </body>
     </html>

@@ -19,7 +19,9 @@ class Settings(BaseSettings):
 
     supabase_url: str = ""
     supabase_service_role_key: str = ""
+    supabase_publishable_key: str = ""
     supabase_storage_bucket: str = "syllokite-pdfs"
+    pdf_ticket_secret: str = ""
 
     max_upload_mb: int = 25
     max_pages: int = 150

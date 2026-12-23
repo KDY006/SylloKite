@@ -1,0 +1,181 @@
+from dataclasses import asdict
+from typing import Annotated, Literal
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from supabase_auth.errors import AuthApiError
+
+from app.core.auth import CurrentAccount
+from app.storage.cloud import CloudRepository, cloud_for
+from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack
+
+router = APIRouter(prefix="/api")
+Cloud = Annotated[CloudRepository, Depends(cloud_for)]
+
+
+class ProfileChanges(BaseModel):
+    preferred_locale: Literal["en", "vi"] | None = None
+    preferred_theme: Literal["light", "dark"] | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class CredentialChanges(BaseModel):
+    email: str | None = Field(default=None, min_length=3, max_length=254)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+class MarkCard(BaseModel):
+    status: Literal["review", "mastered"]
+
+
+class QuizAnswers(BaseModel):
+    answers: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=100)
+
+
+class PackVisibility(BaseModel):
+    is_public: bool
+
+
+def check_demo_account(repo: CloudRepository, user_id: str) -> None:
+    if repo.profile(user_id)["is_demo"]:
+        raise HTTPException(403, "Demo accounts cannot change email or password or delete the account.")
+
+
+def pack_for_learning(repo: CloudRepository, request: Request, pack_id: UUID, user_id: str) -> StoredStudyPack:
+    pack = (
+        request.app.state.samples().get_study_pack(SAMPLE_PACK_ID, increment_view=False)
+        if str(pack_id) == SAMPLE_PACK_ID else repo.pack(str(pack_id), user_id)
+    )
+    if pack is None:
+        raise HTTPException(404, "Study pack not found.")
+    return pack
+
+
+@router.get("/me")
+def me(account: CurrentAccount, repo: Cloud) -> dict:
+    return {**repo.profile(account.id), "email": account.email}
+
+
+@router.patch("/me")
+def update_me(body: ProfileChanges, account: CurrentAccount, repo: Cloud) -> dict:
+    changes = body.model_dump(exclude_none=True)
+    return repo.update_profile(account.id, changes) if changes else repo.profile(account.id)
+
+
+@router.patch("/me/credentials")
+def change_credentials(body: CredentialChanges, request: Request, account: CurrentAccount, repo: Cloud) -> dict:
+    check_demo_account(repo, account.id)
+    settings = request.app.state.settings
+    changes = body.model_dump(exclude_none=True)
+    if not changes:
+        raise HTTPException(400, "Provide an email or password.")
+    try:
+        response = httpx.put(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+            headers={
+                "apikey": settings.supabase_publishable_key or settings.supabase_service_role_key,
+                "Authorization": f"Bearer {account.access_token}",
+            },
+            json=changes, timeout=10,
+        )
+    except httpx.RequestError as exc:
+        raise HTTPException(503, "Account settings are temporarily unavailable.") from exc
+    if not response.is_success:
+        raise HTTPException(400, "Supabase did not accept the credential change.")
+    return {"updated": True}
+
+
+@router.delete("/me")
+def delete_me(account: CurrentAccount, repo: Cloud) -> dict:
+    check_demo_account(repo, account.id)
+    # Service-role uploads have no Auth owner. Cascading the metadata deletion queues their cleanup.
+    try:
+        repo.client.auth.admin.delete_user(account.id)
+    except AuthApiError as exc:
+        raise HTTPException(503, "Account deletion could not be completed. Please retry.") from exc
+    repo.clear_pdf_deletions(account.id)
+    return {"deleted": True}
+
+
+@router.get("/documents")
+def list_documents(account: CurrentAccount, repo: Cloud) -> list[dict]:
+    return repo.documents(account.id)
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(document_id: UUID, account: CurrentAccount, repo: Cloud) -> dict:
+    if str(document_id) == SAMPLE_DOC_ID:
+        raise HTTPException(403, "The sample lecture cannot be deleted.")
+    repo.delete_document(str(document_id), account.id)
+    return {"deleted": True}
+
+
+@router.get("/documents/{document_id}/chat")
+def get_document_chat(document_id: UUID, account: CurrentAccount, repo: Cloud) -> list[dict]:
+    if str(document_id) != SAMPLE_DOC_ID and not repo.document(str(document_id), account.id):
+        raise HTTPException(404, "Document not found.")
+    return repo.chat(account.id, str(document_id))
+
+
+@router.get("/history")
+def history(account: CurrentAccount, repo: Cloud) -> dict:
+    return repo.history(account.id)
+
+
+def owned_pack_payload(pack: StoredStudyPack) -> dict:
+    data = asdict(pack)
+    del data["edit_token"], data["user_id"]
+    return data
+
+
+@router.get("/documents/{document_id}/latest-pack")
+def latest_pack(document_id: UUID, account: CurrentAccount, repo: Cloud) -> dict | None:
+    pack = repo.latest_pack(account.id, str(document_id))
+    return owned_pack_payload(pack) if pack else None
+
+
+@router.get("/packs/{pack_id}")
+def get_owned_pack(pack_id: UUID, account: CurrentAccount, repo: Cloud) -> dict:
+    pack = repo.pack(str(pack_id), account.id)
+    if not pack or pack.user_id != account.id:
+        raise HTTPException(404, "Study pack not found.")
+    return owned_pack_payload(pack)
+
+
+@router.get("/packs/{pack_id}/progress")
+def get_pack_progress(pack_id: UUID, request: Request, account: CurrentAccount, repo: Cloud) -> list[dict]:
+    pack_for_learning(repo, request, pack_id, account.id)
+    return repo.pack_progress(account.id, str(pack_id))
+
+
+@router.put("/packs/{pack_id}/flashcards/{idx}/progress")
+def put_pack_progress(
+    pack_id: UUID, idx: int, body: MarkCard, request: Request, account: CurrentAccount, repo: Cloud,
+) -> dict:
+    pack = pack_for_learning(repo, request, pack_id, account.id)
+    if not 0 <= idx < len(pack.flashcards):
+        raise HTTPException(404, "Flashcard not found.")
+    return repo.mark_card(account.id, pack.id, idx, body.status)
+
+
+@router.post("/packs/{pack_id}/quiz-attempts", status_code=201)
+def post_quiz_attempt(
+    pack_id: UUID, body: QuizAnswers, request: Request, account: CurrentAccount, repo: Cloud,
+) -> dict:
+    pack = pack_for_learning(repo, request, pack_id, account.id)
+    if len(body.answers) != len(pack.quizzes) or any(
+        answer >= len(quiz["options"]) for answer, quiz in zip(body.answers, pack.quizzes)
+    ):
+        raise HTTPException(422, "Provide one valid answer for every quiz question.")
+    return repo.save_attempt(account.id, pack, body.answers)
+
+
+@router.put("/packs/{pack_id}/visibility")
+def set_pack_visibility(pack_id: UUID, body: PackVisibility, account: CurrentAccount, repo: Cloud) -> dict:
+    if str(pack_id) == SAMPLE_PACK_ID:
+        raise HTTPException(403, "The sample study pack is read-only.")
+    if not repo.publish_pack(str(pack_id), account.id, body.is_public):
+        raise HTTPException(404, "Study pack not found.")
+    return {"id": pack_id, "is_public": body.is_public}

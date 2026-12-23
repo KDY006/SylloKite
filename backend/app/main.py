@@ -3,19 +3,28 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from postgrest.exceptions import APIError
+from storage3.exceptions import StorageException
 
+from app.core.auth import (
+    CurrentAccount, OptionalAccount, PDF_TICKET_TTL, pdf_ticket_signer, signed_in_required,
+    verify_pdf_ticket,
+)
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import get_trusted_client_ip, has_byok_key
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import PdfValidationError, normalize_search_text, parse_pdf_bytes
 from app.retrieval.highlighter import locate_citation
+from app.storage.cloud import cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack, WalkingSkeletonRepository
 from app.study_tools.localization import VIETNAMESE_SAMPLE_QUERIES, study_language, vietnamese_sample_content
+from app.library import router as library_router
 
 
 class ApiProblem(HTTPException):
@@ -39,6 +48,8 @@ def pack_content(pack: StoredStudyPack, locale: str) -> dict:
         "document_id": pack.document_id,
         "start_page": pack.start_page,
         "end_page": pack.end_page,
+        "is_public": pack.is_public,
+        "is_sample": pack.document_id == SAMPLE_DOC_ID,
     }
 
 
@@ -53,13 +64,13 @@ def get_repository() -> WalkingSkeletonRepository:
 
 
 class ChatRequest(BaseModel):
-    document_id: str
+    document_id: UUID
     question: str = Field(min_length=1, max_length=2000)
     mode: Literal["direct", "socratic"] = "direct"
 
 
 class GenerateStudyPackRequest(BaseModel):
-    document_id: str
+    document_id: UUID
     start_page: int = Field(default=1, ge=1)
     end_page: int = Field(default=30, ge=1)
     title: str | None = None
@@ -71,17 +82,52 @@ class VisionRequest(BaseModel):
     pages: list[int] = Field(min_length=1, max_length=15)
 
 
+def document_for(request: Request, document_id: str, user_id: str | None, *, with_chunks: bool = False):
+    if document_id == SAMPLE_DOC_ID:
+        return get_repository().get_document(document_id)
+    if user_id is None:
+        raise signed_in_required()
+    repo = cloud_for(request)
+    document = repo.document(document_id, user_id)
+    if document and with_chunks:
+        document.chunks = repo.load_chunks(document.id)
+    return document
+
+
+def pdf_path_for(request: Request, document):
+    if document.is_sample and document.id == SAMPLE_DOC_ID:
+        return get_repository().get_pdf_path(document.id)
+    return cloud_for(request).get_pdf_path(document)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     app = FastAPI(title="SylloKite API", version="1.0.0")
+    app.state.settings = cfg
+    app.state.samples = get_repository
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
+        expose_headers=["Accept-Ranges", "Content-Range", "ETag"],
     )
+    app.include_router(library_router)
+
+    @app.middleware("http")
+    async def set_response_cache_policy(request: Request, call_next) -> Response:
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "private, no-store")
+        return response
+
+    @app.exception_handler(APIError)
+    @app.exception_handler(StorageException)
+    async def handle_cloud_error(_request: Request, _error: Exception) -> JSONResponse:
+        return JSONResponse(status_code=503, content={
+            "detail": "Personal storage is temporarily unavailable.", "code": "storage_unavailable",
+        })
 
     @app.exception_handler(ApiProblem)
     async def handle_api_problem(_request: Request, error: ApiProblem) -> JSONResponse:
@@ -92,15 +138,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "service": "syllokite-api", "stage": "walking-skeleton"}
+        storage = "supabase" if cfg.supabase_url and cfg.supabase_service_role_key else "sample-only"
+        return {"status": "ok", "service": "syllokite-api", "storage": storage}
 
     @app.get("/api/sample")
     def get_sample_ids() -> dict[str, str]:
         return {"document_id": SAMPLE_DOC_ID, "pack_id": SAMPLE_PACK_ID}
 
     @app.post("/api/documents/upload")
-    async def upload_document(file: UploadFile = File(...)) -> dict:
-        raw = await file.read()
+    def upload_document(request: Request, account: CurrentAccount, file: UploadFile = File(...)) -> dict:
+        raw = file.file.read(cfg.max_upload_bytes + 1)
         try:
             parsed = parse_pdf_bytes(
                 raw,
@@ -111,8 +158,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PdfValidationError as exc:
             raise ApiProblem(exc.status_code, exc.message, exc.code) from exc
 
-        repo = get_repository()
-        doc, cached = repo.save_uploaded_document(parsed, raw)
+        doc, cached = cloud_for(request).save_upload(account.id, parsed, raw)
         return {
             "document_id": doc.id,
             "title": doc.title,
@@ -124,9 +170,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/documents/{document_id}")
-    def get_document(document_id: str) -> dict:
-        repo = get_repository()
-        doc = repo.get_document(document_id)
+    def get_document(document_id: UUID, request: Request, account: OptionalAccount) -> dict:
+        doc = document_for(request, str(document_id), account.id if account else None)
         if not doc:
             raise ApiProblem(404, "Document not found.", "document_not_found")
         return {
@@ -142,26 +187,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/documents/{document_id}/pdf")
-    def get_document_pdf(document_id: str) -> FileResponse:
-        repo = get_repository()
-        doc = repo.get_document(document_id)
-        pdf_path = repo.get_pdf_path(document_id)
-        if not doc or not pdf_path:
+    def get_document_pdf(
+        document_id: UUID, request: Request, account: OptionalAccount,
+        ticket: str | None = None, pack_id: UUID | None = None,
+    ) -> FileResponse:
+        doc_id = str(document_id)
+        user_id = account.id if account else None
+        if ticket is not None:
+            user_id = verify_pdf_ticket(cfg, ticket, doc_id)
+        if doc_id == SAMPLE_DOC_ID:
+            doc = get_repository().get_document(doc_id)
+        else:
+            if user_id is None and pack_id is None:
+                raise HTTPException(404, "PDF file not found.")
+            repo = cloud_for(request)
+            doc = repo.document(doc_id, user_id)
+            if not doc and pack_id:
+                shared = repo.pack(str(pack_id), public_only=True)
+                if shared and shared.document_id == doc_id:
+                    doc = repo.document(doc_id, None, public_source=True)
+        if not doc:
+            raise HTTPException(status_code=404, detail="PDF file not found.")
+        pdf_path = pdf_path_for(request, doc)
+        if not pdf_path:
             raise HTTPException(status_code=404, detail="PDF file not found.")
         return FileResponse(
             path=pdf_path,
             media_type="application/pdf",
             headers={
-                "Cache-Control": "public, max-age=86400, immutable",
+                "Cache-Control": "public, max-age=86400, immutable" if doc_id == SAMPLE_DOC_ID else "private, no-store",
                 "ETag": f'"{doc.sha256}"',
                 "Content-Disposition": f'inline; filename="{doc.id}.pdf"',
+                "Referrer-Policy": "no-referrer",
             },
         )
 
+    @app.post("/api/documents/{document_id}/pdf-ticket")
+    def issue_pdf_ticket(document_id: UUID, request: Request, account: CurrentAccount, response: Response) -> dict:
+        doc_id = str(document_id)
+        doc = document_for(request, doc_id, account.id)
+        if not doc:
+            raise ApiProblem(404, "Document not found.", "document_not_found")
+        response.headers["Cache-Control"] = "private, no-store"
+        return {
+            "ticket": pdf_ticket_signer(cfg).dumps({"user_id": account.id, "document_id": doc_id}),
+            "expires_in": PDF_TICKET_TTL,
+        }
+
     @app.post("/api/documents/{document_id}/vision")
-    def extract_vision(document_id: str, body: VisionRequest, request: Request) -> dict:
-        repo = get_repository()
-        doc = repo.get_document(document_id)
+    def extract_vision(document_id: UUID, body: VisionRequest, request: Request, account: OptionalAccount) -> dict:
+        doc = document_for(request, str(document_id), account.id if account else None, with_chunks=True)
         if not doc:
             raise HTTPException(status_code=404, detail="Document not found.")
         if body.mode == "single" and len(body.pages) != 1:
@@ -195,11 +270,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/chat")
     def chat_with_document(
-        body: ChatRequest, request: Request, accept_language: str = Header(default="en")
+        body: ChatRequest, request: Request, account: OptionalAccount, accept_language: str = Header(default="en")
     ) -> dict:
-        repo = get_repository()
-        doc = repo.get_document(body.document_id)
-        pdf_path = repo.get_pdf_path(body.document_id)
+        doc = document_for(request, str(body.document_id), account.id if account else None, with_chunks=True)
+        pdf_path = pdf_path_for(request, doc) if doc else None
         if not doc or not pdf_path:
             raise ApiProblem(404, "Document not found.", "document_not_found")
 
@@ -220,8 +294,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scored.append((score, chunk))
         scored.sort(key=lambda item: item[0], reverse=True)
         if not scored or scored[0][0] == 0:
+            answer = language.no_match.format(title=doc.title)
+            if account:
+                cloud_for(request).record_turn(account.id, doc, body.mode, body.question, answer, [])
             return {
-                "answer": language.no_match.format(title=doc.title),
+                "answer": answer,
                 "mode": body.mode,
                 "citations": [],
             }
@@ -245,6 +322,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             excerpt = " ".join(words[:32]) + ("…" if len(words) > 32 else "")
             answer = language.direct_reply.format(title=doc.title, citation=page_ref, excerpt=excerpt)
 
+        if account:
+            cloud_for(request).record_turn(account.id, doc, body.mode, body.question, answer, [citation])
         return {
             "answer": answer,
             "mode": body.mode,
@@ -253,12 +332,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/study-packs/generate")
     def generate_study_pack(
-        body: GenerateStudyPackRequest, accept_language: str = Header(default="en")
+        body: GenerateStudyPackRequest, request: Request, account: OptionalAccount,
+        accept_language: str = Header(default="en"),
     ) -> dict:
         language = study_language(accept_language)
-        repo = get_repository()
-        doc = repo.get_document(body.document_id)
-        pdf_path = repo.get_pdf_path(body.document_id)
+        doc = document_for(request, str(body.document_id), account.id if account else None, with_chunks=True)
+        pdf_path = pdf_path_for(request, doc) if doc else None
         if not doc or not pdf_path:
             raise ApiProblem(404, "Document not found.", "document_not_found")
 
@@ -268,12 +347,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if end_page - body.start_page + 1 > 40:
             raise ApiProblem(400, "Each Study Pack is limited to 40 pages max.", "pack_page_limit")
 
+        if doc.id == SAMPLE_DOC_ID and account is None:
+            sample = get_repository().get_study_pack(SAMPLE_PACK_ID, increment_view=False)
+            if not sample or body.start_page != sample.start_page or end_page != sample.end_page:
+                raise signed_in_required()
+            return {**pack_content(sample, language.locale), "share_url": f"/pack/{sample.id}", "cached": True}
+        if account is None:
+            raise signed_in_required()
+        repo = cloud_for(request)
         if not body.regenerate:
-            cached_pack = repo.find_pack_by_range(doc.id, body.start_page, end_page, language.locale)
+            cached_pack = repo.find_pack(account.id, doc.id, body.start_page, end_page, language.locale)
             if cached_pack:
                 return {
                     **pack_content(cached_pack, language.locale),
-                    "share_url": f"/pack/{cached_pack.id}",
+                    "share_url": f"/pack/{cached_pack.id}" if cached_pack.is_public else None,
                     "cached": True,
                 }
 
@@ -322,7 +409,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             )
 
-        pack = repo.create_study_pack(
+        pack = repo.create_pack(
+            account.id,
             document_id=doc.id,
             title=(body.title or f"{doc.title} ({language.citation_prefix} {body.start_page}–{end_page})"),
             start_page=body.start_page,
@@ -334,17 +422,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return {
             **pack_content(pack, language.locale),
-            "edit_token": pack.edit_token,
-            "share_url": f"/pack/{pack.id}",
+            "share_url": None,
             "cached": False,
         }
 
     @app.get("/api/study-packs/{pack_id}")
     def get_study_pack(
-        pack_id: str, response: Response, accept_language: str = Header(default="en")
+        pack_id: UUID, request: Request, response: Response, accept_language: str = Header(default="en")
     ) -> dict:
-        repo = get_repository()
-        pack = repo.get_study_pack(pack_id, increment_view=True)
+        pack = None
+        if str(pack_id) == SAMPLE_PACK_ID:
+            pack = get_repository().get_study_pack(SAMPLE_PACK_ID, increment_view=True)
+        elif cfg.supabase_url and cfg.supabase_service_role_key:
+            pack = cloud_for(request).read_shared_pack(str(pack_id))
         if not pack:
             raise ApiProblem(404, "Study pack not found.", "pack_not_found")
         response.headers["Vary"] = "Accept-Language"
@@ -355,16 +445,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.delete("/api/study-packs/{pack_id}")
-    def delete_study_pack(
-        pack_id: str,
-        x_edit_token: str = Header(default="", alias="X-Edit-Token"),
-    ) -> dict:
-        repo = get_repository()
-        result = repo.delete_study_pack(pack_id, x_edit_token)
-        if result is None:
+    def delete_study_pack(pack_id: UUID, request: Request, account: CurrentAccount) -> dict:
+        if str(pack_id) == SAMPLE_PACK_ID:
+            raise HTTPException(403, "The sample study pack is read-only.")
+        if not cloud_for(request).delete_pack(str(pack_id), account.id):
             raise ApiProblem(404, "Study pack not found.", "pack_not_found")
-        if result is False:
-            raise ApiProblem(403, "Invalid or missing X-Edit-Token.", "invalid_edit_token")
         return {"deleted": True, "id": pack_id}
 
     return app

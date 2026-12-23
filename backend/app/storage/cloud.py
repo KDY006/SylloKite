@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict
+from functools import lru_cache
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import HTTPException, Request
+from supabase import Client, create_client
+
+from app.core.config import Settings
+from app.parser.lru_cache import PdfLruCache
+from app.parser.pdf_parser import ParsedDocument
+from app.storage.repository import StoredDocument, StoredStudyPack
+
+logger = logging.getLogger(__name__)
+
+
+def first(rows: list[dict]) -> dict | None:
+    return rows[0] if rows else None
+
+
+class CloudRepository:
+    """Service-role access. Every private query takes the verified account ID."""
+
+    def __init__(self, client: Client, bucket: str, cache: PdfLruCache) -> None:
+        self.client = client
+        self.bucket = client.storage.from_(bucket)
+        self.cache = cache
+
+    def profile(self, user_id: str) -> dict:
+        profile = first(self.client.table("profiles").select("*").eq("id", user_id).limit(1).execute().data)
+        if not profile:
+            raise HTTPException(403, "No profile exists for this account.")
+        return profile
+
+    def update_profile(self, user_id: str, changes: dict) -> dict:
+        self.profile(user_id)
+        self.client.table("profiles").update(changes).eq("id", user_id).execute()
+        return self.profile(user_id)
+
+    def documents(self, user_id: str) -> list[dict]:
+        return self.client.table("documents").select(
+            "id,title,page_count,is_scanned_like,status,created_at,is_seed_protected,study_packs(count)"
+        ).eq("user_id", user_id).order("created_at", desc=True).execute().data
+
+    def document(self, document_id: str, user_id: str | None, *, public_source: bool = False) -> StoredDocument | None:
+        if user_id is None and not public_source:
+            return None
+        query = self.client.table("documents").select("*").eq("id", document_id).eq("status", "ready")
+        if not public_source:
+            query = query.eq("user_id", user_id)
+        row = first(query.limit(1).execute().data)
+        return StoredDocument(**row, chunks=[]) if row else None
+
+    def load_chunks(self, document_id: str) -> list[dict]:
+        chunks = []
+        for offset in range(0, 10000, 500):
+            batch = self.client.table("document_chunks").select(
+                "page_number,chunk_index,content,vision_summary,vision_status,search_text,token_count,has_visual"
+            ).eq("document_id", document_id).order("page_number").order("chunk_index").range(offset, offset + 499).execute().data
+            chunks.extend(batch)
+            if len(batch) < 500:
+                break
+        return chunks
+
+    def get_pdf_path(self, document: StoredDocument) -> Path:
+        cached = self.cache.get(document.sha256)
+        if cached is not None:
+            return cached
+        return self.cache.put(document.sha256, self.bucket.download(document.storage_path))
+
+    def save_upload(
+        self, user_id: str, parsed: ParsedDocument, content: bytes, *, protected: bool = False
+    ) -> tuple[StoredDocument, bool]:
+        def find_existing() -> dict | None:
+            return first(self.client.table("documents").select("*").eq(
+                "user_id", user_id
+            ).eq("sha256", parsed.sha256).limit(1).execute().data)
+
+        existing = find_existing()
+        if existing:
+            return StoredDocument(**existing, chunks=[]), True
+
+        document_id = str(uuid4())
+        path = f"{user_id}/{document_id}.pdf"
+        self.bucket.upload(path, content, {"content-type": "application/pdf"})
+        payload = {
+            "id": document_id, "user_id": user_id, "sha256": parsed.sha256,
+            "title": parsed.title, "page_count": parsed.page_count, "token_estimate": parsed.token_estimate,
+            "toc_json": parsed.toc_json, "storage_path": path, "is_scanned_like": parsed.is_scanned_like,
+            "is_seed_protected": protected,
+        }
+        try:
+            row = first(self.client.rpc("syllokite_store_document", {
+                "p_doc": payload, "p_chunks": [asdict(chunk) for chunk in parsed.chunks],
+            }).execute().data)
+        except Exception:
+            # A failed network response can follow a committed insert. Check before removing the object.
+            saved = find_existing()
+            if saved and saved["id"] == document_id:
+                return StoredDocument(**saved, chunks=[]), False
+            self.bucket.remove([path])
+            raise
+        if row:
+            return StoredDocument(**row, chunks=[]), False
+        self.bucket.remove([path])
+        existing = find_existing()
+        if not existing:
+            raise HTTPException(409, "The document changed during upload. Please retry.")
+        return StoredDocument(**existing, chunks=[]), True
+
+    def delete_document(self, document_id: str, user_id: str) -> None:
+        table = self.client.table("documents")
+        document = first(table.select("is_seed_protected").eq("id", document_id).eq("user_id", user_id).limit(1).execute().data)
+        if document and document["is_seed_protected"]:
+            raise HTTPException(403, "This demo document is protected and cannot be deleted.")
+        if document:
+            self.client.table("documents").delete().eq("id", document_id).eq(
+                "user_id", user_id
+            ).eq("is_seed_protected", False).execute()
+        if not self.clear_pdf_deletions(user_id, document_id) and not document:
+            raise HTTPException(404, "Document not found.")
+
+    def clear_pdf_deletions(self, user_id: str, document_id: str | None = None) -> bool:
+        query = self.client.table("pdf_deletions").select("*").eq("user_id", user_id)
+        if document_id:
+            query = query.eq("document_id", document_id)
+        rows = query.execute().data
+        if not rows:
+            return False
+        try:
+            self.bucket.remove([row["storage_path"] for row in rows])
+            self.client.table("pdf_deletions").delete().eq("user_id", user_id).in_(
+                "document_id", [row["document_id"] for row in rows]
+            ).execute()
+        except Exception:
+            logger.warning("PDF deletion remains queued for retry.")
+        return True
+
+    def pack(self, pack_id: str, user_id: str | None = None, *, public_only: bool = False) -> StoredStudyPack | None:
+        query = self.client.table("study_packs").select("*").eq("id", pack_id)
+        if public_only or user_id is None:
+            query = query.eq("is_public", True)
+        elif user_id:
+            query = query.or_(f"is_public.eq.true,user_id.eq.{user_id}")
+        row = first(query.limit(1).execute().data)
+        return StoredStudyPack(**row) if row else None
+
+    def read_shared_pack(self, pack_id: str) -> StoredStudyPack | None:
+        row = first(self.client.rpc("syllokite_read_shared_pack", {"p_pack": pack_id}).execute().data)
+        return StoredStudyPack(**row) if row else None
+
+    def find_pack(self, user_id: str, document_id: str, start: int, end: int, locale: str) -> StoredStudyPack | None:
+        row = first(self.client.table("study_packs").select("*").eq("user_id", user_id).eq(
+            "document_id", document_id
+        ).eq("start_page", start).eq("end_page", end).eq("locale", locale).order(
+            "created_at", desc=True
+        ).limit(1).execute().data)
+        return StoredStudyPack(**row) if row else None
+
+    def latest_pack(self, user_id: str, document_id: str) -> StoredStudyPack | None:
+        row = first(self.client.table("study_packs").select("*").eq("user_id", user_id).eq(
+            "document_id", document_id
+        ).order("created_at", desc=True).limit(1).execute().data)
+        return StoredStudyPack(**row) if row else None
+
+    def create_pack(self, user_id: str, **content) -> StoredStudyPack:
+        row = self.client.table("study_packs").insert({
+            **content, "user_id": user_id, "edit_token": str(uuid4()), "is_public": False,
+        }).execute().data[0]
+        return StoredStudyPack(**row)
+
+    def publish_pack(self, pack_id: str, user_id: str, is_public: bool) -> bool:
+        return bool(self.client.table("study_packs").update({"is_public": is_public}).eq(
+            "id", pack_id
+        ).eq("user_id", user_id).execute().data)
+
+    def delete_pack(self, pack_id: str, user_id: str) -> bool:
+        return bool(self.client.table("study_packs").delete().eq("id", pack_id).eq("user_id", user_id).execute().data)
+
+    def record_turn(self, user_id: str, doc: StoredDocument, mode: str, question: str, answer: str, citations: list) -> None:
+        self.client.rpc("syllokite_record_turn", {
+            "p_user": user_id, "p_document": doc.id, "p_title": doc.title, "p_mode": mode,
+            "p_question": question, "p_reply": answer, "p_citations": citations,
+        }).execute()
+
+    def chat(self, user_id: str, document_id: str) -> list[dict]:
+        session = first(self.client.table("chat_sessions").select("id").eq(
+            "user_id", user_id
+        ).eq("document_id", document_id).limit(1).execute().data)
+        if not session:
+            return []
+        messages = self.client.table("chat_messages").select(
+            "id,role,mode,content,citations,created_at"
+        ).eq("user_id", user_id).eq("session_id", session["id"]).order(
+            "created_at", desc=True
+        ).limit(100).execute().data
+        return list(reversed(messages))
+
+    def mark_card(self, user_id: str, pack_id: str, index: int, status: str) -> dict:
+        return self.client.rpc("syllokite_mark_card", {
+            "p_user": user_id, "p_pack": pack_id, "p_index": index, "p_status": status,
+        }).execute().data[0]
+
+    def pack_progress(self, user_id: str, pack_id: str) -> list[dict]:
+        return self.client.table("flashcard_progress").select(
+            "card_index,status,review_count,last_reviewed_at"
+        ).eq("user_id", user_id).eq("pack_id", pack_id).execute().data
+
+    def save_attempt(self, user_id: str, pack: StoredStudyPack, answers: list[int]) -> dict:
+        score = sum(answer == quiz["answer_idx"] for answer, quiz in zip(answers, pack.quizzes, strict=True))
+        return self.client.table("quiz_attempts").insert({
+            "user_id": user_id, "pack_id": pack.id, "score": score,
+            "total_questions": len(pack.quizzes), "answers_json": answers,
+        }).execute().data[0]
+
+    def history(self, user_id: str) -> dict:
+        reviews = self.client.table("flashcard_progress").select(
+            "pack_id,card_index,study_packs!inner(document_id,title,user_id,is_public,flashcards)"
+        ).eq("user_id", user_id).eq("status", "review").order("last_reviewed_at", desc=True).limit(50).execute().data
+        cards_to_review = []
+        for review in reviews:
+            pack = review["study_packs"]
+            owned = pack["user_id"] == user_id
+            index = review["card_index"]
+            if (owned or pack["is_public"]) and index < len(pack["flashcards"]):
+                cards_to_review.append({
+                    "pack_id": review["pack_id"], "document_id": pack["document_id"], "card_index": index,
+                    "pack_title": pack["title"], "question": pack["flashcards"][index]["q"], "owned": owned,
+                })
+        return {
+            "chat_sessions": self.client.table("chat_sessions").select(
+                "id,document_id,title,updated_at"
+            ).eq("user_id", user_id).order("updated_at", desc=True).limit(100).execute().data,
+            "quiz_attempts": self.client.table("quiz_attempts").select(
+                "id,pack_id,score,total_questions,completed_at,study_packs(title)"
+            ).eq("user_id", user_id).order("completed_at", desc=True).limit(100).execute().data,
+            "flashcard_summary": {
+                status: self.client.table("flashcard_progress").select(
+                    "pack_id", count="exact", head=True
+                ).eq("user_id", user_id).eq("status", status).execute().count or 0
+                for status in ("mastered", "review")
+            },
+            "flashcards_to_review": cards_to_review,
+            "study_packs": self.client.table("study_packs").select(
+                "id,document_id,title,is_public,created_at"
+            ).eq("user_id", user_id).order("created_at", desc=True).limit(100).execute().data,
+        }
+
+
+@lru_cache(maxsize=8)
+def build_cloud(url: str, key: str, bucket: str, cache_dir: str, cache_mb: int) -> CloudRepository:
+    client = create_client(url, key)
+    if client.storage.get_bucket(bucket).public:
+        raise HTTPException(503, "The PDF storage bucket must be private.")
+    return CloudRepository(client, bucket, PdfLruCache(cache_dir or None, cache_mb))
+
+
+def cloud_for(request: Request) -> CloudRepository:
+    settings: Settings = request.app.state.settings
+    if not (settings.supabase_url and settings.supabase_service_role_key):
+        raise HTTPException(503, "Personal storage is not configured.")
+    return build_cloud(
+        settings.supabase_url, settings.supabase_service_role_key, settings.supabase_storage_bucket,
+        settings.pdf_cache_dir, settings.pdf_cache_max_mb,
+    )

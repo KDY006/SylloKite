@@ -58,8 +58,9 @@ export interface StudyPack {
   quizzes: QuizQuestion[];
   view_count?: number;
   created_at?: string;
-  edit_token?: string;
-  share_url?: string;
+  is_public?: boolean;
+  is_sample?: boolean;
+  share_url?: string | null;
   cached?: boolean;
 }
 
@@ -67,4 +68,62 @@ export interface ChatResponse {
   answer: string;
   mode: "direct" | "socratic";
   citations: Citation[];
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  mode?: "direct" | "socratic";
+  citations?: Citation[];
+}
+
+export interface Profile {
+  id: string;
+  display_name: string;
+  email: string;
+  is_demo: boolean;
+  preferred_locale: "en" | "vi";
+  preferred_theme: "light" | "dark";
+}
+
+export interface LibraryDocument {
+  id: string;
+  title: string;
+  page_count: number;
+  created_at: string;
+  status: string;
+  is_scanned_like: boolean;
+  is_seed_protected: boolean;
+  study_packs: { count: number }[];
+}
+
+export interface QuizAttempt {
+  id: string;
+  pack_id: string;
+  score: number;
+  total_questions: number;
+  completed_at: string;
+  study_packs?: { title: string } | null;
+}
+
+export interface StudyHistory {
+  chat_sessions: { id: string; document_id: string; title: string; updated_at: string }[];
+  quiz_attempts: QuizAttempt[];
+  flashcard_summary: { mastered: number; review: number };
+  flashcards_to_review: {
+    pack_id: string;
+    document_id: string;
+    card_index: number;
+    pack_title: string;
+    question: string;
+    owned: boolean;
+  }[];
+  study_packs: { id: string; document_id: string; title: string; is_public: boolean; created_at: string }[];
+}
+
+export interface CardProgress {
+  card_index: number;
+  status: "review" | "mastered";
+  review_count: number;
 }

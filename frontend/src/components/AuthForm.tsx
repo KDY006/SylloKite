@@ -1,0 +1,155 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { BookOpenCheck } from "lucide-react";
+import { PreferenceControls, usePreferences } from "./Preferences";
+import { accountCopy } from "@/lib/account-copy";
+import { browserAuth } from "@/lib/supabase/browser";
+import { authConfigured } from "@/lib/supabase/config";
+
+export function AuthForm({
+  signup,
+  invalidConfirmation = false,
+}: {
+  signup?: boolean;
+  invalidConfirmation?: boolean;
+}) {
+  const { locale, t } = usePreferences();
+  const router = useRouter();
+  const copy = accountCopy[locale];
+  const heading = signup ? copy.signup : copy.login;
+  const [posting, setPosting] = useState(false);
+  const [status, setStatus] = useState<"failed" | "confirm" | null>(null);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const supabase = browserAuth();
+    if (!supabase || posting) return;
+    const values = new FormData(event.currentTarget);
+    const email = String(values.get("email") ?? "").trim();
+    const password = String(values.get("password") ?? "");
+    setPosting(true);
+    setStatus(null);
+    try {
+      const { data, error } = signup
+        ? await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+              data: { display_name: String(values.get("display_name") ?? "").trim() },
+              emailRedirectTo: new URL("/auth/callback", window.location.origin).href,
+            },
+          })
+        : await supabase.auth.signInWithPassword({ email, password });
+      if (error) setStatus("failed");
+      else if (data.session) {
+        router.replace("/dashboard");
+        router.refresh();
+      } else setStatus("confirm");
+    } catch {
+      setStatus("failed");
+    } finally {
+      setPosting(false);
+    }
+  }
+
+  const field =
+    "mt-1.5 w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-sm text-ink transition focus:border-accent";
+
+  return (
+    <div className="min-h-screen bg-canvas">
+      <header className="mx-auto flex max-w-md items-center justify-between gap-3 px-6 pt-6">
+        <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-ink">
+            <BookOpenCheck aria-hidden="true" className="h-4 w-4" />
+          </span>
+          SylloKite
+        </Link>
+        <PreferenceControls />
+      </header>
+
+      <main className="mx-auto max-w-md px-6 pb-16 pt-10">
+        <section className="rounded-2xl border border-line bg-surface p-6 shadow-xs sm:p-7">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-ink">{heading}</h1>
+          <p className="mt-1.5 text-xs text-subtle">{copy.loginRequired}</p>
+
+          {!authConfigured && (
+            <p className="mt-4 rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-xs text-warning">
+              {copy.authUnavailable}
+            </p>
+          )}
+          {(status === "failed" || (invalidConfirmation && !status)) && (
+            <p
+              role="alert"
+              className="mt-4 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs font-medium text-danger"
+            >
+              {status === "failed" ? copy.authFailed : copy.confirmationFailed}
+            </p>
+          )}
+          {status === "confirm" && (
+            <p
+              role="status"
+              className="mt-4 rounded-xl border border-success-line/60 bg-success-soft px-3 py-2 text-xs font-medium text-success"
+            >
+              {copy.confirmEmail}
+            </p>
+          )}
+
+          <form method="post" onSubmit={submit} className="mt-5 space-y-4 text-sm">
+            {signup && (
+              <label className="block font-medium text-muted">
+                <span>{copy.name}</span>
+                <input name="display_name" autoComplete="name" maxLength={80} className={field} />
+              </label>
+            )}
+            <label className="block font-medium text-muted">
+              <span>{copy.email}</span>
+              <input name="email" type="email" autoComplete="email" required className={field} />
+            </label>
+            <label className="block font-medium text-muted">
+              <span>{copy.password}</span>
+              <input
+                name="password"
+                type="password"
+                autoComplete={signup ? "new-password" : "current-password"}
+                minLength={signup ? 8 : undefined}
+                maxLength={128}
+                required
+                aria-describedby={signup ? "password-hint" : undefined}
+                className={field}
+              />
+              {signup && (
+                <span id="password-hint" className="mt-1 block text-xs font-normal text-subtle">
+                  {copy.passwordHint}
+                </span>
+              )}
+            </label>
+
+            <button
+              type="submit"
+              disabled={!authConfigured || posting}
+              className="min-h-10 w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+            >
+              {posting ? copy.loading : heading}
+            </button>
+          </form>
+
+          {!signup && (
+            <p className="mt-4 rounded-xl bg-inset px-3 py-2 text-xs text-muted">{copy.judgeNote}</p>
+          )}
+
+          <div className="mt-5 flex items-center justify-between gap-2 border-t border-line pt-4 text-xs font-medium">
+            <Link href="/" className="text-muted hover:text-ink hover:underline">
+              {t.backHome}
+            </Link>
+            <Link href={signup ? "/login" : "/signup"} className="text-accent hover:underline">
+              {signup ? copy.login : copy.signup}
+            </Link>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

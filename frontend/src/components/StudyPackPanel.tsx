@@ -1,17 +1,31 @@
 "use client";
 
-import { useState } from "react";
-import { Check, Download, FileText, Layers, Printer, Share2, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Download, FileText, Layers, Printer, RotateCcw, Share2, Trash2 } from "lucide-react";
+import { MarkdownSummary } from "@/components/MarkdownSummary";
 import { usePreferences } from "@/components/Preferences";
-import { deleteStudyPack, generateStudyPack, getApiError, getErrorText, type ErrorMessage } from "@/lib/api";
+import { useAccountId } from "@/components/AccountNav";
+import { accountCopy } from "@/lib/account-copy";
+import {
+  deleteStudyPack,
+  fetchProgress,
+  generateStudyPack,
+  getApiError,
+  getErrorText,
+  saveProgress,
+  saveQuiz,
+  setPackSharing,
+  type ErrorMessage,
+} from "@/lib/api";
 import { exportFlashcardsCsv, exportSummaryMarkdown } from "@/lib/export";
-import type { Citation, StudyPack, TocEntry } from "@/lib/types";
+import type { CardProgress, Citation, QuizAttempt, StudyPack, TocEntry } from "@/lib/types";
 
 interface StudyPackPanelProps {
   documentId: string;
   pageCount: number;
   tocJson: TocEntry[];
   initialPack?: StudyPack | null;
+  initialCard?: number;
   readOnly?: boolean;
   onSelectCitation: (citation: Citation) => void;
 }
@@ -21,10 +35,13 @@ export function StudyPackPanel({
   pageCount,
   tocJson,
   initialPack = null,
+  initialCard = 0,
   readOnly = false,
   onSelectCitation,
 }: StudyPackPanelProps) {
   const { locale, t } = usePreferences();
+  const accountId = useAccountId();
+  const copy = accountCopy[locale];
   const [generatedPack, setGeneratedPack] = useState<StudyPack | null>(initialPack);
   const pack = readOnly ? initialPack : generatedPack;
   const [startPage, setStartPage] = useState(1);
@@ -33,31 +50,60 @@ export function StudyPackPanel({
   const [error, setError] = useState<ErrorMessage | "">("");
   const [copied, setCopied] = useState(false);
 
-  const [cardIdx, setCardIdx] = useState(0);
+  const [cardIdx, setCardIdx] = useState(initialCard);
+  const [cardFilter, setCardFilter] = useState<"all" | "review">("all");
   const [flipped, setFlipped] = useState(false);
   const [mastered, setMastered] = useState<Record<number, "mastered" | "review">>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const [attempt, setAttempt] = useState<QuizAttempt | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<"saveFailed" | "visibilityFailed" | null>(null);
 
-  const editTokenKey = pack ? `syllokite_edit_token_${pack.id}` : "";
+  const canSave = Boolean(accountId && !readOnly);
+  const packId = pack?.id;
+  const canManage = canSave && packId !== "00000000-0000-4000-8000-000000000201";
+
+  useEffect(() => {
+    if (!canSave || !packId) return;
+    let active = true;
+    fetchProgress(packId)
+      .then((rows) => {
+        if (active) {
+          setMastered((current) => ({
+            ...Object.fromEntries(rows.map((row) => [row.card_index, row.status])),
+            ...current,
+          }));
+        }
+      })
+      .catch(() => {
+        if (active) setSaveError("saveFailed");
+      });
+    return () => {
+      active = false;
+    };
+  }, [canSave, packId]);
 
   const handleGenerate = async (regenerate = false) => {
     setLoading(true);
     setError("");
+    setSaveError(null);
     try {
-      const result = await generateStudyPack({
-        document_id: documentId,
-        start_page: startPage,
-        end_page: endPage,
-        regenerate,
-      }, locale);
+      const result = await generateStudyPack(
+        {
+          document_id: documentId,
+          start_page: startPage,
+          end_page: endPage,
+          regenerate,
+        },
+        locale
+      );
       setGeneratedPack(result);
       setCardIdx(0);
+      setCardFilter("all");
       setFlipped(false);
       setMastered({});
       setQuizAnswers({});
-      if (result.edit_token) {
-        window.localStorage.setItem(`syllokite_edit_token_${result.id}`, result.edit_token);
-      }
+      setAttempt(null);
     } catch (err) {
       setError(getApiError(err, "packError"));
     } finally {
@@ -79,35 +125,102 @@ export function StudyPackPanel({
   };
 
   const handleDelete = async () => {
-    if (!pack) return;
-    const token = window.localStorage.getItem(editTokenKey) || "";
-    if (!token) return;
+    if (!pack || !canManage || saving) return;
     setError("");
+    setSaving(true);
     try {
-      await deleteStudyPack(pack.id, token);
-      window.localStorage.removeItem(editTokenKey);
+      await deleteStudyPack(pack.id);
       setGeneratedPack(null);
     } catch (err) {
       setError(getApiError(err, "deleteError"));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const storedToken =
-    !readOnly && typeof window !== "undefined" && pack ? window.localStorage.getItem(editTokenKey) : null;
+  async function changeSharing() {
+    if (!pack || !canManage || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const result = await setPackSharing(pack.id, !pack.is_public);
+      setGeneratedPack({ ...pack, is_public: result.is_public });
+      setCopied(false);
+    } catch {
+      setSaveError("visibilityFailed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function markCard(index: number, status: CardProgress["status"]) {
+    if (!pack || saving) return;
+    setSaveError(null);
+    if (canSave) setSaving(true);
+    try {
+      if (canSave) await saveProgress(pack.id, index, status);
+      setMastered((current) => ({ ...current, [index]: status }));
+    } catch {
+      setSaveError("saveFailed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitQuiz() {
+    if (
+      !pack ||
+      !canSave ||
+      saving ||
+      attempt ||
+      Object.keys(quizAnswers).length !== pack.quizzes.length
+    ) {
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const answers = pack.quizzes.map((_, index) => quizAnswers[index]);
+      setAttempt(await saveQuiz(pack.id, answers));
+    } catch {
+      setSaveError("saveFailed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const visibleCardIndices = pack
+    ? pack.flashcards
+        .map((_, idx) => idx)
+        .filter((idx) => (cardFilter === "review" ? mastered[idx] === "review" : true))
+    : [];
+  const activePos = Math.max(0, Math.min(cardIdx, Math.max(0, visibleCardIndices.length - 1)));
+  const actualCardIdx = visibleCardIndices[activePos] ?? 0;
+
+  const masteredCount = Object.values(mastered).filter((v) => v === "mastered").length;
+  const reviewCount = Object.values(mastered).filter((v) => v === "review").length;
+
+  const allQuizAnswered = pack ? Object.keys(quizAnswers).length === pack.quizzes.length : false;
+  const localCorrectCount =
+    pack && allQuizAnswered
+      ? pack.quizzes.reduce((acc, q, idx) => acc + (quizAnswers[idx] === q.answer_idx ? 1 : 0), 0)
+      : 0;
+
+  const SectionHeading = readOnly ? "h2" : "h3";
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-surface p-4">
+    <div className="flex h-full flex-col overflow-y-auto bg-surface p-4 sm:p-5">
       {!readOnly && (
         <div className="rounded-2xl border border-line bg-canvas p-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-              <Layers className="h-4 w-4 text-accent" />
+              <Layers aria-hidden="true" className="h-4 w-4 text-accent" />
               {t.packGenerator}
             </h3>
-            <span className="text-xs text-subtle">{t.packLimit}</span>
+            <span className="tabular-nums text-xs text-subtle">{t.packLimit}</span>
           </div>
 
-          {tocJson.length > 0 && (
+          {tocJson.length > 0 ? (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {tocJson.slice(0, 4).map((entry, idx) => (
                 <button
@@ -117,17 +230,40 @@ export function StudyPackPanel({
                     setStartPage(entry.page);
                     setEndPage(Math.min(pageCount, entry.page + 29));
                   }}
-                  className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-xs text-muted hover:border-accent"
+                  className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-muted transition hover:border-accent hover:text-ink"
                 >
-                  {entry.title} {t.pageCitation(entry.page)}
+                  {entry.title} <span className="font-mono">{t.pageCitation(entry.page)}</span>
                 </button>
               ))}
             </div>
+          ) : (
+            pageCount > 30 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {[
+                  [1, 30],
+                  [31, Math.min(pageCount, 60)],
+                ].map(([s, e]) => (
+                  <button
+                    key={`${s}-${e}`}
+                    type="button"
+                    onClick={() => {
+                      setStartPage(s);
+                      setEndPage(e);
+                    }}
+                    className="rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-xs tabular-nums text-muted transition hover:border-accent hover:text-ink"
+                  >
+                    {s}–{e}
+                  </button>
+                ))}
+              </div>
+            )
           )}
 
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <div>
-              <label htmlFor="pack-start-page" className="block text-xs font-medium text-muted">{t.startPage}</label>
+              <label htmlFor="pack-start-page" className="block text-xs font-medium text-muted">
+                {t.startPage}
+              </label>
               <input
                 id="pack-start-page"
                 type="number"
@@ -135,11 +271,13 @@ export function StudyPackPanel({
                 max={pageCount}
                 value={startPage}
                 onChange={(e) => setStartPage(Number(e.target.value) || 1)}
-                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs"
+                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink"
               />
             </div>
             <div>
-              <label htmlFor="pack-end-page" className="block text-xs font-medium text-muted">{t.endPage}</label>
+              <label htmlFor="pack-end-page" className="block text-xs font-medium text-muted">
+                {t.endPage}
+              </label>
               <input
                 id="pack-end-page"
                 type="number"
@@ -147,75 +285,112 @@ export function StudyPackPanel({
                 max={pageCount}
                 value={endPage}
                 onChange={(e) => setEndPage(Number(e.target.value) || pageCount)}
-                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-xs"
+                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink"
               />
             </div>
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || saving}
               onClick={() => handleGenerate(false)}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="min-h-9 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
             >
               {loading ? t.generating : t.generatePack}
             </button>
           </div>
         </div>
       )}
-      {error && <p role="alert" className="mt-2 text-xs text-danger">{getErrorText(error, t)}</p>}
+
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
+          {getErrorText(error, t)}
+        </p>
+      )}
+      {saveError && (
+        <p role="alert" className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
+          {copy[saveError]}
+        </p>
+      )}
 
       {!pack ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-line p-6 text-center text-sm text-subtle">
+        <div className="mt-6 rounded-2xl border border-dashed border-line bg-canvas/50 p-6 text-center text-sm text-subtle">
           {t.packIntro}
         </div>
       ) : (
-        <div className="mt-4 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+        <div className="mt-5 space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
             <div>
-              <h2 className="text-base font-bold text-ink">{pack.title}</h2>
-              <p className="text-xs text-subtle">
+              {readOnly ? (
+                <h1 className="font-display text-2xl font-bold tracking-tight text-ink">
+                  {pack.title}
+                </h1>
+              ) : (
+                <h2 className="font-display text-xl font-bold tracking-tight text-ink">
+                  {pack.title}
+                </h2>
+              )}
+              <p className="mt-1 tabular-nums text-xs text-subtle">
                 {t.pageRange(pack.start_page, pack.end_page)}
                 {typeof pack.view_count === "number" ? ` · ${t.views(pack.view_count)}` : ""}
               </p>
             </div>
-            <div className="no-print flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="inline-flex items-center gap-1 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-accent-hover"
-              >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
-                {copied ? t.copied : t.copyLink}
-              </button>
-              <button
-                type="button"
-                onClick={() => exportFlashcardsCsv(pack.title, pack.flashcards, t.pageNumber)}
-                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Anki .CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => exportSummaryMarkdown(pack.title, pack.summary_md)}
-                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                .MD
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-muted hover:bg-canvas"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                {t.print}
-              </button>
-              {storedToken && !readOnly && (
+
+            <div className="no-print flex flex-wrap items-center gap-2">
+              {(pack.is_public || readOnly) && (
+                <button
+                  type="button"
+                  onClick={handleCopyShareLink}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent transition hover:bg-accent-hover"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                  {copied ? t.copied : t.copyLink}
+                </button>
+              )}
+
+              {canManage && (
+                <button
+                  type="button"
+                  onClick={changeSharing}
+                  disabled={saving || loading}
+                  className="min-h-8 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-accent transition hover:bg-inset disabled:opacity-50"
+                >
+                  {pack.is_public ? copy.unpublish : copy.publish}
+                </button>
+              )}
+
+              <div className="inline-flex overflow-hidden rounded-lg border border-line bg-surface">
+                <button
+                  type="button"
+                  onClick={() => exportFlashcardsCsv(pack.title, pack.flashcards, t.pageNumber)}
+                  className="inline-flex min-h-8 items-center gap-1 px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                >
+                  <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                  Anki .CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportSummaryMarkdown(pack.title, pack.summary_md)}
+                  className="inline-flex min-h-8 items-center gap-1 border-l border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                >
+                  <FileText aria-hidden="true" className="h-3.5 w-3.5" />
+                  .MD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex min-h-8 items-center gap-1 border-l border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                >
+                  <Printer aria-hidden="true" className="h-3.5 w-3.5" />
+                  {t.print}
+                </button>
+              </div>
+
+              {canManage && (
                 <button
                   type="button"
                   onClick={handleDelete}
+                  disabled={saving || loading}
                   aria-label={t.deletePack}
-                  className="inline-flex items-center gap-1 rounded-lg border border-danger-line px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-danger-soft"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-danger-line text-danger transition hover:bg-danger-soft disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -223,138 +398,226 @@ export function StudyPackPanel({
             </div>
           </div>
 
-          {copied && (
-            <p className="rounded-lg bg-inset px-3 py-1.5 text-xs text-muted">
-              {t.shareNote}
-            </p>
+          {(copied || (canManage && !pack.is_public)) && (
+            <p className="rounded-xl bg-inset px-3.5 py-2 text-xs text-muted">{t.shareNote}</p>
           )}
 
           {/* Summary */}
-          <section className="rounded-2xl border border-line bg-canvas/70 p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-subtle">{t.summary}</h3>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-ink">
-              {pack.summary_md}
-            </p>
+          <section>
+            <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
+              {t.summary}
+            </SectionHeading>
+            <div className="mt-2.5">
+              <MarkdownSummary content={pack.summary_md} />
+            </div>
           </section>
 
           {/* Flashcards */}
           {pack.flashcards.length > 0 && (
-            <section className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                  {t.flashcards} ({cardIdx + 1} / {pack.flashcards.length})
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => onSelectCitation(pack.flashcards[cardIdx].citation)}
-                  className="rounded-full bg-warning-hover px-2.5 py-0.5 text-xs font-semibold text-warning ring-1 ring-warning-line hover:bg-warning-soft"
-                >
-                  {t.viewSource} {t.pageCitation(pack.flashcards[cardIdx].page)}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setFlipped((f) => !f)}
-                className="w-full cursor-pointer rounded-2xl border border-accent-line bg-gradient-to-br from-accent-soft/80 to-surface p-6 text-center shadow-xs transition hover:border-accent"
-              >
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-accent">
-                  {flipped ? t.answerFlip : t.questionFlip}
-                </span>
-                <p className="mt-2 text-sm font-medium text-ink">
-                  {flipped ? pack.flashcards[cardIdx].a : pack.flashcards[cardIdx].q}
-                </p>
-              </button>
-
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMastered((m) => ({ ...m, [cardIdx]: "mastered" }))}
-                    className={`rounded-lg px-2.5 py-1 font-medium ${
-                      mastered[cardIdx] === "mastered"
-                        ? "bg-emerald-700 text-white"
-                        : "bg-success-soft text-success"
-                    }`}
-                  >
-                    {t.mastered}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMastered((m) => ({ ...m, [cardIdx]: "review" }))}
-                    className={`rounded-lg px-2.5 py-1 font-medium ${
-                      mastered[cardIdx] === "review"
-                        ? "bg-amber-700 text-white"
-                        : "bg-warning-soft text-warning"
-                    }`}
-                  >
-                    {t.review}
-                  </button>
+            <section
+              className="space-y-3 border-t border-line pt-5"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft" && activePos > 0) {
+                  setCardIdx(activePos - 1);
+                  setFlipped(false);
+                } else if (e.key === "ArrowRight" && activePos < visibleCardIndices.length - 1) {
+                  setCardIdx(activePos + 1);
+                  setFlipped(false);
+                }
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
+                    {t.flashcards}{" "}
+                    <span className="font-mono tabular-nums">
+                      ({visibleCardIndices.length ? activePos + 1 : 0} / {visibleCardIndices.length})
+                    </span>
+                  </SectionHeading>
+                  {(masteredCount > 0 || reviewCount > 0) && (
+                    <span className="tabular-nums text-xs text-subtle">
+                      <span className="text-success font-medium">{masteredCount} {t.mastered.toLowerCase()}</span>
+                      {" · "}
+                      <span className="text-warning font-medium">{reviewCount} {t.review.toLowerCase()}</span>
+                    </span>
+                  )}
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={cardIdx <= 0}
-                    onClick={() => {
-                      setCardIdx((i) => i - 1);
-                      setFlipped(false);
-                    }}
-                    className="rounded-lg border border-line px-2.5 py-1 disabled:opacity-40"
-                  >
-                    {t.previous}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={cardIdx >= pack.flashcards.length - 1}
-                    onClick={() => {
-                      setCardIdx((i) => i + 1);
-                      setFlipped(false);
-                    }}
-                    className="rounded-lg border border-line px-2.5 py-1 disabled:opacity-40"
-                  >
-                    {t.next}
-                  </button>
+
+                <div className="no-print flex items-center gap-2">
+                  <div className="inline-flex rounded-lg bg-inset p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCardFilter("all");
+                        setCardIdx(0);
+                        setFlipped(false);
+                      }}
+                      className={`rounded-md px-2 py-1 font-medium ${
+                        cardFilter === "all" ? "bg-surface text-ink shadow-2xs" : "text-muted"
+                      }`}
+                    >
+                      {t.allCards}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCardFilter("review");
+                        setCardIdx(0);
+                        setFlipped(false);
+                      }}
+                      className={`rounded-md px-2 py-1 font-medium ${
+                        cardFilter === "review" ? "bg-surface text-warning shadow-2xs" : "text-muted"
+                      }`}
+                    >
+                      {t.needsReviewFilter}
+                    </button>
+                  </div>
+
+                  {visibleCardIndices.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectCitation(pack.flashcards[actualCardIdx].citation)}
+                      className="inline-flex min-h-7 items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
+                    >
+                      {t.viewSource} {t.pageCitation(pack.flashcards[actualCardIdx].page)}
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {visibleCardIndices.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-line p-6 text-center text-xs text-subtle">
+                  {t.noReviewCards}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setFlipped((f) => !f)}
+                    className="w-full cursor-pointer rounded-xl bg-accent-soft/60 p-6 text-center transition hover:bg-accent-soft"
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider text-accent">
+                      {flipped ? t.answerFlip : t.questionFlip}
+                    </span>
+                    <p className="mx-auto mt-2.5 max-w-[54ch] text-sm font-medium leading-relaxed text-ink">
+                      {flipped ? pack.flashcards[actualCardIdx].a : pack.flashcards[actualCardIdx].q}
+                    </p>
+                  </button>
+
+                  <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void markCard(actualCardIdx, "mastered")}
+                        disabled={saving || loading}
+                        className={`min-h-8 rounded-lg px-3 py-1 font-medium transition ${
+                          mastered[actualCardIdx] === "mastered"
+                            ? "bg-success-soft text-success ring-1 ring-success-line"
+                            : "bg-inset text-muted hover:text-ink"
+                        }`}
+                      >
+                        {t.mastered}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void markCard(actualCardIdx, "review")}
+                        disabled={saving || loading}
+                        className={`min-h-8 rounded-lg px-3 py-1 font-medium transition ${
+                          mastered[actualCardIdx] === "review"
+                            ? "bg-warning-soft text-warning ring-1 ring-warning-line"
+                            : "bg-inset text-muted hover:text-ink"
+                        }`}
+                      >
+                        {t.review}
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={activePos <= 0}
+                        onClick={() => {
+                          setCardIdx(activePos - 1);
+                          setFlipped(false);
+                        }}
+                        className="min-h-8 rounded-lg border border-line px-3 py-1 font-medium text-muted transition hover:bg-inset disabled:opacity-40"
+                      >
+                        {t.previous}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activePos >= visibleCardIndices.length - 1}
+                        onClick={() => {
+                          setCardIdx(activePos + 1);
+                          setFlipped(false);
+                        }}
+                        className="min-h-8 rounded-lg border border-line px-3 py-1 font-medium text-muted transition hover:bg-inset disabled:opacity-40"
+                      >
+                        {t.next}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </section>
           )}
 
           {/* Quizzes */}
           {pack.quizzes.length > 0 && (
-            <section className="space-y-3 pb-4">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                {t.quickQuiz} ({t.questions(pack.quizzes.length)})
-              </h3>
+            <section className="space-y-4 border-t border-line pt-5 pb-4">
+              <div className="flex items-center justify-between gap-2">
+                <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
+                  {t.quickQuiz} ({t.questions(pack.quizzes.length)})
+                </SectionHeading>
+                {Object.keys(quizAnswers).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizAnswers({});
+                      setAttempt(null);
+                    }}
+                    className="no-print inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
+                  >
+                    <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                    {t.retakeQuiz}
+                  </button>
+                )}
+              </div>
+
+              <div className="divide-y divide-line">
               {pack.quizzes.map((q, qIdx) => {
                 const chosen = quizAnswers[qIdx];
                 const isAnswered = typeof chosen === "number";
                 return (
-                  <div key={qIdx} className="rounded-2xl border border-line p-4 text-sm">
+                  <div key={qIdx} className="py-4 text-sm first:pt-1 last:pb-1">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="font-medium text-ink">
-                        {qIdx + 1}. {q.question}
+                      <p className="font-medium leading-snug text-ink">
+                        <span className="font-mono text-subtle">{qIdx + 1}.</span> {q.question}
                       </p>
                       <button
                         type="button"
                         onClick={() => onSelectCitation(q.citation)}
-                        className="shrink-0 rounded-full bg-warning-hover px-2 py-0.5 text-xs font-semibold text-warning ring-1 ring-warning-line"
+                        className="no-print inline-flex min-h-7 shrink-0 items-center rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
                       >
                         {t.pageCitation(q.page)}
                       </button>
                     </div>
-                    <div className="mt-2.5 space-y-1.5">
+                    <div className="mt-3 space-y-1.5">
                       {q.options.map((opt, optIdx) => {
-                        let style = "border-line hover:bg-canvas";
+                        let style = "border-line text-ink hover:bg-canvas";
                         if (isAnswered) {
-                          if (optIdx === q.answer_idx) style = "border-emerald-500 bg-success-soft text-success";
-                          else if (optIdx === chosen) style = "border-danger-line bg-danger-soft text-danger";
+                          if (optIdx === q.answer_idx) {
+                            style = "border-success-line bg-success-soft text-success font-medium";
+                          } else if (optIdx === chosen) {
+                            style = "border-danger-line bg-danger-soft text-danger";
+                          }
                         }
                         return (
                           <button
                             key={optIdx}
                             type="button"
+                            disabled={saving || Boolean(attempt)}
                             onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
-                            className={`w-full rounded-xl border px-3 py-2 text-left text-xs transition ${style}`}
+                            className={`min-h-9 w-full rounded-xl border px-3 py-2 text-left text-xs leading-relaxed transition ${style}`}
                           >
                             {opt}
                           </button>
@@ -362,13 +625,34 @@ export function StudyPackPanel({
                       })}
                     </div>
                     {isAnswered && (
-                      <p className="mt-2 text-xs text-muted">
-                        <strong>{t.explanation}</strong> · {q.explanation}
+                      <p className="mt-2.5 text-xs leading-relaxed text-muted">
+                        <strong className="text-ink">{t.explanation}:</strong> {q.explanation}
                       </p>
                     )}
                   </div>
                 );
               })}
+              </div>
+
+              {allQuizAnswered && (
+                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
+                  <p role="status" className="font-mono text-xs font-semibold tabular-nums text-ink">
+                    {attempt
+                      ? `${copy.score}: ${attempt.score}/${attempt.total_questions}`
+                      : t.localScore(localCorrectCount, pack.quizzes.length)}
+                  </p>
+                  {canSave && !attempt && (
+                    <button
+                      type="button"
+                      onClick={() => void submitQuiz()}
+                      disabled={saving || loading}
+                      className="min-h-8 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                    >
+                      {copy.saveQuiz}
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
           )}
         </div>

@@ -31,6 +31,8 @@ class StoredDocument:
     chunks: list[dict[str, Any]]
     created_at: str
     last_accessed_at: str
+    user_id: str | None = None
+    is_seed_protected: bool = False
 
 
 @dataclass
@@ -48,6 +50,7 @@ class StoredStudyPack:
     view_count: int
     created_at: str
     locale: str = "en"
+    user_id: str | None = None
 
 
 @dataclass

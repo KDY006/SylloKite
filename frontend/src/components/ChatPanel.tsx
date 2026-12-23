@@ -1,18 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GraduationCap, Send, Sparkles } from "lucide-react";
+import { GraduationCap, RotateCcw, Send, Sparkles } from "lucide-react";
 import { usePreferences } from "@/components/Preferences";
-import { getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
-import type { Citation } from "@/lib/types";
-
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  mode?: "direct" | "socratic";
-  citations?: Citation[];
-}
+import { useAccountId } from "@/components/AccountNav";
+import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
+import type { ChatMessage, Citation } from "@/lib/types";
 
 interface ChatPanelProps {
   documentId: string;
@@ -23,13 +16,16 @@ interface ChatPanelProps {
 
 export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitation }: ChatPanelProps) {
   const { locale, t } = usePreferences();
+  const accountId = useAccountId();
   const storageKey = `syllokite_chat_${documentId}`;
   const [mode, setMode] = useState<"direct" | "socratic">("direct");
   const [input, setInput] = useState("");
+  const [lastQuestion, setLastQuestion] = useState("");
   const [loading, setLoading] = useState(false);
+  const [historyReady, setHistoryReady] = useState(!accountId);
   const [error, setError] = useState<ErrorMessage | "">("");
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
-    if (typeof window === "undefined") return [];
+    if (typeof window === "undefined" || accountId) return [];
     try {
       const saved = window.localStorage.getItem(storageKey);
       return saved ? (JSON.parse(saved) as ChatMessage[]) : [];
@@ -39,26 +35,47 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
   });
 
   useEffect(() => {
+    if (accountId) return;
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(messages.slice(-20)));
     } catch {
       // ignore storage errors
     }
-  }, [messages, storageKey]);
+  }, [accountId, messages, storageKey]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed || loading) return;
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    fetchChat(documentId)
+      .then((history) => {
+        if (active) setMessages(history);
+      })
+      .catch((err) => {
+        if (active) setError(getApiError(err, "chatError"));
+      })
+      .finally(() => {
+        if (active) setHistoryReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accountId, documentId]);
+
+  const askQuestion = async (questionText: string, appendUser: boolean) => {
+    const trimmed = questionText.trim();
+    if (!trimmed || loading || !historyReady) return;
 
     setError("");
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: trimmed,
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
+    setLastQuestion(trimmed);
+    if (appendUser) {
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: "user",
+        content: trimmed,
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setInput("");
+    }
     setLoading(true);
 
     try {
@@ -81,35 +98,42 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void askQuestion(input, true);
+  };
+
   return (
     <div className="flex h-full flex-col bg-surface">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="text-xs font-medium text-muted">
-          {t.tutorMode} ?{" "}
-          <span className="text-ink">
+          {t.tutorMode}:{" "}
+          <span className="font-semibold text-ink">
             {mode === "direct" ? t.directAnswer : t.guidedHint}
           </span>
         </div>
 
-        <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs">
+        <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs" role="group" aria-label={t.tutorMode}>
           <button
             type="button"
+            aria-pressed={mode === "direct"}
             onClick={() => setMode("direct")}
-            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "direct" ? "bg-surface text-accent shadow-xs" : "text-muted"
+            className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+              mode === "direct" ? "bg-surface text-accent shadow-xs" : "text-muted hover:text-ink"
             }`}
           >
-            <Sparkles className="h-3 w-3" />
+            <Sparkles aria-hidden="true" className="h-3 w-3" />
             {t.direct}
           </button>
           <button
             type="button"
+            aria-pressed={mode === "socratic"}
             onClick={() => setMode("socratic")}
-            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "socratic" ? "bg-surface text-warning shadow-xs" : "text-muted"
+            className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+              mode === "socratic" ? "bg-surface text-warning shadow-xs" : "text-muted hover:text-ink"
             }`}
           >
-            <GraduationCap className="h-3 w-3" />
+            <GraduationCap aria-hidden="true" className="h-3 w-3" />
             {t.guided}
           </button>
         </div>
@@ -118,18 +142,16 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {messages.length === 0 && (
           <div className="rounded-2xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
-            <p className="font-medium text-ink">{t.askAbout(documentTitle)}</p>
-            <p className="mt-1 text-xs text-subtle">
-              {t.chatIntro}
-            </p>
+            <p className="font-semibold text-ink">{t.askAbout(documentTitle)}</p>
+            <p className="mt-1 text-xs text-subtle">{t.chatIntro}</p>
             {isSample && (
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3.5 flex flex-wrap gap-2">
                 {t.sampleQuestions.map((sampleQ) => (
                   <button
                     key={sampleQ}
                     type="button"
                     onClick={() => setInput(sampleQ)}
-                    className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-muted hover:border-accent hover:text-accent"
+                    className="rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
                   >
                     {sampleQ}
                   </button>
@@ -145,9 +167,9 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
             className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
           >
             <div
-              className={`max-w-[90%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+              className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                 msg.role === "user"
-                  ? "bg-indigo-600 text-white"
+                  ? "bg-primary text-primary-ink"
                   : "border border-line bg-canvas text-ink"
               }`}
             >
@@ -159,7 +181,7 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
                       key={cit.id}
                       type="button"
                       onClick={() => onSelectCitation(cit)}
-                      className="inline-flex items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 text-xs font-semibold text-warning ring-1 ring-warning-line hover:bg-warning-soft"
+                      className="inline-flex min-h-7 items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
                       title={cit.quote || t.jumpToSource}
                     >
                       {t.pageCitation(cit.page)}
@@ -172,16 +194,31 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
         ))}
 
         {loading && (
-          <div className="text-xs font-medium text-subtle">{t.chatLoading}</div>
+          <div role="status" className="rounded-2xl border border-line bg-canvas px-4 py-3 text-xs font-medium text-subtle">
+            <span className="animate-pulse">{t.chatLoading}</span>
+          </div>
         )}
         {error && (
-          <div className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
-            {getErrorText(error, t)}
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          >
+            <span>{getErrorText(error, t)}</span>
+            {lastQuestion && (
+              <button
+                type="button"
+                onClick={() => void askQuestion(lastQuestion, false)}
+                className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
+              >
+                <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                {t.retry}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="border-t border-line p-3">
+      <form onSubmit={handleSubmit} className="border-t border-line bg-surface p-3">
         <div className="flex items-center gap-2">
           <input
             type="text"
@@ -189,14 +226,14 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
             onChange={(e) => setInput(e.target.value)}
             aria-label={t.questionPlaceholder}
             placeholder={t.questionPlaceholder}
-            className="flex-1 rounded-xl border border-line-strong px-3.5 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+            className="min-h-10 flex-1 rounded-xl border border-line-strong bg-canvas px-3.5 py-2 text-sm text-ink transition focus:border-accent"
           />
           <button
             type="submit"
-            disabled={loading || !input.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            disabled={loading || !historyReady || !input.trim()}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
           >
-            <Send className="h-4 w-4" />
+            <Send aria-hidden="true" className="h-4 w-4" />
             {t.ask}
           </button>
         </div>

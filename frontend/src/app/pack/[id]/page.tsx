@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { cache } from "react";
 import { PackClient } from "./PackClient";
 import { messages } from "@/lib/messages";
-import { LOCALE_COOKIE, resolveLocale, type Locale } from "@/lib/preferences";
+import type { Locale } from "@/lib/preferences";
+import { getServerPreferences } from "@/lib/supabase/server";
 import type { StudyPack } from "@/lib/types";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -27,7 +27,7 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+  const { locale } = await getServerPreferences();
   const t = messages[locale];
   const pack = await loadPackServer(id, locale);
   const title = pack ? `${pack.title} — SylloKite` : `${t.packNotFound} — SylloKite`;
@@ -57,7 +57,7 @@ export default async function SharedPackPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+  const { locale } = await getServerPreferences();
   const pack = await loadPackServer(id, locale);
   return <PackClient pack={pack} />;
 }

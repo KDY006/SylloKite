@@ -22,31 +22,45 @@ class PdfLruCache:
 
     def get(self, sha256: str) -> Path | None:
         target = self._path_for(sha256)
-        if not target.exists():
+        try:
+            os.utime(target, None)
+        except FileNotFoundError:
             return None
-        os.utime(target, None)
         return target
 
     def put(self, sha256: str, data: bytes) -> Path:
         target = self._path_for(sha256)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(target)
-        os.utime(target, None)
+        with tempfile.NamedTemporaryFile(dir=self.cache_dir, delete=False) as handle:
+            tmp = Path(handle.name)
+            handle.write(data)
+        try:
+            tmp.replace(target)
+        except PermissionError:
+            if not target.exists():
+                raise
+        finally:
+            tmp.unlink(missing_ok=True)
         self._evict_if_needed(protected=target)
         return target
 
     def _evict_if_needed(self, protected: Path | None = None) -> None:
-        entries = [p for p in self.cache_dir.glob("*.pdf") if p.is_file()]
-        total = sum(p.stat().st_size for p in entries)
+        entries = []
+        for path in self.cache_dir.glob("*.pdf"):
+            try:
+                stat = path.stat()
+                entries.append((stat.st_mtime, stat.st_size, path))
+            except FileNotFoundError:
+                continue
+        total = sum(size for _, size, _ in entries)
         if total <= self.max_bytes:
             return
-        entries.sort(key=lambda p: p.stat().st_mtime)
-        for path in entries:
+        for _, size, path in sorted(entries):
             if total <= self.max_bytes:
                 break
             if protected and path == protected:
                 continue
-            size = path.stat().st_size
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:
+                continue
             total -= size

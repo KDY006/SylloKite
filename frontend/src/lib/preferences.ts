@@ -5,7 +5,7 @@ export const LOCALE_COOKIE = "syllokite_locale";
 export const THEME_COOKIE = "syllokite_theme";
 
 export function resolveLocale(value?: string): Locale {
-  return value === "en" ? "en" : "vi";
+  return value === "vi" ? "vi" : "en";
 }
 
 export function resolveTheme(value?: string): Theme {

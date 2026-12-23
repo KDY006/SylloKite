@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { KeyRound, ShieldCheck, X } from "lucide-react";
 import { usePreferences } from "@/components/Preferences";
+import { Modal } from "@/components/Modal";
 import { getByokKey, setByokKey } from "@/lib/api";
 
 interface ByokModalProps {
@@ -34,26 +35,26 @@ export function ByokModal({ open, onClose }: ByokModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/65 p-4 backdrop-blur-xs">
+    <Modal titleId="byok-modal-title" onClose={onClose} className="items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-5 w-5 text-accent" />
-            <h2 className="text-lg font-semibold text-ink">{t.apiSettings}</h2>
+            <KeyRound aria-hidden="true" className="h-5 w-5 text-accent" />
+            <h2 id="byok-modal-title" className="text-base font-semibold text-ink">
+              {t.apiSettings}
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-subtle hover:bg-inset hover:text-muted"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
             aria-label={t.closeSettings}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <p className="mt-2 text-sm text-muted">
-          {t.apiKeyDescription}
-        </p>
+        <p className="mt-2.5 text-sm leading-relaxed text-muted">{t.apiKeyDescription}</p>
 
         <form onSubmit={handleSave} className="mt-4 space-y-4">
           <div>
@@ -63,15 +64,16 @@ export function ByokModal({ open, onClose }: ByokModalProps) {
             <input
               id="byok-input"
               type="password"
+              autoFocus
               value={value}
               onChange={(e) => setValue(e.target.value)}
               placeholder="AIza..."
-              className="mt-1.5 w-full rounded-xl border border-line-strong px-3 py-2 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
+              className="mt-1.5 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm text-ink transition focus:border-accent"
             />
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-success-soft px-3 py-2 text-xs text-success">
-            <ShieldCheck className="h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-xl border border-success-line/50 bg-success-soft px-3 py-2.5 text-xs text-success">
+            <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{t.apiKeyStorage}</span>
           </div>
 
@@ -79,19 +81,19 @@ export function ByokModal({ open, onClose }: ByokModalProps) {
             <button
               type="button"
               onClick={handleClear}
-              className="rounded-xl px-3 py-2 text-sm font-medium text-muted hover:bg-inset"
+              className="min-h-9 rounded-xl px-3 py-2 text-sm font-medium text-muted transition hover:bg-inset hover:text-ink"
             >
               {t.clearKey}
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              className="min-h-9 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink transition hover:bg-primary-hover"
             >
               {saved ? t.saved : t.saveKey}
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

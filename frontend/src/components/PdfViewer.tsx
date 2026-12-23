@@ -30,6 +30,7 @@ export function PdfViewer({
 
   const [numPages, setNumPages] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageDraft, setPageDraft] = useState<string>("1");
   const [zoom, setZoom] = useState<number>(1);
   const [containerWidth, setContainerWidth] = useState<number>(560);
 
@@ -51,6 +52,7 @@ export function PdfViewer({
 
     const timer = window.setTimeout(() => {
       setCurrentPage(activeCitation.page);
+      setPageDraft(String(activeCitation.page));
       onPageChange?.(activeCitation.page);
       window.setTimeout(() => {
         if (firstHighlightRef.current) {
@@ -71,9 +73,19 @@ export function PdfViewer({
     if (!numPages) return;
     const bounded = Math.max(1, Math.min(numPages, page));
     setCurrentPage(bounded);
+    setPageDraft(String(bounded));
     onPageChange?.(bounded);
     const pageEl = containerRef.current?.querySelector(`[data-page-number="${bounded}"]`);
     pageEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const commitPageDraft = () => {
+    const parsed = Number.parseInt(pageDraft, 10);
+    if (Number.isNaN(parsed)) {
+      setPageDraft(String(currentPage));
+      return;
+    }
+    jumpToPage(parsed);
   };
 
   const pagesToRender = singlePageOnly
@@ -88,39 +100,63 @@ export function PdfViewer({
             type="button"
             onClick={() => jumpToPage(currentPage - 1)}
             disabled={currentPage <= 1}
-            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas disabled:opacity-40"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-muted transition hover:bg-canvas disabled:opacity-40"
             aria-label={t.previousPage}
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="min-w-[82px] text-center font-medium text-muted">
-            {t.pageNumber(currentPage)} / {numPages || "–"}
-          </span>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitPageDraft();
+            }}
+            className="flex items-center gap-1.5 font-mono tabular-nums text-muted"
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label={t.jumpPageLabel}
+              value={pageDraft}
+              onChange={(e) => setPageDraft(e.target.value)}
+              onBlur={commitPageDraft}
+              className="h-8 w-11 rounded-lg border border-line bg-canvas text-center text-xs font-medium text-ink focus:border-accent"
+            />
+            <span className="text-subtle">/ {numPages || "–"}</span>
+          </form>
+
           <button
             type="button"
             onClick={() => jumpToPage(currentPage + 1)}
             disabled={!numPages || currentPage >= numPages}
-            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas disabled:opacity-40"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-muted transition hover:bg-canvas disabled:opacity-40"
             aria-label={t.nextPage}
           >
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
-            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-muted transition hover:bg-canvas"
             aria-label={t.zoomOut}
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-11 text-center font-medium text-muted">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title={t.resetZoom}
+            className="min-h-8 min-w-[48px] rounded-lg px-2 font-mono text-xs font-medium tabular-nums text-muted transition hover:bg-inset hover:text-ink"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
-            className="rounded-lg border border-line p-1.5 text-muted hover:bg-canvas"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-muted transition hover:bg-canvas"
             aria-label={t.zoomIn}
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -129,7 +165,7 @@ export function PdfViewer({
       </div>
 
       {activeCitation && (
-        <div className="border-b border-warning-line bg-warning-soft px-3 py-1.5 text-xs text-warning">
+        <div className="border-b border-warning-line bg-warning-soft px-3.5 py-2 text-xs text-warning">
           <span className="font-semibold">
             {t.citationLabel(activeCitation.match_level, activeCitation.page)}
           </span>{" "}
@@ -161,7 +197,7 @@ export function PdfViewer({
                 <div
                   key={pageNum}
                   data-page-number={pageNum}
-                  className="relative overflow-hidden rounded-lg bg-pdf shadow-sm ring-1 ring-line"
+                  className="relative overflow-hidden rounded-lg bg-pdf shadow-md ring-1 ring-line"
                 >
                   <Page
                     pageNumber={pageNum}
@@ -198,7 +234,7 @@ export function PdfViewer({
                   {/* Tier 3: Page-level spotlight pulse for visual/unmatched slides */}
                   {isCitedPage && activeCitation.match_level === "page" && (
                     <div className="syllokite-page-pulse pointer-events-none absolute inset-0 z-20 rounded-sm">
-                      <span className="absolute right-3 top-3 rounded-full bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white shadow">
+                      <span className="absolute right-3 top-3 rounded-full bg-amber-700 px-2.5 py-1 font-mono text-xs font-semibold text-white shadow">
                         {t.pageCitation(pageNum)}
                       </span>
                     </div>

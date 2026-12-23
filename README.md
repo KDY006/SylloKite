@@ -10,35 +10,29 @@ Built for **Cosmo Hacks 2026** (*College/University division* — Theme: *Tech f
 
 University students often study from lengthy textbooks and dense lecture slide PDFs. General AI chatbots frequently hallucinate answers without page references, force learners to copy-paste between disconnected tools for flashcards/quizzes, and require accounts just to share notes with classmates.
 
-**SylloKite** solves this in one streamlined, zero-login web workspace:
-- **Instant Upload & Local Parsing (0 AI Calls):** Validates PDFs (`<= 25 MB`, `<= 150 pages`), deduplicates via `SHA-256`, builds page-indexed chunks + Vietnamese-normalized PostgreSQL Full-Text Search, and flags visual/scanned slides.
+**SylloKite** brings these workflows together in a personal workspace:
+- **Sign in to keep a library and study history:** Supabase Auth, PostgreSQL and Private Storage keep uploaded PDFs, citations, flashcard progress and quiz scores available across sessions.
+- **Upload & Local Parsing (0 AI Calls):** Validates PDFs (`<= 25 MB`, `<= 150 pages`), deduplicates uploads within each account, indexes chunks by page and flags visual or scanned documents.
 - **Page-Cited Q&A & Click-to-Highlight:** Click any `[p. X]` citation badge to smoothly scroll the PDF viewer and draw a normalized bounding-box overlay (`exact` -> `block` -> `page` fallback) directly on the slide or textbook.
 - **Socratic Tutor Mode:** Toggle between **Direct Answer** and **Socratic Hint** for guided step-by-step reasoning.
-- **Scoped Study Packs & Zero-Auth Sharing (`/pack/<id>`):** Generate focused summaries, flashcards, and quizzes (`<= 40` pages per pack), share via a public read-only link with lazy-loaded PDF citation previews, and export to **Anki `.csv`** or **Markdown / Print PDF**.
-- **Try Sample Deck:** One-click pre-seeded sample lecture that works offline from LLM quotas (`0` API calls).
+- **Scoped Study Packs (`/pack/<id>`):** Create summaries, flashcards and quizzes (`<= 40` pages per pack), publish a read-only link with source PDF previews, and export to **Anki `.csv`** or **Markdown / Print PDF**.
+- **Try Sample Deck:** Explore the bundled lecture and its study pack without an account or an LLM request.
 
 ---
 
 ## Architecture
 
 ```text
-[ User Browser (Next.js App Router + Tailwind CSS + react-pdf) ]
-         │  HTTPS (syllokite.xyz) + optional X-Gemini-Api-Key (sessionStorage BYOK)
+[ Browser → Next.js 16 App Router + Supabase SSR session ]
+         │  HTTPS + Supabase access token for personal API requests
          ▼
-[ Backend: FastAPI (Python 3.12, Uvicorn, starlette >= 0.49.1) ]
-   ├── app/parser/       PyMuPDF chunking, TOC extraction, NFKD search_text, 180 MB /tmp LRU cache
-   ├── app/retrieval/    Adaptive Hybrid (Full-Context <=30k tokens / PostgreSQL FTS >30k) + 3-tier BBox highlighter
-   ├── app/study_tools/  Socratic/Direct prompts, Lazy Vision, Scoped Flashcards/Quizzes/Summaries
-   └── app/storage/      Supabase Postgres & Object Storage adapters, usage_counters rate-limiter
-         │
-         ├──▶ [ Gemini API ] (gemini-3.8-flash / gemini-4-hydrogen — Q&A, Study Tools, Lazy Vision)
-         └──▶ [ Supabase ]   (PostgreSQL + Object Storage)
+[ FastAPI (ES256/JWKS validation, PyMuPDF, 180 MB PDF cache) ]
+         ├──▶ [ Supabase PostgreSQL ] (profiles, documents, packs and study history)
+         └──▶ [ Supabase Private Storage ] (owner-scoped PDF objects)
 ```
 
-### Technical Decisions (v1.0)
-- **Adaptive Hybrid Retrieval (No Upload Embeddings):** Documents `<= 30,000` tokens use full page-tagged context; longer textbooks (`> 30,000` tokens) use PostgreSQL `GIN` FTS with Python-normalized `search_text` + adjacent page windows + `toc_json`. Schema reserves `vector(768)` in `document_chunks` for `gemini-embedding-001` in v2.0.
-- **Backend-Normalized BBox Overlay:** PyMuPDF locates exact quotes (`rect * page.rotation_matrix`) normalized to `[0, 1]` coordinates and renders an independent percentage-based overlay above `<canvas>`, avoiding `pdf.js` TextLayer column-ordering glitches and supporting dark-background slides.
-- **100% Lazy Vision:** Uploads consume `0` Gemini API calls; visual slides are analyzed on-demand (`POST /api/documents/{id}/vision`) either per slide or in batches of `<= 15` pages for scanned PDFs.
+- **Citations:** FastAPI uses local keyword retrieval and extracts source passages. PyMuPDF resolves exact, block or page-level highlights.
+- **Access:** New packs start private. Publishing a pack grants read access to its PDF through the shared link. Private workspaces use a short-lived document ticket for PDF range requests.
 
 ---
 
@@ -53,28 +47,12 @@ University students often study from lengthy textbooks and dense lecture slide P
 
 ## Local Development
 
-### 1. Database Setup (Supabase / PostgreSQL)
-Run the migration in [`supabase/migrations/001_init.sql`](supabase/migrations/001_init.sql).
+1. For account workflows, apply `supabase/migrations/001_init.sql` followed by `002_auth_history.sql` to a Supabase project. Configure an **ES256** Auth signing key and allow `http://localhost:3000/auth/callback` in Auth redirect URLs. The migration creates the private `syllokite-pdfs` bucket.
+2. Copy `backend/.env.example` to `backend/.env`. Set the project URL, server-only service role key, publishable key, and an independent random `PDF_TICKET_SECRET` of at least 32 characters.
+3. From `backend/`, install `requirements.txt` into a Python virtual environment and run `python -m uvicorn app.main:app --reload --port 8000 --no-access-log`.
+4. Copy `frontend/.env.example` to `frontend/.env.local`. Set the same project URL and the publishable key. Run `npm ci` and `npm run dev` from `frontend/`, then open `http://localhost:3000`.
 
-### 2. Backend (`backend/`)
-```bash
-cd backend
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload --port 8000
-```
-
-### 3. Frontend (`frontend/`)
-```bash
-cd frontend
-npm install
-cp .env.example .env.local
-npm run dev
-```
-Open `http://localhost:3000`.
+The sample deck can run with empty Supabase settings. For a dedicated demo account, set the demo seed variables in `backend/.env` and run `scripts/seed_demo_account.py` using the backend virtual environment.
 
 ---
 
@@ -82,7 +60,7 @@ Open `http://localhost:3000`.
 
 Per Cosmo Hacks 2026 guidelines:
 - **Development Assistance:** **Antigravity** was used to assist with architecture refinement, modular scaffolding, and code generation.
-- **Runtime AI Engine:** **Google Gemini API** powers document Q&A, Socratic tutoring, lazy slide vision analysis, and structured study pack generation.
+- **Runtime:** The current chat and study packs use local PDF excerpts and templates. Gemini integration is planned.
 
 ---
 

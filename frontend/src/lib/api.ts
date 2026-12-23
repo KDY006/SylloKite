@@ -1,4 +1,7 @@
-import type { ChatResponse, DocumentMeta, StudyPack } from "./types";
+import type {
+  CardProgress, ChatMessage, ChatResponse, DocumentMeta, LibraryDocument, Profile, QuizAttempt, StudyHistory, StudyPack,
+} from "./types";
+import { browserAuth } from "./supabase/browser";
 import type { messages } from "./messages";
 import type { Locale } from "./preferences";
 
@@ -53,10 +56,28 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+async function accountFetch(path: string, options: RequestInit = {}, required = true): Promise<Response> {
+  const supabase = browserAuth();
+  const result = await supabase?.auth.getSession();
+  const accessToken = result?.data.session?.access_token;
+  if (required && !accessToken) throw new ApiError("Sign in to continue.", "auth_required");
+  const headers = new Headers(options.headers);
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  return fetch(`${getApiBaseUrl()}${path}`, { ...options, headers, cache: "no-store" });
+}
+
+async function privateJson<T>(path: string, options?: RequestInit): Promise<T> {
+  return handleJson(await accountFetch(path, options));
+}
+
+function jsonBody(method: string, body: object): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
-    let code: string | undefined;
+    let code = res.status === 401 ? "auth_required" : undefined;
     try {
       const body = await res.json();
       if (typeof body?.detail === "string") message = body.detail;
@@ -91,7 +112,7 @@ export async function uploadPdf(file: File): Promise<{
 }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${getApiBaseUrl()}/api/documents/upload`, {
+  const res = await accountFetch("/api/documents/upload", {
     method: "POST",
     body: form,
   });
@@ -99,12 +120,20 @@ export async function uploadPdf(file: File): Promise<{
 }
 
 export async function fetchDocument(id: string): Promise<DocumentMeta> {
-  const res = await fetch(`${getApiBaseUrl()}/api/documents/${id}`, { cache: "no-store" });
+  const res = await accountFetch(`/api/documents/${id}`, {}, false);
   return handleJson(res);
 }
 
-export function getDocumentPdfUrl(id: string): string {
-  return `${getApiBaseUrl()}/api/documents/${id}/pdf`;
+export function getDocumentPdfUrl(id: string, packId?: string): string {
+  const url = `${getApiBaseUrl()}/api/documents/${id}/pdf`;
+  return packId ? `${url}?pack_id=${encodeURIComponent(packId)}` : url;
+}
+
+export async function fetchPrivatePdfUrl(id: string): Promise<{ url: string; expiresIn: number }> {
+  const result = await privateJson<{ ticket: string; expires_in: number }>(
+    `/api/documents/${id}/pdf-ticket`, { method: "POST" },
+  );
+  return { url: `${getDocumentPdfUrl(id)}?ticket=${encodeURIComponent(result.ticket)}`, expiresIn: result.expires_in };
 }
 
 export async function sendChat(
@@ -113,11 +142,11 @@ export async function sendChat(
   mode: "direct" | "socratic",
   locale: Locale = "en"
 ): Promise<ChatResponse> {
-  const res = await fetch(`${getApiBaseUrl()}/api/chat`, {
+  const res = await accountFetch("/api/chat", {
     method: "POST",
     headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
     body: JSON.stringify({ document_id: documentId, question, mode }),
-  });
+  }, false);
   return handleJson(res);
 }
 
@@ -127,11 +156,11 @@ export async function generateStudyPack(params: {
   end_page: number;
   regenerate?: boolean;
 }, locale: Locale = "en"): Promise<StudyPack> {
-  const res = await fetch(`${getApiBaseUrl()}/api/study-packs/generate`, {
+  const res = await accountFetch("/api/study-packs/generate", {
     method: "POST",
     headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
     body: JSON.stringify(params),
-  });
+  }, false);
   return handleJson(res);
 }
 
@@ -140,10 +169,23 @@ export async function fetchStudyPack(id: string): Promise<StudyPack> {
   return handleJson(res);
 }
 
-export async function deleteStudyPack(id: string, editToken: string): Promise<void> {
-  const res = await fetch(`${getApiBaseUrl()}/api/study-packs/${id}`, {
-    method: "DELETE",
-    headers: { "X-Edit-Token": editToken },
-  });
-  await handleJson(res);
+export async function deleteStudyPack(id: string): Promise<void> {
+  await privateJson(`/api/study-packs/${id}`, { method: "DELETE" });
 }
+
+export const fetchProfile = () => privateJson<Profile>("/api/me");
+export const fetchLibrary = () => privateJson<LibraryDocument[]>("/api/documents");
+export const deleteDocument = (id: string) => privateJson(`/api/documents/${id}`, { method: "DELETE" });
+export const fetchHistory = () => privateJson<StudyHistory>("/api/history");
+export const fetchChat = (id: string) => privateJson<ChatMessage[]>(`/api/documents/${id}/chat`);
+export const fetchOwnedPack = (id: string) => privateJson<StudyPack>(`/api/packs/${id}`);
+export const fetchLatestPack = (id: string) => privateJson<StudyPack | null>(`/api/documents/${id}/latest-pack`);
+export const fetchProgress = (id: string) => privateJson<CardProgress[]>(`/api/packs/${id}/progress`);
+export const saveProgress = (id: string, index: number, status: CardProgress["status"]) =>
+  privateJson<CardProgress>(`/api/packs/${id}/flashcards/${index}/progress`, jsonBody("PUT", { status }));
+export const saveQuiz = (id: string, answers: number[]) =>
+  privateJson<QuizAttempt>(`/api/packs/${id}/quiz-attempts`, jsonBody("POST", { answers }));
+export const setPackSharing = (id: string, isPublic: boolean) =>
+  privateJson<{ is_public: boolean }>(`/api/packs/${id}/visibility`, jsonBody("PUT", { is_public: isPublic }));
+export const updateProfilePreferences = (values: Partial<Pick<Profile, "preferred_locale" | "preferred_theme">>) =>
+  privateJson<Profile>("/api/me", jsonBody("PATCH", values));
