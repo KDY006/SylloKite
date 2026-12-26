@@ -3,9 +3,10 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowLeft, BookOpen, ExternalLink, X } from "lucide-react";
+import { BookOpen, ExternalLink, X } from "lucide-react";
 import { PreferenceControls, usePreferences } from "@/components/Preferences";
 import { Modal } from "@/components/Modal";
+import { BrandLogo } from "@/components/BrandLogo";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
 import { getDocumentPdfUrl } from "@/lib/api";
 import type { Citation, StudyPack } from "@/lib/types";
@@ -50,7 +51,7 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
               href="/"
               className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
             >
-              <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+              <BrandLogo size={24} />
               SylloKite
             </Link>
             <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success">

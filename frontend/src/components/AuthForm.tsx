@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { BookOpenCheck } from "lucide-react";
+import { BrandLogo } from "./BrandLogo";
 import { PreferenceControls, usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
 import { browserAuth } from "@/lib/supabase/browser";
@@ -62,9 +62,7 @@ export function AuthForm({
     <div className="min-h-screen bg-canvas">
       <header className="mx-auto flex max-w-md items-center justify-between gap-3 px-6 pt-6">
         <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-ink">
-            <BookOpenCheck aria-hidden="true" className="h-4 w-4" />
-          </span>
+          <BrandLogo />
           SylloKite
         </Link>
         <PreferenceControls />

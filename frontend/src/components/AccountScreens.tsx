@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  BookOpenCheck,
   CheckCircle2,
   FileText,
   Layers,
@@ -15,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { AccountNav } from "./AccountNav";
+import { BrandLogo } from "./BrandLogo";
 import { PreferenceControls, usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
 import { deleteDocument, fetchHistory, fetchLibrary, fetchProfile, uploadPdf } from "@/lib/api";
@@ -28,9 +28,7 @@ function AccountFrame({ title, subtitle, children }: { title: string; subtitle?:
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
           <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-ink">
-              <BookOpenCheck aria-hidden="true" className="h-4 w-4" />
-            </span>
+            <BrandLogo />
             SylloKite
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">

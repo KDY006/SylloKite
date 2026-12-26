@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  BookOpenCheck,
   CheckCircle2,
   FileUp,
   Settings,
@@ -12,6 +11,7 @@ import {
 import { PreferenceControls, usePreferences } from "@/components/Preferences";
 import { AccountNav, useAccountId } from "@/components/AccountNav";
 import { ByokModal } from "@/components/ByokModal";
+import { BrandLogo } from "@/components/BrandLogo";
 import {
   checkHealth,
   getApiError,
@@ -100,9 +100,7 @@ export default function HomePage() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-ink">
-              <BookOpenCheck aria-hidden="true" className="h-4 w-4" />
-            </div>
+            <BrandLogo />
             <span className="text-base font-bold tracking-tight text-ink">SylloKite</span>
             <span
               className={`hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${

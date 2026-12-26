@@ -29,7 +29,11 @@ const monoFont = JetBrains_Mono({
 
 export async function generateMetadata(): Promise<Metadata> {
   const { locale } = await getServerPreferences();
-  return { title: messages[locale].metaTitle, description: messages[locale].metaDescription };
+  return {
+    title: messages[locale].metaTitle,
+    description: messages[locale].metaDescription,
+    icons: { icon: { url: "/logo.png", type: "image/png" } },
+  };
 }
 
 export default async function RootLayout({

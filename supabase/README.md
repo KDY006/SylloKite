@@ -1,7 +1,5 @@
-# Supabase
+# Supabase Cloud
 
-This directory holds the local configuration for your Supabase project, along with the migrations, functions, and seed data you add over time. Commit it to version control, but leave out local CLI state such as `.temp/` and any file with secrets, like `functions/.env`.
+This directory contains the SQL migrations for SylloKite. On a new Supabase Cloud project, run `migrations/001_init.sql` followed by `migrations/002_auth_history.sql` in the SQL Editor. The migrations create the application schema, row-level security policies, and the private `syllokite-pdfs` bucket.
 
-Run `supabase --help` to see what the CLI can do, or read the [local development guide](https://supabase.com/docs/guides/local-development).
-
-[Supabase](https://supabase.com) is an open source Postgres development platform.
+Configure an ES256 signing key in Supabase Auth and add `http://localhost:3000/auth/callback` to the redirect URLs. Use the same project URL and publishable API key in both application environments. Set the secret API key only in the backend environment, as `SUPABASE_SERVICE_ROLE_KEY`.

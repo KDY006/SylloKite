@@ -47,12 +47,12 @@ University students often study from lengthy textbooks and dense lecture slide P
 
 ## Local Development
 
-1. For account workflows, apply `supabase/migrations/001_init.sql` followed by `002_auth_history.sql` to a Supabase project. Configure an **ES256** Auth signing key and allow `http://localhost:3000/auth/callback` in Auth redirect URLs. The migration creates the private `syllokite-pdfs` bucket.
-2. Copy `backend/.env.example` to `backend/.env`. Set the project URL, server-only service role key, publishable key, and an independent random `PDF_TICKET_SECRET` of at least 32 characters.
-3. From `backend/`, install `requirements.txt` into a Python virtual environment and run `python -m uvicorn app.main:app --reload --port 8000 --no-access-log`.
-4. Copy `frontend/.env.example` to `frontend/.env.local`. Set the same project URL and the publishable key. Run `npm ci` and `npm run dev` from `frontend/`, then open `http://localhost:3000`.
+1. In `backend/`, create a Python virtual environment named `.venv` and install `requirements.txt`. Copy `.env.example` to `.env` if needed.
+2. In `frontend/`, run `npm ci` and copy `.env.example` to `.env.local` if needed.
+3. On Windows, run `.\dev.ps1` from the repository root. On macOS or Linux, run `.venv/bin/python -m uvicorn app.main:app --reload --port 8000 --no-access-log` from `backend/` and `npm run dev` from `frontend/` in separate terminals.
+4. Open `http://localhost:3000`. Try Sample Deck works with empty Supabase settings.
 
-The sample deck can run with empty Supabase settings. For a dedicated demo account, set the demo seed variables in `backend/.env` and run `scripts/seed_demo_account.py` using the backend virtual environment.
+For account workflows, configure both environment files for the same Supabase Cloud project. Follow the [Supabase setup](supabase/README.md) when creating a new project, and keep the secret API key and an independent random `PDF_TICKET_SECRET` of at least 32 characters in the backend environment.
 
 ---
 

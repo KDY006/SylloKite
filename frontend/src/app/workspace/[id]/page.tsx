@@ -8,6 +8,7 @@ import { ArrowLeft, BookOpen, Layers, MessageSquare, Settings } from "lucide-rea
 import { PreferenceControls, usePreferences } from "@/components/Preferences";
 import { AccountNav, useAccountId } from "@/components/AccountNav";
 import { ByokModal } from "@/components/ByokModal";
+import { BrandLogo } from "@/components/BrandLogo";
 import { ChatPanel } from "@/components/ChatPanel";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
 import {
@@ -109,7 +110,8 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
       <div className="min-h-screen bg-canvas">
         <header className="border-b border-line bg-surface px-4 py-3">
           <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
-            <Link href="/" className="text-sm font-bold text-ink">
+            <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
+              <BrandLogo />
               SylloKite
             </Link>
             <div className="flex flex-wrap items-center gap-2">
