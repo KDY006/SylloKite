@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import asdict
-from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException, Request
-from supabase import Client, create_client
+from starlette.concurrency import run_in_threadpool
+from supabase import Client, ClientOptions, create_client
 
 from app.core.config import Settings
 from app.parser.lru_cache import PdfLruCache
@@ -216,12 +218,35 @@ class CloudRepository:
             "total_questions": len(pack.quizzes), "answers_json": answers,
         }).execute().data[0]
 
-    def history(self, user_id: str) -> dict:
+    async def history(self, user_id: str) -> dict:
+        chats = self.client.table("chat_sessions").select(
+            "id,document_id,title,updated_at"
+        ).eq("user_id", user_id).order("updated_at", desc=True).limit(100)
+        attempts = self.client.table("quiz_attempts").select(
+            "id,pack_id,score,total_questions,completed_at,study_packs(title)"
+        ).eq("user_id", user_id).order("completed_at", desc=True).limit(100)
         reviews = self.client.table("flashcard_progress").select(
             "pack_id,card_index,study_packs!inner(document_id,title,user_id,is_public,flashcards)"
-        ).eq("user_id", user_id).eq("status", "review").order("last_reviewed_at", desc=True).limit(50).execute().data
+        ).eq("user_id", user_id).eq("status", "review").order("last_reviewed_at", desc=True).limit(50)
+        packs = self.client.table("study_packs").select(
+            "id,document_id,title,is_public,created_at"
+        ).eq("user_id", user_id).order("created_at", desc=True).limit(100)
+        counts = {
+            status: self.client.table("flashcard_progress").select(
+                "pack_id", count="exact", head=True
+            ).eq("user_id", user_id).eq("status", status)
+            for status in ("mastered", "review")
+        }
+
+        chat_rows, attempt_rows, review_rows, pack_rows, *totals = await asyncio.gather(
+            run_in_threadpool(chats.execute),
+            run_in_threadpool(attempts.execute),
+            run_in_threadpool(reviews.execute),
+            run_in_threadpool(packs.execute),
+            *(run_in_threadpool(query.execute) for query in counts.values()),
+        )
         cards_to_review = []
-        for review in reviews:
+        for review in review_rows.data:
             pack = review["study_packs"]
             owned = pack["user_id"] == user_id
             index = review["card_index"]
@@ -231,30 +256,26 @@ class CloudRepository:
                     "pack_title": pack["title"], "question": pack["flashcards"][index]["q"], "owned": owned,
                 })
         return {
-            "chat_sessions": self.client.table("chat_sessions").select(
-                "id,document_id,title,updated_at"
-            ).eq("user_id", user_id).order("updated_at", desc=True).limit(100).execute().data,
-            "quiz_attempts": self.client.table("quiz_attempts").select(
-                "id,pack_id,score,total_questions,completed_at,study_packs(title)"
-            ).eq("user_id", user_id).order("completed_at", desc=True).limit(100).execute().data,
+            "chat_sessions": chat_rows.data,
+            "quiz_attempts": attempt_rows.data,
             "flashcard_summary": {
-                status: self.client.table("flashcard_progress").select(
-                    "pack_id", count="exact", head=True
-                ).eq("user_id", user_id).eq("status", status).execute().count or 0
-                for status in ("mastered", "review")
+                status: result.count or 0 for status, result in zip(counts, totals, strict=True)
             },
             "flashcards_to_review": cards_to_review,
-            "study_packs": self.client.table("study_packs").select(
-                "id,document_id,title,is_public,created_at"
-            ).eq("user_id", user_id).order("created_at", desc=True).limit(100).execute().data,
+            "study_packs": pack_rows.data,
         }
 
 
-@lru_cache(maxsize=8)
-def build_cloud(url: str, key: str, bucket: str, cache_dir: str, cache_mb: int) -> CloudRepository:
-    client = create_client(url, key)
+def build_cloud(
+    url: str, key: str, bucket: str, cache_dir: str, cache_mb: int, *, http_client: httpx.Client | None = None,
+) -> CloudRepository:
+    client = create_client(url, key, options=ClientOptions(
+        auto_refresh_token=False, persist_session=False, httpx_client=http_client,
+    ))
     if client.storage.get_bucket(bucket).public:
         raise HTTPException(503, "The PDF storage bucket must be private.")
+    # Initialize the SDK's lazy PostgREST client before publishing the repository to other threads.
+    _ = client.postgrest
     return CloudRepository(client, bucket, PdfLruCache(cache_dir or None, cache_mb))
 
 
@@ -262,7 +283,11 @@ def cloud_for(request: Request) -> CloudRepository:
     settings: Settings = request.app.state.settings
     if not (settings.supabase_url and settings.supabase_service_role_key):
         raise HTTPException(503, "Personal storage is not configured.")
-    return build_cloud(
-        settings.supabase_url, settings.supabase_service_role_key, settings.supabase_storage_bucket,
-        settings.pdf_cache_dir, settings.pdf_cache_max_mb,
-    )
+    state = request.app.state
+    with state.cloud_lock:
+        if state.cloud_repository is None:
+            state.cloud_repository = build_cloud(
+                settings.supabase_url, settings.supabase_service_role_key, settings.supabase_storage_bucket,
+                settings.pdf_cache_dir, settings.pdf_cache_max_mb, http_client=state.supabase_http,
+            )
+    return state.cloud_repository

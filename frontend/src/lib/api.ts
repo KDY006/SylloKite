@@ -7,6 +7,7 @@ import type { Locale } from "./preferences";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const BYOK_STORAGE_KEY = "syllokite_byok_gemini_key";
+const pendingGets = new Map<string, Promise<unknown>>();
 
 type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed"
   | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError";
@@ -56,18 +57,39 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
-async function accountFetch(path: string, options: RequestInit = {}, required = true): Promise<Response> {
+async function accountToken(required: boolean): Promise<string | undefined> {
   const supabase = browserAuth();
   const result = await supabase?.auth.getSession();
   const accessToken = result?.data.session?.access_token;
   if (required && !accessToken) throw new ApiError("Sign in to continue.", "auth_required");
+  return accessToken;
+}
+
+async function accountFetch(path: string, options: RequestInit = {}, required = true): Promise<Response> {
+  const accessToken = await accountToken(required);
   const headers = new Headers(options.headers);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   return fetch(`${getApiBaseUrl()}${path}`, { ...options, headers, cache: "no-store" });
 }
 
 async function privateJson<T>(path: string, options?: RequestInit): Promise<T> {
+  if (!options) return getJson<T>(path, await accountToken(true));
   return handleJson(await accountFetch(path, options));
+}
+
+function getJson<T>(path: string, accessToken?: string): Promise<T> {
+  const url = `${getApiBaseUrl()}${path}`;
+  // A token change starts a separate request, including sign-in and sign-out.
+  const key = JSON.stringify([url, accessToken]);
+  const pending = pendingGets.get(key);
+  if (pending) return pending as Promise<T>;
+
+  const request = fetch(url, {
+    cache: "no-store",
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+  }).then(handleJson<T>).finally(() => pendingGets.delete(key));
+  pendingGets.set(key, request);
+  return request;
 }
 
 function jsonBody(method: string, body: object): RequestInit {
@@ -92,16 +114,15 @@ async function handleJson<T>(res: Response): Promise<T> {
 
 export async function checkHealth(): Promise<boolean> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/health`, { cache: "no-store" });
-    return res.ok;
+    await getJson("/health");
+    return true;
   } catch {
     return false;
   }
 }
 
 export async function getSampleIds(): Promise<{ document_id: string; pack_id: string }> {
-  const res = await fetch(`${getApiBaseUrl()}/api/sample`, { cache: "no-store" });
-  return handleJson(res);
+  return getJson("/api/sample");
 }
 
 export async function uploadPdf(file: File): Promise<{
@@ -120,8 +141,7 @@ export async function uploadPdf(file: File): Promise<{
 }
 
 export async function fetchDocument(id: string): Promise<DocumentMeta> {
-  const res = await accountFetch(`/api/documents/${id}`, {}, false);
-  return handleJson(res);
+  return getJson(`/api/documents/${id}`, await accountToken(false));
 }
 
 export function getDocumentPdfUrl(id: string, packId?: string): string {
@@ -165,8 +185,7 @@ export async function generateStudyPack(params: {
 }
 
 export async function fetchStudyPack(id: string): Promise<StudyPack> {
-  const res = await fetch(`${getApiBaseUrl()}/api/study-packs/${id}`, { cache: "no-store" });
-  return handleJson(res);
+  return getJson(`/api/study-packs/${id}`);
 }
 
 export async function deleteStudyPack(id: string): Promise<void> {
@@ -189,3 +208,8 @@ export const setPackSharing = (id: string, isPublic: boolean) =>
   privateJson<{ is_public: boolean }>(`/api/packs/${id}/visibility`, jsonBody("PUT", { is_public: isPublic }));
 export const updateProfilePreferences = (values: Partial<Pick<Profile, "preferred_locale" | "preferred_theme">>) =>
   privateJson<Profile>("/api/me", jsonBody("PATCH", values));
+export const updateProfile = (values: Partial<Pick<Profile, "display_name" | "preferred_locale" | "preferred_theme">>) =>
+  privateJson<Profile>("/api/me", jsonBody("PATCH", values));
+export const updateCredentials = (values: { email?: string; password?: string }) =>
+  privateJson<{ updated: boolean }>("/api/me/credentials", jsonBody("PATCH", values));
+export const deleteAccount = () => privateJson<{ deleted: boolean }>("/api/me", { method: "DELETE" });

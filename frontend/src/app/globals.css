@@ -7,6 +7,7 @@
 
   --color-surface: var(--sk-surface);
   --color-canvas: var(--sk-canvas);
+  --color-sidebar: var(--sk-sidebar);
   --color-inset: var(--sk-inset);
   --color-ink: var(--sk-ink);
   --color-muted: var(--sk-muted);
@@ -39,7 +40,8 @@
     color-scheme: light;
     --sk-surface: #ffffff;
     --sk-canvas: #f7f6f2;
-    --sk-inset: #eeece5;
+    --sk-sidebar: #f0eee7;
+    --sk-inset: #e8e5dc;
     --sk-ink: #111827;
     --sk-muted: #4b5563;
     --sk-subtle: #5c6676;
@@ -69,6 +71,7 @@
     color-scheme: dark;
     --sk-surface: #131c2e;
     --sk-canvas: #0b111d;
+    --sk-sidebar: #0e1626;
     --sk-inset: #1b263b;
     --sk-ink: #f1f5f9;
     --sk-muted: #cbd5e1;

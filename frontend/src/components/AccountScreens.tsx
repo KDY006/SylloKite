@@ -2,75 +2,59 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useTransition } from "react";
 import {
   CheckCircle2,
   FileText,
   Layers,
+  LoaderCircle,
   MessageSquare,
   Search,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import { AccountNav } from "./AccountNav";
-import { BrandLogo } from "./BrandLogo";
-import { PreferenceControls, usePreferences } from "./Preferences";
+import { NavigationHint, useAccountProfile } from "./AccountNav";
+import { AppShell } from "./AppShell";
+import { usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
-import { deleteDocument, fetchHistory, fetchLibrary, fetchProfile, uploadPdf } from "@/lib/api";
+import { deleteDocument, fetchHistory, fetchLibrary, uploadPdf } from "@/lib/api";
 import type { LibraryDocument, StudyHistory } from "@/lib/types";
 
 const panel = "rounded-2xl border border-line bg-surface p-5 shadow-2xs";
 
-function AccountFrame({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
-  return (
-    <div className="min-h-screen bg-canvas">
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
-          <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
-            <BrandLogo />
-            SylloKite
-          </Link>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <AccountNav />
-            <PreferenceControls />
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl p-5 sm:p-8">
-        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">{title}</h1>
-          {subtitle && <span className="tabular-nums text-xs font-medium text-subtle">{subtitle}</span>}
-        </div>
-        {children}
-      </main>
-    </div>
-  );
-}
-
 export function LibraryScreen() {
   const { locale, t } = usePreferences();
+  const profile = useAccountProfile();
   const copy = accountCopy[locale];
   const router = useRouter();
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
-  const [name, setName] = useState("");
+  const [history, setHistory] = useState<StudyHistory | null>(null);
   const [search, setSearch] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"upload" | "delete" | null>(null);
+  const [openingDocument, startOpeningDocument] = useTransition();
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [error, setError] = useState<"loadFailed" | "deleteFailed" | "uploadFailed" | null>(null);
+  const [libraryFailed, setLibraryFailed] = useState(false);
+  const [error, setError] = useState<"deleteFailed" | "uploadFailed" | null>(null);
+  const visibleError = error ?? (libraryFailed ? "loadFailed" : null);
+  const uploading = action === "upload" || openingDocument;
+  const busy = action !== null || openingDocument;
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchLibrary(), fetchProfile()])
-      .then(([rows, profile]) => {
-        if (active) {
-          setDocuments(rows);
-          setName(profile.display_name);
-        }
+    fetchLibrary()
+      .then((rows) => {
+        if (active) setDocuments(rows);
       })
       .catch(() => {
-        if (active) setError("loadFailed");
+        if (active) setLibraryFailed(true);
+      });
+    fetchHistory()
+      .then((data) => {
+        if (active) setHistory(data);
+      })
+      .catch(() => {
+        // Keep library usable if study stats cannot be fetched.
       });
     return () => {
       active = false;
@@ -78,20 +62,20 @@ export function LibraryScreen() {
   }, []);
 
   async function upload(file: File) {
-    setBusy(true);
+    setAction("upload");
     setError(null);
     try {
       const result = await uploadPdf(file);
-      router.push(`/workspace/${result.document_id}`);
+      startOpeningDocument(() => router.push(`/workspace/${result.document_id}`));
     } catch {
       setError("uploadFailed");
     } finally {
-      setBusy(false);
+      setAction(null);
     }
   }
 
   async function remove(id: string) {
-    setBusy(true);
+    setAction("delete");
     setError(null);
     try {
       await deleteDocument(id);
@@ -100,20 +84,84 @@ export function LibraryScreen() {
     } catch {
       setError("deleteFailed");
     } finally {
-      setBusy(false);
+      setAction(null);
     }
   }
 
   const visible = documents?.filter((row) =>
     row.title.toLocaleLowerCase(locale).includes(search.toLocaleLowerCase(locale).trim())
   );
+  const displayName = (profile?.display_name || "").trim();
+  const pageTitle = displayName ? `${copy.library} · ${displayName}` : copy.myLibrary;
+
+  const packCount = history
+    ? String(history.study_packs.length)
+    : documents
+      ? String(documents.reduce((sum, doc) => sum + (doc.study_packs[0]?.count ?? 0), 0))
+      : "—";
+
+  const cardStats = history
+    ? `${history.flashcard_summary.mastered} / ${history.flashcard_summary.review}`
+    : "—";
+
+  const validAttempts = (history?.quiz_attempts ?? []).filter((a) => a.total_questions > 0);
+  const quizAvg =
+    validAttempts.length > 0
+      ? `${Math.round(
+          (validAttempts.reduce((sum, a) => sum + a.score / a.total_questions, 0) /
+            validAttempts.length) *
+            100
+        )}%`
+      : "—";
+
+  const stats = [
+    { label: copy.statDocuments, value: documents ? String(documents.length) : "—" },
+    { label: copy.statPacks, value: packCount },
+    { label: copy.statCards, value: cardStats },
+    { label: copy.statQuizAvg, value: quizAvg },
+  ];
 
   return (
-    <AccountFrame
-      title={name ? `${copy.library} · ${name}` : copy.library}
-      subtitle={documents ? copy.documentsCount(documents.length) : undefined}
-    >
-      <div className={panel}>
+    <AppShell mobileTitle={copy.library}>
+      <main className="mx-auto max-w-5xl px-5 py-8 sm:px-8">
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            {pageTitle}
+          </h1>
+          {documents && (
+            <span className="tabular-nums text-xs font-medium text-subtle">
+              {copy.documentsCount(documents.length)}
+            </span>
+          )}
+        </div>
+
+        {/* Real Study Stats Strip — single bordered surface, hairline dividers */}
+        <section
+          aria-label={copy.studyNav}
+          className="mb-5 grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs lg:grid-cols-4"
+        >
+          {stats.map((item, idx) => (
+            <div
+              key={item.label}
+              className={`px-5 py-4 ${
+                idx === 0
+                  ? "border-b border-r border-line lg:border-b-0"
+                  : idx === 1
+                    ? "border-b border-line lg:border-b-0 lg:border-r"
+                    : idx === 2
+                      ? "border-r border-line"
+                      : ""
+              }`}
+            >
+              <p className="text-xs font-medium text-subtle">{item.label}</p>
+              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+                {item.value}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        <div className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search
@@ -139,9 +187,13 @@ export function LibraryScreen() {
             )}
           </div>
 
-          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover focus-within:ring-2 focus-within:ring-accent">
-            <Upload aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>{busy ? copy.loading : t.upload}</span>
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover focus-within:ring-2 focus-within:ring-accent has-disabled:cursor-default has-disabled:opacity-75">
+            {uploading ? (
+              <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            ) : (
+              <Upload aria-hidden="true" className="size-3.5" />
+            )}
+            <span aria-live="polite">{openingDocument ? copy.openingWorkspace : uploading ? t.uploading : t.upload}</span>
             <input
               className="sr-only"
               type="file"
@@ -156,17 +208,17 @@ export function LibraryScreen() {
           </label>
         </div>
 
-        {error && (
+        {visibleError && (
           <p role="alert" className="mt-4 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
-            {error === "uploadFailed" ? t.uploadFailed : copy[error]}
+            {visibleError === "uploadFailed" ? t.uploadFailed : copy[visibleError]}
           </p>
         )}
 
-        {documents === null && !error && (
+        {documents === null && !libraryFailed && (
           <div className="mt-4 space-y-2.5" role="status" aria-label={copy.loading}>
-            <div className="h-14 animate-pulse rounded-xl bg-inset" />
-            <div className="h-14 animate-pulse rounded-xl bg-inset" />
-            <div className="h-14 animate-pulse rounded-xl bg-inset" />
+            <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
+            <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
+            <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
           </div>
         )}
 
@@ -193,6 +245,7 @@ export function LibraryScreen() {
                     href={`/workspace/${doc.id}`}
                   >
                     {doc.title}
+                    <NavigationHint label={copy.loading} />
                   </Link>
                   <p className="mt-0.5 tabular-nums text-xs text-subtle">
                     {t.pages(doc.page_count)} · {new Date(doc.created_at).toLocaleDateString(locale)} ·{" "}
@@ -210,9 +263,11 @@ export function LibraryScreen() {
                       type="button"
                       disabled={busy}
                       onClick={() => void remove(doc.id)}
-                      className="min-h-8 rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger ring-1 ring-danger-line hover:opacity-90"
+                      aria-busy={action === "delete"}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger ring-1 ring-danger-line hover:opacity-90"
                     >
-                      {copy.confirmDelete}
+                      {action === "delete" && <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />}
+                      {action === "delete" ? copy.deleting : copy.confirmDelete}
                     </button>
                     <button
                       type="button"
@@ -239,7 +294,8 @@ export function LibraryScreen() {
           })}
         </ul>
       </div>
-    </AccountFrame>
+      </main>
+    </AppShell>
   );
 }
 
@@ -266,18 +322,24 @@ export function HistoryScreen() {
   const date = (time: string) => new Date(time).toLocaleString(locale);
 
   return (
-    <AccountFrame title={copy.history}>
-      {failed && (
+    <AppShell mobileTitle={copy.history}>
+      <main className="mx-auto max-w-5xl px-5 py-8 sm:px-8">
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+            {copy.history}
+          </h1>
+        </div>
+        {failed && (
         <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger">
           {copy.loadFailed}
         </p>
       )}
       {!history && !failed && (
         <div className="grid gap-4 sm:grid-cols-2" role="status" aria-label={copy.loading}>
-          <div className="h-44 animate-pulse rounded-2xl bg-surface ring-1 ring-line" />
-          <div className="h-44 animate-pulse rounded-2xl bg-surface ring-1 ring-line" />
-          <div className="h-44 animate-pulse rounded-2xl bg-surface ring-1 ring-line" />
-          <div className="h-44 animate-pulse rounded-2xl bg-surface ring-1 ring-line" />
+          <div className="h-44 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
+          <div className="h-44 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
+          <div className="h-44 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
+          <div className="h-44 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
         </div>
       )}
       {history && (
@@ -303,6 +365,7 @@ export function HistoryScreen() {
                     href={`/workspace/${session.document_id}`}
                   >
                     {session.title}
+                    <NavigationHint label={copy.loading} />
                   </Link>
                   <p className="mt-0.5 tabular-nums text-xs text-subtle">{date(session.updated_at)}</p>
                 </li>
@@ -367,6 +430,7 @@ export function HistoryScreen() {
                     }
                   >
                     {card.question}
+                    <NavigationHint label={copy.loading} />
                   </Link>
                   <p className="mt-0.5 text-xs text-subtle">{card.pack_title}</p>
                 </li>
@@ -395,6 +459,7 @@ export function HistoryScreen() {
                     href={`/workspace/${pack.document_id}?pack=${pack.id}`}
                   >
                     {pack.title}
+                    <NavigationHint label={copy.loading} />
                   </Link>
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -409,6 +474,7 @@ export function HistoryScreen() {
           </section>
         </div>
       )}
-    </AccountFrame>
+      </main>
+    </AppShell>
   );
 }

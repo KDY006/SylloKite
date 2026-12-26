@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from supabase_auth.errors import AuthApiError
 
-from app.core.auth import CurrentAccount
+from app.core.auth import Account, CurrentAccount
 from app.storage.cloud import CloudRepository, cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack
 
@@ -53,14 +53,37 @@ def pack_for_learning(repo: CloudRepository, request: Request, pack_id: UUID, us
     return pack
 
 
+def _resolve_display_name(profile: dict, account: Account) -> str:
+    stored = str(profile.get("display_name") or "").strip()
+    meta = account.display_name.strip()
+    email_prefix = account.email.split("@", 1)[0].strip() if "@" in account.email else ""
+    if stored and stored != "Student":
+        return stored[:80]
+    if meta:
+        return meta[:80]
+    if stored:
+        return stored[:80]
+    return email_prefix[:80]
+
+
 @router.get("/me")
 def me(account: CurrentAccount, repo: Cloud) -> dict:
-    return {**repo.profile(account.id), "email": account.email}
+    profile = repo.profile(account.id)
+    stored = str(profile.get("display_name") or "").strip()
+    resolved = _resolve_display_name(profile, account)
+    if resolved and resolved != stored and (not stored or stored == "Student") and hasattr(repo, "update_profile"):
+        profile = repo.update_profile(account.id, {"display_name": resolved})
+    return {**profile, "display_name": resolved, "email": account.email}
 
 
 @router.patch("/me")
 def update_me(body: ProfileChanges, account: CurrentAccount, repo: Cloud) -> dict:
     changes = body.model_dump(exclude_none=True)
+    if "display_name" in changes:
+        cleaned = changes["display_name"].strip()
+        if not cleaned:
+            raise HTTPException(422, "Display name cannot be blank.")
+        changes["display_name"] = cleaned[:80]
     return repo.update_profile(account.id, changes) if changes else repo.profile(account.id)
 
 
@@ -72,7 +95,7 @@ def change_credentials(body: CredentialChanges, request: Request, account: Curre
     if not changes:
         raise HTTPException(400, "Provide an email or password.")
     try:
-        response = httpx.put(
+        response = request.app.state.supabase_http.put(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
             headers={
                 "apikey": settings.supabase_publishable_key or settings.supabase_service_role_key,
@@ -120,8 +143,8 @@ def get_document_chat(document_id: UUID, account: CurrentAccount, repo: Cloud) -
 
 
 @router.get("/history")
-def history(account: CurrentAccount, repo: Cloud) -> dict:
-    return repo.history(account.id)
+async def history(account: CurrentAccount, repo: Cloud) -> dict:
+    return await repo.history(account.id)
 
 
 def owned_pack_payload(pack: StoredStudyPack) -> dict:

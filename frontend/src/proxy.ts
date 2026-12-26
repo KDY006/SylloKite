@@ -4,7 +4,7 @@ import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const protectedPage = path === "/dashboard" || path === "/history";
+  const protectedPage = path === "/dashboard" || path === "/history" || path === "/settings";
   let response = NextResponse.next({ request });
   let signedIn = false;
 
@@ -36,5 +36,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/login", "/signup", "/dashboard", "/history", "/workspace/:path*", "/pack/:path*"],
+  matcher: ["/", "/login", "/signup", "/dashboard", "/history", "/settings", "/workspace/:path*", "/pack/:path*"],
 };

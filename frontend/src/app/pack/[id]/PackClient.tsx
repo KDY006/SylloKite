@@ -2,11 +2,10 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BookOpen, ExternalLink, X } from "lucide-react";
-import { PreferenceControls, usePreferences } from "@/components/Preferences";
-import { Modal } from "@/components/Modal";
-import { BrandLogo } from "@/components/BrandLogo";
+import { AppShell } from "@/components/AppShell";
+import { usePreferences } from "@/components/Preferences";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
 import { getDocumentPdfUrl } from "@/lib/api";
 import type { Citation, StudyPack } from "@/lib/types";
@@ -21,19 +20,29 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
+
   if (!pack) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-3 p-6 text-center">
-        <PreferenceControls />
-        <h1 className="font-display text-xl font-bold text-ink">{t.packNotFound}</h1>
-        <p className="text-sm text-muted">{t.packNotFoundInfo}</p>
-        <Link
-          href="/"
-          className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
-        >
-          {t.backHome}
-        </Link>
-      </main>
+      <AppShell>
+        <main className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
+          <h1 className="font-display text-xl font-bold text-ink">{t.packNotFound}</h1>
+          <p className="text-sm text-muted">{t.packNotFoundInfo}</p>
+          <Link
+            href="/"
+            className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+          >
+            {t.backHome}
+          </Link>
+        </main>
+      </AppShell>
     );
   }
 
@@ -43,24 +52,14 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
   };
 
   return (
-    <div className="min-h-screen bg-canvas">
-      <header className="no-print border-b border-line bg-surface px-4 py-3">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/"
-              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-            >
-              <BrandLogo size={24} />
-              SylloKite
-            </Link>
-            <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success">
-              {t.sharedReadOnly}
-            </span>
-          </div>
+    <AppShell mobileTitle={pack.title}>
+      <div className="no-print border-b border-line bg-surface px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2.5">
+          <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success">
+            {t.sharedReadOnly}
+          </span>
 
           <div className="flex flex-wrap items-center gap-2">
-            <PreferenceControls />
             <button
               type="button"
               onClick={() => {
@@ -92,7 +91,7 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
             )}
           </div>
         </div>
-      </header>
+      </div>
 
       <main className="mx-auto max-w-4xl p-4 sm:p-6">
         <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-xs">
@@ -109,7 +108,15 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
 
       {/* Lazy Slide-over PDF Drawer */}
       {drawerOpen && (
-        <Modal titleId="source-pdf-drawer-title" onClose={() => setDrawerOpen(false)} className="justify-end">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="source-pdf-drawer-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+          className="no-print fixed inset-0 z-50 flex justify-end bg-scrim/65 backdrop-blur-xs"
+        >
           <div className="flex h-full w-full max-w-2xl flex-col bg-surface shadow-2xl">
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <h2 id="source-pdf-drawer-title" className="text-sm font-semibold text-ink">
@@ -132,8 +139,8 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
               />
             </div>
           </div>
-        </Modal>
+        </div>
       )}
-    </div>
+    </AppShell>
   );
 }

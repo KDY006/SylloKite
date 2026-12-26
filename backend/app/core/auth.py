@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
+from threading import Lock
 from typing import Annotated
 from uuid import UUID
 
@@ -17,15 +18,17 @@ class Account:
     id: str
     email: str
     access_token: str
+    display_name: str = ""
 
 
 bearer = HTTPBearer(auto_error=False)
 PDF_TICKET_TTL = 600
+_jwks_lock = Lock()
 
 
 @lru_cache(maxsize=8)
 def jwks_client(issuer: str) -> jwt.PyJWKClient:
-    return jwt.PyJWKClient(f"{issuer}/.well-known/jwks.json", lifespan=300, timeout=5)
+    return jwt.PyJWKClient(f"{issuer}/.well-known/jwks.json", lifespan=3600, timeout=5)
 
 
 def signed_in_required() -> HTTPException:
@@ -49,14 +52,18 @@ def optional_account(
         header = jwt.get_unverified_header(token)
         if header.get("alg") != "ES256" or not isinstance(header.get("kid"), str):
             raise jwt.InvalidTokenError("Invalid signing header")
-        key = jwks_client(issuer).get_signing_key(header["kid"])
+        # Share the first JWKS fetch and subsequent refreshes across concurrent requests.
+        with _jwks_lock:
+            key = jwks_client(issuer).get_signing_key(header["kid"])
         claims = jwt.decode(
             token, key.key, algorithms=["ES256"], issuer=issuer, audience="authenticated",
             options={"require": ["exp", "sub", "iat", "iss", "aud"]},
         )
         if claims.get("role") != "authenticated" or claims.get("is_anonymous"):
             raise jwt.InvalidTokenError("Personal account required")
-        return Account(str(UUID(claims["sub"])), str(claims.get("email") or ""), token)
+        meta = claims.get("user_metadata")
+        meta_name = str(meta.get("display_name") or "").strip()[:80] if isinstance(meta, dict) else ""
+        return Account(str(UUID(claims["sub"])), str(claims.get("email") or ""), token, meta_name)
     except jwt.PyJWKClientConnectionError as exc:
         raise HTTPException(503, "Cannot reach the Supabase signing keys.") from exc
     except (jwt.PyJWTError, ValueError, TypeError) as exc:

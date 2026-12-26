@@ -30,6 +30,10 @@ export function AuthForm({
     const values = new FormData(event.currentTarget);
     const email = String(values.get("email") ?? "").trim();
     const password = String(values.get("password") ?? "");
+    const rawDisplayName = String(values.get("display_name") ?? "").trim();
+    const emailFallback = email.split("@")[0]?.trim() ?? "";
+    const displayName = (rawDisplayName || emailFallback).slice(0, 80);
+
     setPosting(true);
     setStatus(null);
     try {
@@ -38,7 +42,7 @@ export function AuthForm({
             email,
             password,
             options: {
-              data: { display_name: String(values.get("display_name") ?? "").trim() },
+              data: { display_name: displayName },
               emailRedirectTo: new URL("/auth/callback", window.location.origin).href,
             },
           })
@@ -98,8 +102,17 @@ export function AuthForm({
           <form method="post" onSubmit={submit} className="mt-5 space-y-4 text-sm">
             {signup && (
               <label className="block font-medium text-muted">
-                <span>{copy.name}</span>
-                <input name="display_name" autoComplete="name" maxLength={80} className={field} />
+                <span>
+                  {copy.name}{" "}
+                  <span className="font-normal text-subtle">({copy.optional})</span>
+                </span>
+                <input
+                  name="display_name"
+                  autoComplete="name"
+                  maxLength={80}
+                  placeholder={copy.displayNamePlaceholder}
+                  className={field}
+                />
               </label>
             )}
             <label className="block font-medium text-muted">
@@ -133,10 +146,6 @@ export function AuthForm({
               {posting ? copy.loading : heading}
             </button>
           </form>
-
-          {!signup && (
-            <p className="mt-4 rounded-xl bg-inset px-3 py-2 text-xs text-muted">{copy.judgeNote}</p>
-          )}
 
           <div className="mt-5 flex items-center justify-between gap-2 border-t border-line pt-4 text-xs font-medium">
             <Link href="/" className="text-muted hover:text-ink hover:underline">

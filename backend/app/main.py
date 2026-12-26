@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import re
+from contextlib import asynccontextmanager
 from functools import lru_cache
+from threading import Lock
 from typing import Literal
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -100,9 +103,21 @@ def pdf_path_for(request: Request, document):
     return cloud_for(request).get_pdf_path(document)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    with httpx.Client(
+        http2=True, timeout=httpx.Timeout(30, connect=5),
+        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20, keepalive_expiry=60),
+    ) as http:
+        app.state.supabase_http = http
+        app.state.cloud_lock = Lock()
+        app.state.cloud_repository = None
+        yield
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
-    app = FastAPI(title="SylloKite API", version="1.0.0")
+    app = FastAPI(title="SylloKite API", version="1.0.0", lifespan=lifespan)
     app.state.settings = cfg
     app.state.samples = get_repository
 

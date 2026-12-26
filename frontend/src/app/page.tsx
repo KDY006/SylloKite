@@ -2,16 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  ArrowRight,
-  CheckCircle2,
-  FileUp,
-  Settings,
-} from "lucide-react";
-import { PreferenceControls, usePreferences } from "@/components/Preferences";
-import { AccountNav, useAccountId } from "@/components/AccountNav";
-import { ByokModal } from "@/components/ByokModal";
-import { BrandLogo } from "@/components/BrandLogo";
+import { ArrowRight, CheckCircle2, FileUp } from "lucide-react";
+import { useAccountId } from "@/components/AccountNav";
+import { AppShell } from "@/components/AppShell";
+import { usePreferences } from "@/components/Preferences";
 import {
   checkHealth,
   getApiError,
@@ -28,14 +22,13 @@ export default function HomePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [stepIdx, setStepIdx] = useState<number>(-1);
   const [error, setError] = useState<ErrorMessage | "">("");
   const [previewTab, setPreviewTab] = useState<"qa" | "socratic" | "pack">("qa");
   const [highlightedPage, setHighlightedPage] = useState<1 | 2>(1);
-  const previewPage = t.previewPages[highlightedPage - 1];
+  const activeSlide = t.previewPages[highlightedPage - 1];
 
   useEffect(() => {
     checkHealth().then(setApiOnline);
@@ -96,49 +89,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas text-ink">
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
-          <div className="flex items-center gap-3">
-            <BrandLogo />
-            <span className="text-base font-bold tracking-tight text-ink">SylloKite</span>
-            <span
-              className={`hidden items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium sm:inline-flex ${
-                apiOnline === true
-                  ? "bg-success-soft text-success"
-                  : apiOnline === false
-                    ? "bg-danger-soft text-danger"
-                    : "bg-inset text-subtle"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  apiOnline === true
-                    ? "bg-current"
-                    : apiOnline === false
-                      ? "bg-current"
-                      : "bg-subtle"
-                }`}
-              />
-              {apiOnline === true ? t.apiReady : apiOnline === false ? t.apiOffline : t.apiChecking}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <AccountNav />
-            <PreferenceControls />
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:border-line-strong hover:bg-inset hover:text-ink"
-            >
-              <Settings aria-hidden="true" className="h-3.5 w-3.5" />
-              {t.settings}
-            </button>
-          </div>
-        </div>
-      </header>
-
+    <AppShell>
       <main className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 lg:pt-14">
         <section className="grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
           {/* Left: Thesis & Primary Action */}
@@ -255,46 +206,41 @@ export default function HomePage() {
             <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-inset/70 px-4 py-2.5">
                 <span className="text-xs font-semibold text-ink">{t.previewDocTitle}</span>
-                <span className="text-xs font-medium text-muted">
-                  {t.previewLabel}
-                </span>
+                <span className="text-xs font-medium text-muted">{t.previewLabel}</span>
               </div>
 
               <div className="grid divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-                {/* Miniature Source Page */}
                 <div className="bg-pdf p-4 text-slate-900">
                   <div className="flex items-center justify-between border-b border-slate-200 pb-2 font-mono text-xs text-slate-500">
                     <span>{t.pageNumber(highlightedPage)}</span>
                     <span>CS229 · PDF</span>
                   </div>
                   <p className="mt-3 text-xs font-semibold text-slate-800">
-                    {previewPage.title}
+                    {highlightedPage}. {activeSlide.title}
                   </p>
                   <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                    {previewPage.lead}{" "}
+                    {activeSlide.lead}{" "}
                     <mark className="rounded-xs bg-amber-200/80 px-1 py-0.5 font-medium text-slate-950 ring-1 ring-amber-500">
-                      {previewPage.quote}
+                      {activeSlide.quote}
                     </mark>{" "}
-                    {previewPage.tail}
+                    {activeSlide.tail}
                   </p>
                 </div>
 
-                {/* Interactive Mode Switcher & Citation Jump */}
                 <div className="flex flex-col justify-between gap-3 bg-canvas/55 p-4">
                   <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs">
                     {(
                       [
-                        ["qa", t.previewTabQa],
-                        ["socratic", t.previewTabSocratic],
-                        ["pack", t.previewTabPack],
+                        ["qa", t.chat],
+                        ["socratic", t.guided],
+                        ["pack", t.study],
                       ] as const
                     ).map(([key, label]) => (
                       <button
                         key={key}
                         type="button"
-                        aria-pressed={previewTab === key}
                         onClick={() => setPreviewTab(key)}
-                        className={`flex-1 rounded-lg px-2 py-1.5 font-semibold transition ${
+                        className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition ${
                           previewTab === key
                             ? "bg-surface text-ink shadow-2xs"
                             : "text-muted hover:text-ink"
@@ -309,13 +255,13 @@ export default function HomePage() {
                     {previewTab === "pack" ? (
                       <div className="space-y-1.5">
                         <p className="font-semibold text-ink">{t.flashcards}</p>
-                        <p className="leading-relaxed text-muted">{previewPage.flashcard}</p>
+                        <p className="leading-relaxed text-muted">{activeSlide.flashcard}</p>
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <p className="font-semibold text-ink">{previewPage.question}</p>
+                        <p className="font-semibold text-ink">{activeSlide.question}</p>
                         <p className="leading-relaxed text-muted">
-                          {previewTab === "qa" ? previewPage.answer : previewPage.hint}
+                          {previewTab === "qa" ? activeSlide.answer : activeSlide.hint}
                         </p>
                       </div>
                     )}
@@ -324,7 +270,6 @@ export default function HomePage() {
                       <button
                         type="button"
                         onClick={() => setHighlightedPage(1)}
-                        aria-pressed={highlightedPage === 1}
                         className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ring-1 transition ${
                           highlightedPage === 1
                             ? "bg-warning-hover text-warning ring-warning-line"
@@ -336,7 +281,6 @@ export default function HomePage() {
                       <button
                         type="button"
                         onClick={() => setHighlightedPage(2)}
-                        aria-pressed={highlightedPage === 2}
                         className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ring-1 transition ${
                           highlightedPage === 2
                             ? "bg-warning-hover text-warning ring-warning-line"
@@ -369,7 +313,21 @@ export default function HomePage() {
 
       <footer className="border-t border-line bg-surface/60">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-subtle sm:px-8">
-          <span>{t.footerNote}</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>{t.footerNote}</span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                apiOnline === true
+                  ? "bg-success-soft text-success"
+                  : apiOnline === false
+                    ? "bg-danger-soft text-danger"
+                    : "bg-inset text-subtle"
+              }`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {apiOnline === true ? t.apiReady : apiOnline === false ? t.apiOffline : t.apiChecking}
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleTrySample}
@@ -379,8 +337,6 @@ export default function HomePage() {
           </button>
         </div>
       </footer>
-
-      <ByokModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-    </div>
+    </AppShell>
   );
 }
