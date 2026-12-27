@@ -30,7 +30,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (protectedPage && !signedIn) {
-    const redirect = NextResponse.redirect(new URL("/login", request.url));
+    const redirect = NextResponse.redirect(new URL("/?auth=login", request.url));
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
     response = redirect;
   }
@@ -41,5 +41,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/login", "/signup", "/dashboard", "/history", "/settings", "/workspace/:path*", "/pack/:path*"],
+  matcher: ["/", "/dashboard", "/history", "/settings", "/workspace/:path*", "/pack/:path*"],
 };

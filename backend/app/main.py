@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -24,16 +24,10 @@ from app.core.rate_limit import get_trusted_client_ip, has_byok_key
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import PdfValidationError, normalize_search_text, parse_pdf_bytes
 from app.retrieval.highlighter import locate_citation
-from app.storage.cloud import cloud_for
+from app.storage.cloud import ApiProblem, FOLDERS_NOT_MIGRATED_CODE, cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack, WalkingSkeletonRepository
 from app.study_tools.localization import VIETNAMESE_SAMPLE_QUERIES, study_language, vietnamese_sample_content
 from app.library import router as library_router
-
-
-class ApiProblem(HTTPException):
-    def __init__(self, status_code: int, detail: str, code: str) -> None:
-        super().__init__(status_code, detail)
-        self.code = code
 
 
 def pack_content(pack: StoredStudyPack, locale: str) -> dict:
@@ -161,7 +155,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"document_id": SAMPLE_DOC_ID, "pack_id": SAMPLE_PACK_ID}
 
     @app.post("/api/documents/upload")
-    def upload_document(request: Request, account: CurrentAccount, file: UploadFile = File(...)) -> dict:
+    def upload_document(
+        request: Request,
+        account: CurrentAccount,
+        file: UploadFile = File(...),
+        folder_id: str | None = Form(default=None),
+    ) -> dict:
+        parsed_folder_id: str | None = None
+        if folder_id is not None and folder_id.strip():
+            try:
+                parsed_folder_id = str(UUID(folder_id.strip()))
+            except ValueError as exc:
+                raise HTTPException(422, "Invalid folder_id.") from exc
+
         raw = file.file.read(cfg.max_upload_bytes + 1)
         try:
             parsed = parse_pdf_bytes(
@@ -173,7 +179,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PdfValidationError as exc:
             raise ApiProblem(exc.status_code, exc.message, exc.code) from exc
 
-        doc, cached = cloud_for(request).save_upload(account.id, parsed, raw)
+        repo = cloud_for(request)
+        if parsed_folder_id is not None:
+            try:
+                if not repo.folder(parsed_folder_id, account.id):
+                    raise ApiProblem(404, "Folder not found.", "folder_not_found")
+            except ApiProblem as exc:
+                if exc.code == FOLDERS_NOT_MIGRATED_CODE:
+                    parsed_folder_id = None
+                else:
+                    raise
+
+        if parsed_folder_id is not None:
+            doc, cached = repo.save_upload(account.id, parsed, raw, folder_id=parsed_folder_id)
+        else:
+            doc, cached = repo.save_upload(account.id, parsed, raw)
         return {
             "document_id": doc.id,
             "title": doc.title,
@@ -182,6 +202,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "is_scanned_like": doc.is_scanned_like,
             "status": doc.status,
             "cached": cached,
+            "folder_id": doc.folder_id,
         }
 
     @app.get("/api/documents/{document_id}")
@@ -199,6 +220,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "is_sample": doc.is_sample,
             "status": doc.status,
             "created_at": doc.created_at,
+            "folder_id": doc.folder_id,
         }
 
     @app.get("/api/documents/{document_id}/pdf")

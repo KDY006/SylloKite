@@ -33,6 +33,7 @@ class StoredDocument:
     last_accessed_at: str
     user_id: str | None = None
     is_seed_protected: bool = False
+    folder_id: str | None = None
 
 
 @dataclass

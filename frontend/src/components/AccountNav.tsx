@@ -140,16 +140,14 @@ export function AccountNav() {
     return (
       <nav aria-label="Account" className="no-print flex flex-wrap items-center gap-1.5">
         <Link
-          className={navLinkClass("/login")}
-          href="/login"
-          aria-current={pathname === "/login" ? "page" : undefined}
+          className="inline-flex min-h-8 items-center rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+          href="/?auth=login"
         >
           {t.login}
         </Link>
         <Link
           className="inline-flex min-h-8 items-center rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-inset"
-          href="/signup"
-          aria-current={pathname === "/signup" ? "page" : undefined}
+          href="/?auth=signup"
         >
           {t.signup}
         </Link>

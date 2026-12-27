@@ -1,5 +1,5 @@
 import type {
-  CardProgress, ChatMessage, ChatResponse, DocumentMeta, LibraryDocument, Profile, QuizAttempt, StudyHistory, StudyPack,
+  CardProgress, ChatMessage, ChatResponse, DocumentMeta, Folder, FolderColor, LibraryDocument, Profile, QuizAttempt, StudyHistory, StudyPack,
 } from "./types";
 import { browserAuth } from "./supabase/browser";
 import type { messages } from "./messages";
@@ -14,9 +14,19 @@ type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed
 export type ErrorMessage = ErrorFallback | { code: string; fallback: ErrorFallback };
 
 class ApiError extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(message: string, readonly code?: string, readonly status?: number) {
     super(message);
   }
+}
+
+export function isFoldersNotMigratedError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.code === "folders_not_migrated" || error.status === 503;
+  }
+  if (error && typeof error === "object" && "code" in error) {
+    return (error as { code?: unknown }).code === "folders_not_migrated";
+  }
+  return false;
 }
 
 export function getApiError(error: unknown, fallback: ErrorFallback): ErrorMessage {
@@ -102,12 +112,17 @@ async function handleJson<T>(res: Response): Promise<T> {
     let code = res.status === 401 ? "auth_required" : undefined;
     try {
       const body = await res.json();
-      if (typeof body?.detail === "string") message = body.detail;
+      if (typeof body?.detail === "string") {
+        message = body.detail;
+      } else if (body?.detail && typeof body.detail === "object") {
+        if (typeof body.detail.message === "string") message = body.detail.message;
+        if (typeof body.detail.code === "string") code = body.detail.code;
+      }
       if (typeof body?.code === "string") code = body.code;
     } catch {
       // ignore non-json error body
     }
-    throw new ApiError(message, code);
+    throw new ApiError(message, code, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -125,7 +140,10 @@ export async function getSampleIds(): Promise<{ document_id: string; pack_id: st
   return getJson("/api/sample");
 }
 
-export async function uploadPdf(file: File): Promise<{
+export async function uploadPdf(
+  file: File,
+  folderId?: string | null,
+): Promise<{
   document_id: string;
   title: string;
   page_count: number;
@@ -133,6 +151,9 @@ export async function uploadPdf(file: File): Promise<{
 }> {
   const form = new FormData();
   form.append("file", file);
+  if (folderId) {
+    form.append("folder_id", folderId);
+  }
   const res = await accountFetch("/api/documents/upload", {
     method: "POST",
     body: form,
@@ -195,6 +216,26 @@ export async function deleteStudyPack(id: string): Promise<void> {
 export const fetchProfile = () => privateJson<Profile>("/api/me");
 export const fetchLibrary = () => privateJson<LibraryDocument[]>("/api/documents");
 export const deleteDocument = (id: string) => privateJson(`/api/documents/${id}`, { method: "DELETE" });
+export const updateDocument = (
+  id: string,
+  values: { title?: string; folder_id?: string | null },
+) =>
+  privateJson<{ id: string; title: string; folder_id: string | null }>(
+    `/api/documents/${id}`,
+    jsonBody("PATCH", values),
+  );
+export const fetchFolders = () => privateJson<Folder[]>("/api/folders");
+export const createFolder = (values: {
+  name: string;
+  color?: FolderColor;
+  parent_id?: string | null;
+}) => privateJson<Folder>("/api/folders", jsonBody("POST", values));
+export const updateFolder = (
+  id: string,
+  values: { name?: string; color?: FolderColor; parent_id?: string | null },
+) => privateJson<Folder>(`/api/folders/${id}`, jsonBody("PATCH", values));
+export const deleteFolder = (id: string) =>
+  privateJson<{ deleted: boolean }>(`/api/folders/${id}`, { method: "DELETE" });
 export const fetchHistory = () => privateJson<StudyHistory>("/api/history");
 export const fetchChat = (id: string) => privateJson<ChatMessage[]>(`/api/documents/${id}/chat`);
 export const fetchOwnedPack = (id: string) => privateJson<StudyPack>(`/api/packs/${id}`);

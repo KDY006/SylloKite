@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, Request
+from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 from supabase import Client, ClientOptions, create_client
 
@@ -18,9 +20,60 @@ from app.storage.repository import StoredDocument, StoredStudyPack
 
 logger = logging.getLogger(__name__)
 
+FOLDERS_NOT_MIGRATED_DETAIL = "Folders migration 003_folders.sql has not been applied yet."
+FOLDERS_NOT_MIGRATED_CODE = "folders_not_migrated"
+FOLDER_COLUMNS = "id,name,color,parent_id,created_at,updated_at"
+
+
+class ApiProblem(HTTPException):
+    def __init__(self, status_code: int, detail: str, code: str) -> None:
+        super().__init__(status_code, detail)
+        self.code = code
+
 
 def first(rows: list[dict]) -> dict | None:
     return rows[0] if rows else None
+
+
+def _api_error_text(exc: APIError) -> tuple[str, str]:
+    code = str(getattr(exc, "code", "") or "").upper()
+    message = " ".join(
+        str(part)
+        for part in (getattr(exc, "message", ""), getattr(exc, "details", ""), getattr(exc, "hint", ""), str(exc))
+        if part
+    ).lower()
+    return code, message
+
+
+def is_folders_table_missing(exc: APIError) -> bool:
+    code, text = _api_error_text(exc)
+    if code in {"PGRST205", "42P01"}:
+        return True
+    return (
+        ("folders" in text or "relation" in text)
+        and ("does not exist" in text or "schema cache" in text or "could not find the table" in text)
+    )
+
+
+def is_folder_column_missing(exc: APIError) -> bool:
+    code, text = _api_error_text(exc)
+    if code in {"PGRST204", "42703"}:
+        return "folder_id" in text or "column" in text or not text.strip()
+    return (
+        "folder_id" in text
+        and ("does not exist" in text or "schema cache" in text or "could not find" in text)
+    )
+
+
+def _folder_payload(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "color": row["color"],
+        "parent_id": row.get("parent_id"),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
 
 
 class CloudRepository:
@@ -43,9 +96,200 @@ class CloudRepository:
         return self.profile(user_id)
 
     def documents(self, user_id: str) -> list[dict]:
-        return self.client.table("documents").select(
-            "id,title,page_count,is_scanned_like,status,created_at,is_seed_protected,study_packs(count)"
-        ).eq("user_id", user_id).order("created_at", desc=True).execute().data
+        try:
+            rows = self.client.table("documents").select(
+                "id,title,page_count,is_scanned_like,status,created_at,is_seed_protected,folder_id,study_packs(count)"
+            ).eq("user_id", user_id).order("created_at", desc=True).execute().data
+            return [{**row, "folder_id": row.get("folder_id")} for row in rows]
+        except APIError as exc:
+            if not is_folder_column_missing(exc):
+                raise
+            rows = self.client.table("documents").select(
+                "id,title,page_count,is_scanned_like,status,created_at,is_seed_protected,study_packs(count)"
+            ).eq("user_id", user_id).order("created_at", desc=True).execute().data
+            return [{**row, "folder_id": None} for row in rows]
+
+    def folders(self, user_id: str) -> list[dict]:
+        try:
+            rows = self.client.table("folders").select(FOLDER_COLUMNS).eq(
+                "user_id", user_id
+            ).order("name").execute().data
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        return [_folder_payload(row) for row in rows]
+
+    def folder(self, folder_id: str, user_id: str) -> dict | None:
+        try:
+            row = first(
+                self.client.table("folders")
+                .select(FOLDER_COLUMNS)
+                .eq("id", folder_id)
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        return _folder_payload(row) if row else None
+
+    def create_folder(
+        self,
+        user_id: str,
+        name: str,
+        color: str = "yellow",
+        parent_id: str | None = None,
+    ) -> dict:
+        if parent_id is not None and not self.folder(parent_id, user_id):
+            raise ApiProblem(404, "Parent folder not found.", "folder_not_found")
+        payload = {
+            "user_id": user_id,
+            "name": name,
+            "color": color,
+            "parent_id": parent_id,
+        }
+        try:
+            row = first(self.client.table("folders").insert(payload).execute().data)
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        if not row:
+            raise HTTPException(503, "Folder could not be created.")
+        return _folder_payload(row)
+
+    def update_folder(self, folder_id: str, user_id: str, changes: dict) -> dict:
+        existing = self.folder(folder_id, user_id)
+        if not existing:
+            raise ApiProblem(404, "Folder not found.", "folder_not_found")
+        if "parent_id" in changes:
+            new_parent = changes["parent_id"]
+            if new_parent is not None:
+                if new_parent == folder_id:
+                    raise ApiProblem(400, "A folder cannot be its own parent.", "folder_cycle")
+                all_folders = self.folders(user_id)
+                parent_by_id = {row["id"]: row.get("parent_id") for row in all_folders}
+                if new_parent not in parent_by_id:
+                    raise ApiProblem(404, "Parent folder not found.", "folder_not_found")
+                cursor: str | None = new_parent
+                visited: set[str] = set()
+                while cursor is not None:
+                    if cursor == folder_id:
+                        raise ApiProblem(
+                            400, "Cannot move a folder into one of its descendants.", "folder_cycle"
+                        )
+                    if cursor in visited:
+                        break
+                    visited.add(cursor)
+                    cursor = parent_by_id.get(cursor)
+        if not changes:
+            return existing
+        update_payload = {**changes, "updated_at": datetime.now(timezone.utc).isoformat()}
+        try:
+            row = first(
+                self.client.table("folders")
+                .update(update_payload)
+                .eq("id", folder_id)
+                .eq("user_id", user_id)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        if not row:
+            raise ApiProblem(404, "Folder not found.", "folder_not_found")
+        return _folder_payload(row)
+
+    def delete_folder(self, folder_id: str, user_id: str) -> None:
+        if not self.folder(folder_id, user_id):
+            raise ApiProblem(404, "Folder not found.", "folder_not_found")
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            self.client.table("folders").update(
+                {"parent_id": None, "updated_at": now}
+            ).eq("user_id", user_id).eq("parent_id", folder_id).execute()
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        try:
+            self.client.table("documents").update({"folder_id": None}).eq(
+                "user_id", user_id
+            ).eq("folder_id", folder_id).execute()
+        except APIError as exc:
+            if not is_folder_column_missing(exc):
+                raise
+        try:
+            self.client.table("folders").delete().eq("id", folder_id).eq("user_id", user_id).execute()
+        except APIError as exc:
+            if is_folders_table_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+
+    def update_document(self, document_id: str, user_id: str, changes: dict) -> dict:
+        try:
+            existing = first(
+                self.client.table("documents")
+                .select("id,title,is_seed_protected,folder_id")
+                .eq("id", document_id)
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if not is_folder_column_missing(exc):
+                raise
+            existing = first(
+                self.client.table("documents")
+                .select("id,title,is_seed_protected")
+                .eq("id", document_id)
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if existing is not None:
+                existing = {**existing, "folder_id": None}
+        if not existing:
+            raise ApiProblem(404, "Document not found.", "document_not_found")
+        if "title" in changes and existing.get("is_seed_protected"):
+            raise HTTPException(403, "This demo document is protected and cannot be renamed.")
+        if "folder_id" in changes and changes["folder_id"] is not None:
+            if not self.folder(changes["folder_id"], user_id):
+                raise ApiProblem(404, "Folder not found.", "folder_not_found")
+        if not changes:
+            return {
+                "id": existing["id"],
+                "title": existing["title"],
+                "folder_id": existing.get("folder_id"),
+            }
+        try:
+            row = first(
+                self.client.table("documents")
+                .update(changes)
+                .eq("id", document_id)
+                .eq("user_id", user_id)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_folder_column_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        if not row:
+            raise ApiProblem(404, "Document not found.", "document_not_found")
+        return {
+            "id": row["id"],
+            "title": row["title"],
+            "folder_id": row.get("folder_id"),
+        }
 
     def document(self, document_id: str, user_id: str | None, *, public_source: bool = False) -> StoredDocument | None:
         if user_id is None and not public_source:
@@ -74,7 +318,13 @@ class CloudRepository:
         return self.cache.put(document.sha256, self.bucket.download(document.storage_path))
 
     def save_upload(
-        self, user_id: str, parsed: ParsedDocument, content: bytes, *, protected: bool = False
+        self,
+        user_id: str,
+        parsed: ParsedDocument,
+        content: bytes,
+        *,
+        protected: bool = False,
+        folder_id: str | None = None,
     ) -> tuple[StoredDocument, bool]:
         def find_existing() -> dict | None:
             return first(self.client.table("documents").select("*").eq(
@@ -94,10 +344,33 @@ class CloudRepository:
             "toc_json": parsed.toc_json, "storage_path": path, "is_scanned_like": parsed.is_scanned_like,
             "is_seed_protected": protected,
         }
+        if folder_id is not None:
+            payload["folder_id"] = folder_id
+        chunks_payload = [asdict(chunk) for chunk in parsed.chunks]
         try:
             row = first(self.client.rpc("syllokite_store_document", {
-                "p_doc": payload, "p_chunks": [asdict(chunk) for chunk in parsed.chunks],
+                "p_doc": payload, "p_chunks": chunks_payload,
             }).execute().data)
+        except APIError as exc:
+            if folder_id is not None and is_folder_column_missing(exc):
+                fallback_payload = {k: v for k, v in payload.items() if k != "folder_id"}
+                try:
+                    row = first(self.client.rpc("syllokite_store_document", {
+                        "p_doc": fallback_payload, "p_chunks": chunks_payload,
+                    }).execute().data)
+                except Exception:
+                    saved = find_existing()
+                    if saved and saved["id"] == document_id:
+                        return StoredDocument(**saved, chunks=[]), False
+                    self.bucket.remove([path])
+                    raise
+            else:
+                # A failed network response can follow a committed insert. Check before removing the object.
+                saved = find_existing()
+                if saved and saved["id"] == document_id:
+                    return StoredDocument(**saved, chunks=[]), False
+                self.bucket.remove([path])
+                raise
         except Exception:
             # A failed network response can follow a committed insert. Check before removing the object.
             saved = find_existing()
@@ -106,6 +379,21 @@ class CloudRepository:
             self.bucket.remove([path])
             raise
         if row:
+            if folder_id is not None and row.get("folder_id") != folder_id:
+                try:
+                    updated = first(
+                        self.client.table("documents")
+                        .update({"folder_id": folder_id})
+                        .eq("id", row["id"])
+                        .eq("user_id", user_id)
+                        .execute()
+                        .data
+                    )
+                    if updated:
+                        row = updated
+                except APIError as exc:
+                    if not is_folder_column_missing(exc):
+                        raise
             return StoredDocument(**row, chunks=[]), False
         self.bucket.remove([path])
         existing = find_existing()

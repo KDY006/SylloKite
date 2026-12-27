@@ -87,6 +87,17 @@ export interface Profile {
   preferred_theme: "light" | "dark";
 }
 
+export type FolderColor = "yellow" | "mint" | "pink" | "sky";
+
+export interface Folder {
+  id: string;
+  name: string;
+  color: FolderColor;
+  parent_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LibraryDocument {
   id: string;
   title: string;
@@ -95,6 +106,7 @@ export interface LibraryDocument {
   status: string;
   is_scanned_like: boolean;
   is_seed_protected: boolean;
+  folder_id?: string | null;
   study_packs: { count: number }[];
 }
 

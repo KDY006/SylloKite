@@ -4,7 +4,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from supabase_auth.errors import AuthApiError
 
 from app.core.auth import Account, CurrentAccount
@@ -36,6 +36,54 @@ class QuizAnswers(BaseModel):
 
 class PackVisibility(BaseModel):
     is_public: bool
+
+
+FolderColor = Literal["yellow", "mint", "pink", "sky"]
+
+
+class FolderCreate(BaseModel):
+    name: str
+    color: FolderColor = "yellow"
+    parent_id: UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not 1 <= len(cleaned) <= 80:
+            raise ValueError("Folder name must be between 1 and 80 characters.")
+        return cleaned
+
+
+class FolderUpdate(BaseModel):
+    name: str | None = None
+    color: FolderColor | None = None
+    parent_id: UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not 1 <= len(cleaned) <= 80:
+            raise ValueError("Folder name must be between 1 and 80 characters.")
+        return cleaned
+
+
+class DocumentUpdate(BaseModel):
+    title: str | None = None
+    folder_id: UUID | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not 1 <= len(cleaned) <= 160:
+            raise ValueError("Document title must be between 1 and 160 characters.")
+        return cleaned
 
 
 def check_demo_account(repo: CloudRepository, user_id: str) -> None:
@@ -122,9 +170,60 @@ def delete_me(account: CurrentAccount, repo: Cloud) -> dict:
     return {"deleted": True}
 
 
+@router.get("/folders")
+def list_folders(account: CurrentAccount, repo: Cloud) -> list[dict]:
+    return repo.folders(account.id)
+
+
+@router.post("/folders", status_code=201)
+def create_folder(body: FolderCreate, account: CurrentAccount, repo: Cloud) -> dict:
+    return repo.create_folder(
+        account.id,
+        name=body.name,
+        color=body.color,
+        parent_id=str(body.parent_id) if body.parent_id is not None else None,
+    )
+
+
+@router.patch("/folders/{folder_id}")
+def update_folder(folder_id: UUID, body: FolderUpdate, account: CurrentAccount, repo: Cloud) -> dict:
+    changes: dict = {}
+    if "name" in body.model_fields_set:
+        if body.name is None:
+            raise HTTPException(422, "Folder name cannot be null.")
+        changes["name"] = body.name
+    if "color" in body.model_fields_set:
+        if body.color is None:
+            raise HTTPException(422, "Folder color cannot be null.")
+        changes["color"] = body.color
+    if "parent_id" in body.model_fields_set:
+        changes["parent_id"] = str(body.parent_id) if body.parent_id is not None else None
+    return repo.update_folder(str(folder_id), account.id, changes)
+
+
+@router.delete("/folders/{folder_id}")
+def delete_folder(folder_id: UUID, account: CurrentAccount, repo: Cloud) -> dict:
+    repo.delete_folder(str(folder_id), account.id)
+    return {"deleted": True}
+
+
 @router.get("/documents")
 def list_documents(account: CurrentAccount, repo: Cloud) -> list[dict]:
     return repo.documents(account.id)
+
+
+@router.patch("/documents/{document_id}")
+def update_document(document_id: UUID, body: DocumentUpdate, account: CurrentAccount, repo: Cloud) -> dict:
+    if str(document_id) == SAMPLE_DOC_ID:
+        raise HTTPException(403, "The sample lecture cannot be modified.")
+    changes: dict = {}
+    if "title" in body.model_fields_set:
+        if body.title is None:
+            raise HTTPException(422, "Document title cannot be null.")
+        changes["title"] = body.title
+    if "folder_id" in body.model_fields_set:
+        changes["folder_id"] = str(body.folder_id) if body.folder_id is not None else None
+    return repo.update_document(str(document_id), account.id, changes)
 
 
 @router.delete("/documents/{document_id}")

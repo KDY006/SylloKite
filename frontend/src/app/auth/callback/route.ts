@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     : tokenHash
       ? await supabase?.auth.verifyOtp({ token_hash: tokenHash, type: "email" })
       : undefined;
-  const path = result && !result.error ? "/dashboard" : "/login?confirmation=failed";
+  const path = result && !result.error ? "/dashboard" : "/?auth=login&confirmation=failed";
   const response = NextResponse.redirect(new URL(path, request.url));
   response.headers.set("Cache-Control", "private, no-store");
   return response;

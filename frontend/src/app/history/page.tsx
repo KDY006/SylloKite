@@ -3,6 +3,6 @@ import { HistoryScreen } from "@/components/AccountScreens";
 import { getAccountId } from "@/lib/supabase/server";
 
 export default async function HistoryPage() {
-  if (!await getAccountId()) redirect("/login");
+  if (!await getAccountId()) redirect("/?auth=login");
   return <HistoryScreen />;
 }

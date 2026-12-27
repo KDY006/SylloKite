@@ -205,72 +205,74 @@ export function AppShell({
           })}
         </ul>
 
-        {/* Preferences (Language & Theme; API Key lives in Account Settings) */}
-        <div className="mt-6 border-t border-dashed border-line-strong/60 pt-4">
-          {!isCompact && (
-            <p className="mb-2 px-2 font-display text-base tracking-wide text-subtle">
-              {copy.preferencesNav}
-            </p>
-          )}
-          <div className="space-y-1">
-            {isCompact ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setLocale(locale === "en" ? "vi" : "en")}
-                  aria-label={t.language}
-                  title={`${t.language}: ${locale === "en" ? "English" : "Tiếng Việt"}`}
-                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
-                >
-                  <Languages className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                  aria-label={t.appearance}
-                  title={theme === "dark" ? t.dark : t.light}
-                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
-                >
-                  {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-                </button>
-              </>
-            ) : (
-              <>
-                <label className="flex min-h-9 items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80">
-                  <Languages aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  <span className="sr-only">{t.language}</span>
-                  <select
-                    className="w-full cursor-pointer bg-transparent py-1 text-xs font-medium text-ink focus:outline-none"
-                    value={locale}
-                    onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}
-                  >
-                    <option value="en" lang="en" className="bg-surface text-ink">
-                      English
-                    </option>
-                    <option value="vi" lang="vi" className="bg-surface text-ink">
-                      Tiếng Việt
-                    </option>
-                  </select>
-                </label>
-
-                <button
-                  type="button"
-                  aria-label={t.appearance}
-                  aria-pressed={theme === "dark"}
-                  onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                  className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80 hover:text-ink"
-                >
-                  {theme === "dark" ? (
-                    <Moon aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  ) : (
-                    <Sun aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  )}
-                  <span>{theme === "dark" ? t.dark : t.light}</span>
-                </button>
-              </>
+        {/* Preferences (guest-only; signed-in users manage preferences in /settings) */}
+        {!accountId && (
+          <div className="mt-6 border-t border-dashed border-line-strong/60 pt-4">
+            {!isCompact && (
+              <p className="mb-2 px-2 font-display text-base tracking-wide text-subtle">
+                {copy.preferencesNav}
+              </p>
             )}
+            <div className="space-y-1">
+              {isCompact ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLocale(locale === "en" ? "vi" : "en")}
+                    aria-label={t.language}
+                    title={`${t.language}: ${locale === "en" ? "English" : "Tiếng Việt"}`}
+                    className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
+                  >
+                    <Languages className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                    aria-label={t.appearance}
+                    title={theme === "dark" ? t.dark : t.light}
+                    className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
+                  >
+                    {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label className="flex min-h-9 items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80">
+                    <Languages aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    <span className="sr-only">{t.language}</span>
+                    <select
+                      className="w-full cursor-pointer bg-transparent py-1 text-xs font-medium text-ink focus:outline-none"
+                      value={locale}
+                      onChange={(event) => setLocale(event.target.value === "en" ? "en" : "vi")}
+                    >
+                      <option value="en" lang="en" className="bg-surface text-ink">
+                        English
+                      </option>
+                      <option value="vi" lang="vi" className="bg-surface text-ink">
+                        Tiếng Việt
+                      </option>
+                    </select>
+                  </label>
+
+                  <button
+                    type="button"
+                    aria-label={t.appearance}
+                    aria-pressed={theme === "dark"}
+                    onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                    className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80 hover:text-ink"
+                  >
+                    {theme === "dark" ? (
+                      <Moon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <Sun aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>{theme === "dark" ? t.dark : t.light}</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </nav>
 
       {/* Bottom Account Footer */}
@@ -345,7 +347,7 @@ export function AppShell({
         ) : (
           <div className="space-y-1.5">
             <Link
-              href="/login"
+              href="/?auth=login"
               onClick={closeDrawer}
               title={isCompact ? copy.login : undefined}
               className={`flex min-h-9 items-center rounded-xl text-xs font-semibold transition ${
@@ -356,7 +358,7 @@ export function AppShell({
               {!isCompact && <span>{copy.login}</span>}
             </Link>
             <Link
-              href="/signup"
+              href="/?auth=signup"
               onClick={closeDrawer}
               title={isCompact ? copy.signup : undefined}
               className={`flex min-h-9 items-center rounded-xl border border-line bg-surface text-xs font-semibold text-ink transition hover:bg-hl-yellow/40 ${
@@ -441,7 +443,7 @@ export function AppShell({
             </Link>
           ) : (
             <Link
-              href="/login"
+              href="/?auth=login"
               className="inline-flex min-h-8 shrink-0 items-center rounded-xl bg-primary px-3 py-1 text-xs font-semibold text-primary-ink"
             >
               {copy.login}
