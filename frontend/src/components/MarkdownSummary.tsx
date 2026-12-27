@@ -8,7 +8,7 @@ function renderCodeAndText(text: string): ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded-md bg-warning-hover px-1.5 py-0.5 font-mono text-xs font-semibold text-warning"
+          className="hl-mark font-mono text-xs font-semibold"
         >
           {part.slice(1, -1)}
         </code>

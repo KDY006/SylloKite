@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { KeyRound, ShieldCheck, X } from "lucide-react";
+import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { Modal } from "@/components/Modal";
 import { getByokKey, setByokKey } from "@/lib/api";
@@ -36,11 +37,12 @@ export function ByokModal({ open, onClose }: ByokModalProps) {
 
   return (
     <Modal titleId="byok-modal-title" onClose={onClose} className="items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-xl">
+      <div className="paper-card relative w-full max-w-md p-6">
+        <WashiTape variant="sky" className="-top-2.5 left-1/2 -translate-x-1/2 -rotate-1" />
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound aria-hidden="true" className="h-5 w-5 text-accent" />
-            <h2 id="byok-modal-title" className="text-base font-semibold text-ink">
+            <h2 id="byok-modal-title" className="font-display text-xl tracking-wide text-ink">
               {t.apiSettings}
             </h2>
           </div>

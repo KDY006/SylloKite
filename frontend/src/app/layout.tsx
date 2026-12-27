@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Be_Vietnam_Pro, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
+import { Be_Vietnam_Pro, JetBrains_Mono, Patrick_Hand } from "next/font/google";
 import { PreferencesProvider } from "@/components/Preferences";
 import { AccountProvider } from "@/components/AccountNav";
 import { messages } from "@/lib/messages";
@@ -13,9 +13,9 @@ const sansFont = Be_Vietnam_Pro({
   display: "swap",
 });
 
-const displayFont = Source_Serif_4({
+const displayFont = Patrick_Hand({
   subsets: ["latin", "vietnamese"],
-  weight: ["600", "700"],
+  weight: "400",
   variable: "--font-display-family",
   display: "swap",
 });

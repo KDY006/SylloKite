@@ -4,19 +4,14 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  BookOpen,
   History,
   Home,
-  KeyRound,
   Languages,
-  Layers,
   Library,
   LogIn,
   LogOut,
   Menu,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Settings,
   Sun,
   UserPlus,
@@ -24,13 +19,41 @@ import {
 } from "lucide-react";
 import { getDisplayName, getInitial, useAccountId, useAccountProfile } from "./AccountNav";
 import { BrandLogo } from "./BrandLogo";
-import { ByokModal } from "./ByokModal";
 import { usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
 import { browserAuth } from "@/lib/supabase/browser";
 
-export const SAMPLE_DOC_ID = "00000000-0000-4000-8000-000000000101";
-export const SAMPLE_PACK_ID = "00000000-0000-4000-8000-000000000201";
+type TabTone = "yellow" | "sky" | "mint" | "pink";
+
+const tabToneStyles: Record<
+  TabTone,
+  { active: string; chip: string; hover: string }
+> = {
+  yellow: {
+    active:
+      "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink shadow-[2px_3px_10px_rgba(43,43,43,0.09)]",
+    chip: "bg-hl-yellow/80 text-hl-yellow-ink",
+    hover: "hover:border-hl-yellow-line/70 hover:bg-hl-yellow/45 hover:text-ink",
+  },
+  sky: {
+    active:
+      "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-[2px_3px_10px_rgba(43,43,43,0.09)]",
+    chip: "bg-hl-sky/80 text-hl-sky-ink",
+    hover: "hover:border-hl-sky-line/70 hover:bg-hl-sky/45 hover:text-ink",
+  },
+  mint: {
+    active:
+      "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-[2px_3px_10px_rgba(43,43,43,0.09)]",
+    chip: "bg-hl-mint/80 text-hl-mint-ink",
+    hover: "hover:border-hl-mint-line/70 hover:bg-hl-mint/45 hover:text-ink",
+  },
+  pink: {
+    active:
+      "border-hl-pink-line bg-hl-pink text-hl-pink-ink shadow-[2px_3px_10px_rgba(43,43,43,0.09)]",
+    chip: "bg-hl-pink/80 text-hl-pink-ink",
+    hover: "hover:border-hl-pink-line/70 hover:bg-hl-pink/45 hover:text-ink",
+  },
+};
 
 interface AppShellProps {
   children: ReactNode;
@@ -54,7 +77,6 @@ export function AppShell({
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -72,101 +94,86 @@ export function AppShell({
     router.refresh();
   };
 
+  const handleDesktopSidebarClick = (event: React.MouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("a, button, select, input, label")) return;
+    setCollapsed((c) => !c);
+  };
+
   const displayName = getDisplayName(profile);
   const initial = getInitial(displayName, locale);
 
-  const navItems = accountId
+  const navItems: Array<{
+    href: string;
+    label: string;
+    icon: typeof Home;
+    active: boolean;
+    tone: TabTone;
+  }> = accountId
     ? [
-        { href: "/", label: t.home, icon: Home, active: pathname === "/" },
+        { href: "/", label: t.home, icon: Home, active: pathname === "/", tone: "yellow" },
         {
           href: "/dashboard",
           label: copy.library,
           icon: Library,
           active: pathname === "/dashboard",
+          tone: "sky",
         },
         {
           href: "/history",
           label: copy.history,
           icon: History,
           active: pathname === "/history",
-        },
-        {
-          href: `/workspace/${SAMPLE_DOC_ID}`,
-          label: t.sample,
-          icon: BookOpen,
-          active: pathname === `/workspace/${SAMPLE_DOC_ID}`,
+          tone: "mint",
         },
       ]
-    : [
-        { href: "/", label: t.home, icon: Home, active: pathname === "/" },
-        {
-          href: `/workspace/${SAMPLE_DOC_ID}`,
-          label: t.sample,
-          icon: BookOpen,
-          active: pathname === `/workspace/${SAMPLE_DOC_ID}`,
-        },
-        {
-          href: `/pack/${SAMPLE_PACK_ID}`,
-          label: copy.samplePack,
-          icon: Layers,
-          active: pathname === `/pack/${SAMPLE_PACK_ID}`,
-        },
-      ];
+    : [{ href: "/", label: t.home, icon: Home, active: pathname === "/", tone: "yellow" }];
 
   const renderSidebarContent = (isCompact: boolean, closeDrawer?: () => void) => (
     <div className="flex h-full flex-col">
-      {/* Brand + Collapse Toggle */}
+      {/* Brand Header */}
       <div
         className={`flex items-center border-b border-line px-3 py-3.5 ${
-          isCompact ? "flex-col gap-2.5" : "justify-between gap-2"
+          isCompact ? "justify-center" : "justify-between gap-2"
         }`}
       >
         <Link
           href="/"
           onClick={closeDrawer}
           title="SylloKite"
-          className="flex min-w-0 items-center gap-2.5 text-sm font-bold tracking-tight text-ink"
+          className="flex min-w-0 items-center gap-2.5 text-ink"
         >
-          <BrandLogo size={28} />
-          {!isCompact && <span className="truncate text-base">SylloKite</span>}
+          <BrandLogo size={30} />
+          {!isCompact && (
+            <span className="truncate font-display text-2xl leading-none tracking-wide">
+              SylloKite
+            </span>
+          )}
         </Link>
 
-        {closeDrawer ? (
+        {closeDrawer && (
           <button
             type="button"
             onClick={closeDrawer}
             aria-label={copy.closeNavigation}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-inset hover:text-ink"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-muted transition hover:border-line hover:bg-surface hover:text-ink"
           >
             <X className="h-4 w-4" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={isCompact ? copy.expandSidebar : copy.collapseSidebar}
-            title={isCompact ? copy.expandSidebar : copy.collapseSidebar}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-inset hover:text-ink"
-          >
-            {isCompact ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
           </button>
         )}
       </div>
 
-      {/* Primary Study Navigation */}
+      {/* Primary Study Navigation — Multicolor Notebook Index Tabs */}
       <nav aria-label={copy.studyNav} className="flex-1 overflow-y-auto px-2.5 py-4">
         {!isCompact && (
-          <p className="mb-2 px-2.5 text-xs font-semibold uppercase tracking-wider text-subtle">
+          <p className="mb-2 px-2 font-display text-base tracking-wide text-subtle">
             {copy.studyNav}
           </p>
         )}
-        <ul className="space-y-1">
+        <ul className="space-y-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
+            const palette = tabToneStyles[item.tone];
             return (
               <li key={item.href}>
                 <Link
@@ -174,15 +181,23 @@ export function AppShell({
                   onClick={closeDrawer}
                   aria-current={item.active ? "page" : undefined}
                   title={isCompact ? item.label : undefined}
-                  className={`flex min-h-9 items-center rounded-xl text-sm font-medium transition ${
-                    isCompact ? "justify-center px-2" : "gap-2.5 px-2.5"
+                  className={`index-tab flex min-h-10 items-center border text-sm font-medium ${
+                    isCompact
+                      ? "justify-center rounded-xl px-2"
+                      : "gap-2.5 rounded-r-xl rounded-l-md px-2.5"
                   } ${
                     item.active
-                      ? "bg-accent-soft text-accent ring-1 ring-accent-line"
-                      : "text-muted hover:bg-inset hover:text-ink"
+                      ? `${palette.active} font-semibold`
+                      : `border-transparent bg-surface/65 text-muted ${palette.hover}`
                   }`}
                 >
-                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <span
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+                      item.active ? "bg-surface/65" : palette.chip
+                    }`}
+                  >
+                    <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+                  </span>
                   {!isCompact && <span className="truncate">{item.label}</span>}
                 </Link>
               </li>
@@ -190,10 +205,10 @@ export function AppShell({
           })}
         </ul>
 
-        {/* Preferences & API Key Utilities */}
-        <div className="mt-6 border-t border-line pt-4">
+        {/* Preferences (Language & Theme; API Key lives in Account Settings) */}
+        <div className="mt-6 border-t border-dashed border-line-strong/60 pt-4">
           {!isCompact && (
-            <p className="mb-2 px-2.5 text-xs font-semibold uppercase tracking-wider text-subtle">
+            <p className="mb-2 px-2 font-display text-base tracking-wide text-subtle">
               {copy.preferencesNav}
             </p>
           )}
@@ -205,7 +220,7 @@ export function AppShell({
                   onClick={() => setLocale(locale === "en" ? "vi" : "en")}
                   aria-label={t.language}
                   title={`${t.language}: ${locale === "en" ? "English" : "Tiếng Việt"}`}
-                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-inset hover:text-ink"
+                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
                 >
                   <Languages className="h-4 w-4" />
                 </button>
@@ -214,26 +229,14 @@ export function AppShell({
                   onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
                   aria-label={t.appearance}
                   title={theme === "dark" ? t.dark : t.light}
-                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-inset hover:text-ink"
+                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
                 >
                   {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeDrawer?.();
-                    setSettingsModalOpen(true);
-                  }}
-                  aria-label={t.apiSettings}
-                  title={t.settings}
-                  className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <KeyRound className="h-4 w-4" />
                 </button>
               </>
             ) : (
               <>
-                <label className="flex min-h-9 items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-inset">
+                <label className="flex min-h-9 items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80">
                   <Languages aria-hidden="true" className="h-4 w-4 shrink-0" />
                   <span className="sr-only">{t.language}</span>
                   <select
@@ -255,7 +258,7 @@ export function AppShell({
                   aria-label={t.appearance}
                   aria-pressed={theme === "dark"}
                   onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                  className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                  className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-surface/80 hover:text-ink"
                 >
                   {theme === "dark" ? (
                     <Moon aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -263,18 +266,6 @@ export function AppShell({
                     <Sun aria-hidden="true" className="h-4 w-4 shrink-0" />
                   )}
                   <span>{theme === "dark" ? t.dark : t.light}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeDrawer?.();
-                    setSettingsModalOpen(true);
-                  }}
-                  className="flex min-h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  <span>{t.settings}</span>
                 </button>
               </>
             )}
@@ -285,18 +276,20 @@ export function AppShell({
       {/* Bottom Account Footer */}
       <div className="border-t border-line p-2.5">
         {accountId ? (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <Link
               href="/settings"
               onClick={closeDrawer}
               aria-current={pathname === "/settings" ? "page" : undefined}
               title={isCompact ? copy.settings : undefined}
-              className={`flex min-h-9 items-center rounded-xl text-xs font-medium transition ${
-                isCompact ? "justify-center px-2" : "gap-2.5 px-2.5"
+              className={`index-tab flex min-h-9 items-center border text-xs font-medium ${
+                isCompact
+                  ? "justify-center rounded-xl px-2"
+                  : "gap-2.5 rounded-r-xl rounded-l-md px-2.5"
               } ${
                 pathname === "/settings"
-                  ? "bg-accent-soft text-accent ring-1 ring-accent-line"
-                  : "text-muted hover:bg-inset hover:text-ink"
+                  ? "border-hl-pink-line bg-hl-pink font-semibold text-hl-pink-ink"
+                  : "border-transparent text-muted hover:bg-surface/80 hover:text-ink"
               }`}
             >
               <Settings aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -309,12 +302,12 @@ export function AppShell({
                 onClick={signOut}
                 aria-label={copy.signOut}
                 title={displayName ? `${displayName} · ${copy.signOut}` : copy.signOut}
-                className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-inset hover:text-ink"
+                className="flex h-9 w-full items-center justify-center rounded-xl text-muted transition hover:bg-surface hover:text-ink"
               >
                 <LogOut className="h-4 w-4" />
               </button>
             ) : (
-              <div className="mt-1 flex items-center justify-between gap-2 rounded-xl bg-surface px-2.5 py-2 ring-1 ring-line">
+              <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-2.5 py-2 shadow-[1px_2px_6px_rgba(43,43,43,0.06)]">
                 <Link
                   href="/settings"
                   onClick={closeDrawer}
@@ -322,7 +315,7 @@ export function AppShell({
                 >
                   <span
                     aria-hidden="true"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-ink"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-hl-yellow-line bg-hl-yellow font-display text-sm font-bold text-hl-yellow-ink"
                   >
                     {initial}
                   </span>
@@ -357,7 +350,7 @@ export function AppShell({
               title={isCompact ? copy.login : undefined}
               className={`flex min-h-9 items-center rounded-xl text-xs font-semibold transition ${
                 isCompact ? "justify-center px-2" : "justify-center gap-2 px-3"
-              } bg-primary text-primary-ink hover:bg-primary-hover`}
+              } bg-primary text-primary-ink shadow-[1px_2px_6px_rgba(43,43,43,0.12)] hover:bg-primary-hover`}
             >
               <LogIn aria-hidden="true" className="h-4 w-4 shrink-0" />
               {!isCompact && <span>{copy.login}</span>}
@@ -366,7 +359,7 @@ export function AppShell({
               href="/signup"
               onClick={closeDrawer}
               title={isCompact ? copy.signup : undefined}
-              className={`flex min-h-9 items-center rounded-xl border border-line bg-surface text-xs font-semibold text-ink transition hover:bg-inset ${
+              className={`flex min-h-9 items-center rounded-xl border border-line bg-surface text-xs font-semibold text-ink transition hover:bg-hl-yellow/40 ${
                 isCompact ? "justify-center px-2" : "justify-center gap-2 px-3"
               }`}
             >
@@ -381,13 +374,15 @@ export function AppShell({
 
   return (
     <div
-      className={`flex bg-canvas text-ink ${
+      className={`flex text-ink ${
         fullBleed ? "h-screen overflow-hidden" : "min-h-screen"
       }`}
     >
-      {/* Desktop Sidebar */}
+      {/* Desktop Study-Journal Sidebar — Click empty sidebar area to collapse/expand */}
       <aside
-        className={`no-print hidden shrink-0 border-r border-line bg-sidebar transition-[width] duration-200 lg:flex lg:flex-col ${
+        onClick={handleDesktopSidebarClick}
+        title={collapsed ? copy.expandSidebar : copy.collapseSidebar}
+        className={`no-print hidden shrink-0 cursor-pointer border-r border-line bg-sidebar transition-[width] duration-200 lg:flex lg:flex-col ${
           fullBleed ? "h-screen" : "sticky top-0 h-screen"
         } ${collapsed ? "w-16" : "w-60"}`}
       >
@@ -414,19 +409,23 @@ export function AppShell({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact Mobile Top Bar */}
-        <header className="no-print flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5 lg:hidden">
+        <header className="no-print flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-4 py-2.5 lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label={copy.openNavigation}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition hover:bg-inset hover:text-ink"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper-alt text-muted transition hover:bg-hl-yellow/50 hover:text-ink"
             >
               <Menu className="h-4 w-4" />
             </button>
             <Link href="/" className="flex min-w-0 items-center gap-2">
               <BrandLogo size={24} />
-              <span className="truncate text-sm font-bold text-ink">
+              <span
+                className={`truncate text-ink ${
+                  mobileTitle ? "text-sm font-bold" : "font-display text-xl leading-none"
+                }`}
+              >
                 {mobileTitle || "SylloKite"}
               </span>
             </Link>
@@ -436,14 +435,14 @@ export function AppShell({
             <Link
               href="/settings"
               aria-label={copy.settings}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-ink"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-hl-yellow-line bg-hl-yellow font-display text-sm font-bold text-hl-yellow-ink"
             >
               {initial}
             </Link>
           ) : (
             <Link
               href="/login"
-              className="inline-flex min-h-8 shrink-0 items-center rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-primary-ink"
+              className="inline-flex min-h-8 shrink-0 items-center rounded-xl bg-primary px-3 py-1 text-xs font-semibold text-primary-ink"
             >
               {copy.login}
             </Link>
@@ -454,8 +453,6 @@ export function AppShell({
           {children}
         </div>
       </div>
-
-      <ByokModal open={settingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
     </div>
   );
 }

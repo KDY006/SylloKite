@@ -1,27 +1,29 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CheckCircle2, FileUp } from "lucide-react";
 import { useAccountId } from "@/components/AccountNav";
 import { AppShell } from "@/components/AppShell";
+import { HandArrow, HandUnderline, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
-import {
-  checkHealth,
-  getApiError,
-  getErrorText,
-  getSampleIds,
-  uploadPdf,
-  type ErrorMessage,
-} from "@/lib/api";
+import { accountCopy } from "@/lib/account-copy";
+import { getApiError, getErrorText, uploadPdf, type ErrorMessage } from "@/lib/api";
+
+const workflowTabClasses = [
+  "bg-hl-yellow text-hl-yellow-ink border-hl-yellow-line",
+  "bg-hl-sky text-hl-sky-ink border-hl-sky-line",
+  "bg-hl-mint text-hl-mint-ink border-hl-mint-line",
+] as const;
 
 export default function HomePage() {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const copy = accountCopy[locale];
   const router = useRouter();
   const accountId = useAccountId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [stepIdx, setStepIdx] = useState<number>(-1);
@@ -29,10 +31,6 @@ export default function HomePage() {
   const [previewTab, setPreviewTab] = useState<"qa" | "socratic" | "pack">("qa");
   const [highlightedPage, setHighlightedPage] = useState<1 | 2>(1);
   const activeSlide = t.previewPages[highlightedPage - 1];
-
-  useEffect(() => {
-    checkHealth().then(setApiOnline);
-  }, []);
 
   const handleFile = async (file: File) => {
     if (!accountId) {
@@ -68,41 +66,25 @@ export default function HomePage() {
     }
   };
 
-  const handleTrySample = async () => {
-    setError("");
-    try {
-      const { document_id } = await getSampleIds();
-      router.push(`/workspace/${document_id}`);
-    } catch {
-      setError("sampleFailed");
-    }
-  };
-
-  const handleTrySamplePack = async () => {
-    setError("");
-    try {
-      const { pack_id } = await getSampleIds();
-      router.push(`/pack/${pack_id}`);
-    } catch {
-      setError("sampleFailed");
-    }
-  };
-
   return (
     <AppShell>
       <main className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 lg:pt-14">
         <section className="grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Left: Thesis & Primary Action */}
+          {/* Left: Thesis & Paper-Cut Action Zone */}
           <div className="lg:col-span-6">
-            <h1 className="font-display text-3xl font-bold leading-[1.14] tracking-tight text-ink sm:text-4xl lg:text-[2.65rem]">
-              {t.heroLead} <span className="text-accent">{t.heroAccent}</span>
+            <h1 className="font-display text-4xl leading-[1.08] tracking-normal text-ink sm:text-5xl lg:text-[3.2rem]">
+              {t.heroLead}{" "}
+              <span className="relative inline-block text-accent">
+                <span className="relative z-10">{t.heroAccent}</span>
+                <HandUnderline className="pointer-events-none absolute -bottom-1.5 left-0 h-2.5 w-full text-hl-yellow-line" />
+              </span>
             </h1>
 
-            <p className="mt-4 max-w-[54ch] text-base leading-relaxed text-muted">
+            <p className="mt-5 max-w-[54ch] text-base leading-relaxed text-muted">
               {t.heroDescription}
             </p>
 
-            {/* Primary Upload Zone */}
+            {/* Primary Upload / Sign-In Card */}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -115,12 +97,13 @@ export default function HomePage() {
                 const f = e.dataTransfer.files?.[0];
                 if (f) void handleFile(f);
               }}
-              className={`mt-7 rounded-2xl border p-6 transition ${
-                dragActive
-                  ? "border-accent bg-accent-soft/60"
-                  : "border-line bg-surface shadow-xs"
+              className={`paper-card relative mt-8 p-6 transition ${
+                dragActive ? "border-accent bg-hl-sky/35" : ""
               }`}
             >
+              <WashiTape variant="mint" className="-top-2.5 left-8 -rotate-2" />
+              <PaperclipIcon className="pointer-events-none absolute right-4 top-3.5 h-5 w-5 rotate-12 text-subtle/75" />
+
               <input
                 ref={fileInputRef}
                 type="file"
@@ -132,44 +115,56 @@ export default function HomePage() {
                 }}
               />
 
-              <div className="flex items-start gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+              <div className="flex items-start gap-3.5 pr-6">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-hl-sky-line bg-hl-sky text-hl-sky-ink">
                   <FileUp aria-hidden="true" className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-sm font-semibold text-ink">{t.dropPdf}</h2>
+                  <h2 className="text-sm font-semibold text-ink">
+                    {accountId ? t.dropPdf : copy.loginRequired}
+                  </h2>
                   <p className="mt-0.5 text-xs text-subtle">{t.uploadLimits}</p>
                 </div>
               </div>
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={uploading}
-                  onClick={() =>
-                    accountId ? fileInputRef.current?.click() : router.push("/login")
-                  }
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-                >
-                  {uploading ? t.uploading : t.upload}
-                  <ArrowRight aria-hidden="true" className="h-4 w-4" />
-                </button>
+                {accountId ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover disabled:opacity-50"
+                    >
+                      {uploading ? t.uploading : t.upload}
+                      <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={handleTrySample}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line-strong bg-surface px-4 py-2 text-sm font-semibold text-ink transition hover:bg-inset"
-                >
-                  {t.trySample}
-                </button>
+                    <Link
+                      href="/dashboard"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-hl-yellow-line bg-hl-yellow px-4 py-2 text-sm font-semibold text-hl-yellow-ink transition hover:brightness-95"
+                    >
+                      {copy.library}
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/login"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover"
+                    >
+                      {copy.login}
+                      <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                    </Link>
 
-                <button
-                  type="button"
-                  onClick={handleTrySamplePack}
-                  className="inline-flex min-h-10 items-center px-2.5 py-2 text-xs font-semibold text-accent hover:underline"
-                >
-                  {t.previewPack}
-                </button>
+                    <Link
+                      href="/signup"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-hl-yellow-line bg-hl-yellow px-4 py-2 text-sm font-semibold text-hl-yellow-ink transition hover:brightness-95"
+                    >
+                      {copy.signup}
+                    </Link>
+                  </>
+                )}
               </div>
 
               {stepIdx >= 0 && (
@@ -179,7 +174,7 @@ export default function HomePage() {
                       key={label}
                       className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium ${
                         idx <= stepIdx
-                          ? "border-accent-line bg-accent-soft text-accent"
+                          ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
                           : "border-line bg-canvas text-subtle"
                       }`}
                     >
@@ -201,94 +196,103 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Right: Interactive Sample Mechanism Specimen */}
-          <div className="lg:col-span-6">
-            <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-inset/70 px-4 py-2.5">
-                <span className="text-xs font-semibold text-ink">{t.previewDocTitle}</span>
-                <span className="text-xs font-medium text-muted">{t.previewLabel}</span>
-              </div>
+          {/* Right: Visual Feature Preview Specimen (non-functional showcase for visitors) */}
+          <div className="lg:col-span-6 lg:pt-2">
+            <div className="paper-card relative overflow-visible">
+              <WashiTape variant="sky" className="-top-2.5 right-10 rotate-2" />
 
-              <div className="grid divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-                <div className="bg-pdf p-4 text-slate-900">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2 font-mono text-xs text-slate-500">
-                    <span>{t.pageNumber(highlightedPage)}</span>
-                    <span>CS229 · PDF</span>
-                  </div>
-                  <p className="mt-3 text-xs font-semibold text-slate-800">
-                    {highlightedPage}. {activeSlide.title}
-                  </p>
-                  <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                    {activeSlide.lead}{" "}
-                    <mark className="rounded-xs bg-amber-200/80 px-1 py-0.5 font-medium text-slate-950 ring-1 ring-amber-500">
-                      {activeSlide.quote}
-                    </mark>{" "}
-                    {activeSlide.tail}
-                  </p>
+              <div className="overflow-hidden rounded-[15px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt px-4 py-2.5">
+                  <span className="font-display text-base tracking-wide text-ink">
+                    {t.previewDocTitle}
+                  </span>
+                  <span className="rounded-full border border-hl-pink-line bg-hl-pink px-2.5 py-0.5 text-xs font-medium text-hl-pink-ink">
+                    {t.previewLabel}
+                  </span>
                 </div>
 
-                <div className="flex flex-col justify-between gap-3 bg-canvas/55 p-4">
-                  <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs">
-                    {(
-                      [
-                        ["qa", t.chat],
-                        ["socratic", t.guided],
-                        ["pack", t.study],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setPreviewTab(key)}
-                        className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition ${
-                          previewTab === key
-                            ? "bg-surface text-ink shadow-2xs"
-                            : "text-muted hover:text-ink"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                <div className="grid divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                  {/* 80% Clean White Paper Mini-PDF */}
+                  <div className="bg-pdf p-4 text-[#2b2b2b]">
+                    <div className="flex items-center justify-between border-b border-[#e5dec9] pb-2 font-mono text-xs text-[#595248]">
+                      <span>{t.pageNumber(highlightedPage)}</span>
+                      <span>CS229 · PDF</span>
+                    </div>
+                    <p className="mt-3 text-xs font-semibold text-[#2b2b2b]">
+                      {highlightedPage}. {activeSlide.title}
+                    </p>
+                    <p className="mt-2 text-xs leading-relaxed text-[#4b463e]">
+                      {activeSlide.lead}{" "}
+                      <mark className="hl-mark font-medium">{activeSlide.quote}</mark>{" "}
+                      {activeSlide.tail}
+                    </p>
                   </div>
 
-                  <div className="flex-1 pt-1 text-xs">
-                    {previewTab === "pack" ? (
-                      <div className="space-y-1.5">
-                        <p className="font-semibold text-ink">{t.flashcards}</p>
-                        <p className="leading-relaxed text-muted">{activeSlide.flashcard}</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <p className="font-semibold text-ink">{activeSlide.question}</p>
-                        <p className="leading-relaxed text-muted">
-                          {previewTab === "qa" ? activeSlide.answer : activeSlide.hint}
-                        </p>
-                      </div>
-                    )}
+                  {/* Clean Study Notes Side */}
+                  <div className="flex flex-col justify-between gap-3 bg-paper-alt/70 p-4">
+                    <div className="inline-flex rounded-xl border border-line bg-surface p-0.5 text-xs">
+                      {(
+                        [
+                          ["qa", t.chat, "bg-hl-sky text-hl-sky-ink"],
+                          ["socratic", t.guided, "bg-hl-yellow text-hl-yellow-ink"],
+                          ["pack", t.study, "bg-hl-mint text-hl-mint-ink"],
+                        ] as const
+                      ).map(([key, label, activeTone]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setPreviewTab(key)}
+                          className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition ${
+                            previewTab === key
+                              ? `${activeTone} shadow-2xs`
+                              : "text-muted hover:text-ink"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
 
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setHighlightedPage(1)}
-                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ring-1 transition ${
-                          highlightedPage === 1
-                            ? "bg-warning-hover text-warning ring-warning-line"
-                            : "bg-surface text-muted ring-line hover:text-ink"
-                        }`}
-                      >
-                        {t.pageCitation(1)}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHighlightedPage(2)}
-                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold ring-1 transition ${
-                          highlightedPage === 2
-                            ? "bg-warning-hover text-warning ring-warning-line"
-                            : "bg-surface text-muted ring-line hover:text-ink"
-                        }`}
-                      >
-                        {t.pageCitation(2)}
-                      </button>
+                    <div className="flex-1 pt-1 text-xs">
+                      {previewTab === "pack" ? (
+                        <div className="space-y-1.5">
+                          <p className="font-display text-base text-ink">{t.flashcards}</p>
+                          <p className="leading-relaxed text-muted">{activeSlide.flashcard}</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <p className="font-semibold text-ink">{activeSlide.question}</p>
+                          <p className="leading-relaxed text-muted">
+                            {previewTab === "qa" ? activeSlide.answer : activeSlide.hint}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <HandArrow className="h-4 w-6 text-subtle" />
+                        <button
+                          type="button"
+                          onClick={() => setHighlightedPage(1)}
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold transition ${
+                            highlightedPage === 1
+                              ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                              : "border-line bg-surface text-muted hover:text-ink"
+                          }`}
+                        >
+                          {t.pageCitation(1)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHighlightedPage(2)}
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold transition ${
+                            highlightedPage === 2
+                              ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                              : "border-line bg-surface text-muted hover:text-ink"
+                          }`}
+                        >
+                          {t.pageCitation(2)}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -297,44 +301,31 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Grounded 3-Step Workflow Strip */}
-        <section className="mt-16 border-t border-line pt-10">
-          <h2 className="font-display text-xl font-bold text-ink">{t.workflowTitle}</h2>
+        {/* Grounded 3-Step Notebook Strip */}
+        <section className="mt-16 border-t border-dashed border-line-strong/70 pt-10">
+          <h2 className="font-display text-2xl tracking-wide text-ink sm:text-3xl">
+            {t.workflowTitle}
+          </h2>
           <div className="mt-6 grid gap-8 md:grid-cols-3">
-            {t.workflowItems.map((item) => (
-              <div key={item.title} className="border-t-2 border-line pt-4">
-                <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-muted">{item.detail}</p>
+            {t.workflowItems.map((item, idx) => (
+              <div key={item.title} className="space-y-2">
+                <span
+                  className={`inline-block rounded-lg border px-3 py-1.5 font-display text-lg leading-none ${
+                    workflowTabClasses[idx % workflowTabClasses.length]
+                  }`}
+                >
+                  {item.title}
+                </span>
+                <p className="text-sm leading-relaxed text-muted">{item.detail}</p>
               </div>
             ))}
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-line bg-surface/60">
+      <footer className="border-t border-line bg-paper-alt/70">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-subtle sm:px-8">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>{t.footerNote}</span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                apiOnline === true
-                  ? "bg-success-soft text-success"
-                  : apiOnline === false
-                    ? "bg-danger-soft text-danger"
-                    : "bg-inset text-subtle"
-              }`}
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {apiOnline === true ? t.apiReady : apiOnline === false ? t.apiOffline : t.apiChecking}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleTrySample}
-            className="font-semibold text-accent hover:underline"
-          >
-            {t.trySample}
-          </button>
+          <span>{t.footerNote}</span>
         </div>
       </footer>
     </AppShell>

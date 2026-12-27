@@ -2,10 +2,11 @@
 
 @theme inline {
   --font-sans: var(--font-sans-family), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: var(--font-display-family), Georgia, Cambria, serif;
+  --font-display: var(--font-display-family), "Comic Sans MS", cursive, sans-serif;
   --font-mono: var(--font-mono-family), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-surface: var(--sk-surface);
+  --color-paper-alt: var(--sk-paper-alt);
   --color-canvas: var(--sk-canvas);
   --color-sidebar: var(--sk-sidebar);
   --color-inset: var(--sk-inset);
@@ -31,71 +32,151 @@
   --color-danger: var(--sk-danger);
   --color-danger-soft: var(--sk-danger-soft);
   --color-danger-line: var(--sk-danger-line);
+
+  /* Pastel Study Highlighter Tokens */
+  --color-hl-yellow: var(--sk-hl-yellow);
+  --color-hl-yellow-ink: var(--sk-hl-yellow-ink);
+  --color-hl-yellow-line: var(--sk-hl-yellow-line);
+  --color-hl-mint: var(--sk-hl-mint);
+  --color-hl-mint-ink: var(--sk-hl-mint-ink);
+  --color-hl-mint-line: var(--sk-hl-mint-line);
+  --color-hl-pink: var(--sk-hl-pink);
+  --color-hl-pink-ink: var(--sk-hl-pink-ink);
+  --color-hl-pink-line: var(--sk-hl-pink-line);
+  --color-hl-sky: var(--sk-hl-sky);
+  --color-hl-sky-ink: var(--sk-hl-sky-ink);
+  --color-hl-sky-line: var(--sk-hl-sky-line);
+
   --color-pdf: #ffffff;
-  --color-scrim: #060b14;
+  --color-scrim: #14120f;
 }
 
 @layer base {
   :root {
     color-scheme: light;
+    /* Core Digital Study-Journal Paper Palette (80% Calm Reading) */
+    --sk-canvas: #faf7f0;
     --sk-surface: #ffffff;
-    --sk-canvas: #f7f6f2;
-    --sk-sidebar: #f0eee7;
-    --sk-inset: #e8e5dc;
-    --sk-ink: #111827;
-    --sk-muted: #4b5563;
-    --sk-subtle: #5c6676;
-    --sk-line: #e2dfd6;
-    --sk-line-strong: #9ca3af;
-    --sk-primary: #1d4ed8;
-    --sk-primary-hover: #1e40af;
-    --sk-primary-ink: #ffffff;
-    --sk-accent: #1e40af;
-    --sk-accent-soft: #eff6ff;
-    --sk-accent-hover: #dbeafe;
-    --sk-accent-line: #93c5fd;
-    --sk-success: #065f46;
-    --sk-success-soft: #ecfdf5;
-    --sk-success-line: #6ee7b7;
-    --color-status-ok: #10b981;
-    --sk-warning: #78350f;
-    --sk-warning-soft: #fffbeb;
-    --sk-warning-hover: #fef3c7;
-    --sk-warning-line: #f59e0b;
-    --sk-danger: #9f1239;
-    --sk-danger-soft: #fff1f2;
-    --sk-danger-line: #fda4af;
+    --sk-paper-alt: #f4efe6;
+    --sk-sidebar: #f4efe6;
+    --sk-inset: #ede6d8;
+    --sk-ink: #2b2b2b;
+    --sk-muted: #524d45;
+    --sk-subtle: #595248;
+    --sk-line: #e5dec9;
+    --sk-line-strong: #b9ae98;
+
+    /* Fountain-pen primary & accents */
+    --sk-primary: #2d4f85;
+    --sk-primary-hover: #223d69;
+    --sk-primary-ink: #faf7f0;
+    --sk-accent: #244273;
+    --sk-accent-soft: #e6f2fc;
+    --sk-accent-hover: #d4ecff;
+    --sk-accent-line: #89bce6;
+
+    /* Semantic paper states */
+    --sk-success: #14533c;
+    --sk-success-soft: #d7f5e8;
+    --sk-success-line: #6ec4a0;
+    --color-status-ok: #1f8f66;
+
+    --sk-warning: #5c4200;
+    --sk-warning-soft: #fff9db;
+    --sk-warning-hover: #fff099;
+    --sk-warning-line: #d9b638;
+
+    --sk-danger: #851d36;
+    --sk-danger-soft: #ffe4eb;
+    --sk-danger-line: #e593a7;
+
+    /* 4 Study Highlighters (20% Paper-Cut Accents) */
+    --sk-hl-yellow: #fff099;
+    --sk-hl-yellow-ink: #4a3700;
+    --sk-hl-yellow-line: #dec149;
+
+    --sk-hl-mint: #c8f2e0;
+    --sk-hl-mint-ink: #114734;
+    --sk-hl-mint-line: #6fc5a2;
+
+    --sk-hl-pink: #ffd6e0;
+    --sk-hl-pink-ink: #6b1a32;
+    --sk-hl-pink-line: #e495a9;
+
+    --sk-hl-sky: #d4ecff;
+    --sk-hl-sky-ink: #143f69;
+    --sk-hl-sky-line: #7eb8e6;
+
+    /* Paper elevation & sticky note */
+    --sk-paper-shadow: 2px 4px 12px rgba(43, 43, 43, 0.08), 0 1px 2px rgba(43, 43, 43, 0.04);
+    --sk-paper-shadow-lift: 3px 8px 18px rgba(43, 43, 43, 0.11), 0 2px 4px rgba(43, 43, 43, 0.06);
+    --sk-sticky-bg: #fff6c2;
+    --sk-sticky-line: #e6d17a;
+    --sk-tape-bg: rgba(255, 240, 153, 0.58);
+    --sk-tape-border: rgba(212, 186, 84, 0.45);
   }
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --sk-surface: #131c2e;
-    --sk-canvas: #0b111d;
-    --sk-sidebar: #0e1626;
-    --sk-inset: #1b263b;
-    --sk-ink: #f1f5f9;
-    --sk-muted: #cbd5e1;
-    --sk-subtle: #94a3b8;
-    --sk-line: #2a3952;
-    --sk-line-strong: #556886;
-    --sk-primary: #2563eb;
-    --sk-primary-hover: #1d4ed8;
-    --sk-primary-ink: #ffffff;
-    --sk-accent: #93c5fd;
-    --sk-accent-soft: #172544;
-    --sk-accent-hover: #1e325c;
-    --sk-accent-line: #3b5998;
-    --sk-success: #6ee7b7;
-    --sk-success-soft: #0f2e28;
-    --sk-success-line: #246858;
-    --color-status-ok: #34d399;
-    --sk-warning: #fde68a;
-    --sk-warning-soft: #332512;
-    --sk-warning-hover: #473317;
-    --sk-warning-line: #b47a27;
-    --sk-danger: #fda4af;
-    --sk-danger-soft: #3b1c29;
-    --sk-danger-line: #8c3d57;
+    /* Warm Charcoal Study-Journal Dark Palette */
+    --sk-canvas: #1c1a17;
+    --sk-surface: #26231f;
+    --sk-paper-alt: #211e1a;
+    --sk-sidebar: #211e1a;
+    --sk-inset: #2f2b25;
+    --sk-ink: #f2ede2;
+    --sk-muted: #cfc7b8;
+    --sk-subtle: #a89f91;
+    --sk-line: #3a352e;
+    --sk-line-strong: #635b4f;
+
+    /* Fountain-pen primary & accents (tuned for >=4.5:1) */
+    --sk-primary: #3b6cb7;
+    --sk-primary-hover: #497cc9;
+    --sk-primary-ink: #faf7f0;
+    --sk-accent: #9ccbff;
+    --sk-accent-soft: #1f3348;
+    --sk-accent-hover: #28425e;
+    --sk-accent-line: #4975a3;
+
+    /* Semantic paper states (softened for dark glare-free reading) */
+    --sk-success: #a3ebd0;
+    --sk-success-soft: #1b382d;
+    --sk-success-line: #3b7d64;
+    --color-status-ok: #46c292;
+
+    --sk-warning: #fae494;
+    --sk-warning-soft: #382f18;
+    --sk-warning-hover: #4a3d1d;
+    --sk-warning-line: #91752a;
+
+    --sk-danger: #ffb8c8;
+    --sk-danger-soft: #422029;
+    --sk-danger-line: #8f475a;
+
+    /* 4 Study Highlighters (dark-mode muted luminance, crisp readability) */
+    --sk-hl-yellow: #4d411c;
+    --sk-hl-yellow-ink: #fceba6;
+    --sk-hl-yellow-line: #8a732d;
+
+    --sk-hl-mint: #1d3c31;
+    --sk-hl-mint-ink: #b8f2da;
+    --sk-hl-mint-line: #3e7d65;
+
+    --sk-hl-pink: #47232e;
+    --sk-hl-pink-ink: #ffd1dd;
+    --sk-hl-pink-line: #8a485b;
+
+    --sk-hl-sky: #1e354a;
+    --sk-hl-sky-ink: #c9e6ff;
+    --sk-hl-sky-line: #44729c;
+
+    --sk-paper-shadow: 2px 5px 16px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --sk-paper-shadow-lift: 3px 9px 22px rgba(0, 0, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.28);
+    --sk-sticky-bg: #362f1c;
+    --sk-sticky-line: #6b5b2e;
+    --sk-tape-bg: rgba(140, 120, 56, 0.42);
+    --sk-tape-border: rgba(176, 152, 74, 0.35);
   }
 
   html {
@@ -103,8 +184,26 @@
   }
 
   body {
-    @apply bg-canvas text-ink antialiased selection:bg-accent-hover selection:text-ink;
+    @apply bg-canvas text-ink antialiased;
+    /* Ultra-subtle CSS paper grain (80% clean reading comfort, zero raster overhead) */
+    background-image:
+      radial-gradient(rgba(130, 114, 86, 0.055) 0.75px, transparent 0.75px),
+      radial-gradient(rgba(130, 114, 86, 0.035) 0.75px, transparent 0.75px);
+    background-size: 24px 24px;
+    background-position: 0 0, 12px 12px;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :root[data-theme="dark"] body {
+    background-image:
+      radial-gradient(rgba(242, 237, 226, 0.032) 0.75px, transparent 0.75px),
+      radial-gradient(rgba(242, 237, 226, 0.02) 0.75px, transparent 0.75px);
+  }
+
+  /* Highlighter swipe text selection */
+  ::selection {
+    background-color: var(--sk-hl-yellow);
+    color: var(--sk-hl-yellow-ink);
   }
 
   h1,
@@ -139,31 +238,164 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Click-to-Highlight Overlay Layers (safe on both light & dark slides, no mix-blend-multiply) */
+/* ================================================================
+   Digital Study-Journal Surfaces & Tactile Paper Utilities (20%)
+   ================================================================ */
+
+/* Paper-cut card with soft multi-layered craft shadow */
+.paper-card {
+  background-color: var(--sk-surface);
+  border: 1px solid var(--sk-line);
+  border-radius: 16px;
+  box-shadow: var(--sk-paper-shadow);
+}
+
+.paper-card-alt {
+  background-color: var(--sk-paper-alt);
+  border: 1px solid var(--sk-line);
+  border-radius: 14px;
+  box-shadow: var(--sk-paper-shadow);
+}
+
+/* Yellow sticky note — subtle -0.8deg tilt, settles flat on hover */
+.sticky-note {
+  position: relative;
+  background-color: var(--sk-sticky-bg);
+  border: 1px solid var(--sk-sticky-line);
+  border-radius: 4px 12px 12px 12px;
+  box-shadow: var(--sk-paper-shadow);
+  transform: rotate(-0.8deg);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sticky-note:hover {
+  transform: rotate(0deg) translateY(-1px);
+  box-shadow: var(--sk-paper-shadow-lift);
+}
+
+/* Translucent washi tape strip */
+.washi-tape {
+  position: absolute;
+  height: 18px;
+  width: 68px;
+  background-color: var(--sk-tape-bg);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    transparent 18%,
+    transparent 82%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  border-top: 1px solid var(--sk-tape-border);
+  border-bottom: 1px solid var(--sk-tape-border);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.washi-tape-mint {
+  background-color: color-mix(in srgb, var(--sk-hl-mint) 78%, transparent);
+  border-color: color-mix(in srgb, var(--sk-hl-mint-line) 55%, transparent);
+}
+
+.washi-tape-pink {
+  background-color: color-mix(in srgb, var(--sk-hl-pink) 78%, transparent);
+  border-color: color-mix(in srgb, var(--sk-hl-pink-line) 55%, transparent);
+}
+
+.washi-tape-sky {
+  background-color: color-mix(in srgb, var(--sk-hl-sky) 78%, transparent);
+  border-color: color-mix(in srgb, var(--sk-hl-sky-line) 55%, transparent);
+}
+
+/* Highlighter marker sweep effect for key phrases & citations */
+.hl-mark {
+  background: linear-gradient(
+    102deg,
+    transparent 0%,
+    var(--sk-hl-yellow) 4%,
+    var(--sk-hl-yellow) 95%,
+    transparent 100%
+  );
+  color: var(--sk-hl-yellow-ink);
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Notebook index-tab hover lift */
+.index-tab {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.index-tab:hover {
+  transform: translateX(3px);
+}
+
+.index-tab-top {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.index-tab-top:hover {
+  transform: translateY(-2px);
+}
+
+/* Hand-stamped "Mastered" micro-interaction */
+@keyframes inkStamp {
+  0% {
+    transform: scale(1.16) rotate(-5deg);
+    opacity: 0.7;
+  }
+  65% {
+    transform: scale(0.96) rotate(-1.5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-1.5deg);
+    opacity: 1;
+  }
+}
+
+.stamp-mastered {
+  animation: inkStamp 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  border-style: dashed;
+}
+
+/* Click-to-Highlight Overlay Layers (safe on both light & dark slides, marker swipe look) */
 .syllokite-hl-exact {
-  background: rgba(250, 204, 21, 0.32);
-  border: 1.5px solid rgba(217, 119, 6, 0.92);
-  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.22);
+  background: linear-gradient(
+    100deg,
+    rgba(255, 240, 153, 0.52) 0%,
+    rgba(255, 230, 102, 0.46) 100%
+  );
+  border: 1.5px solid rgba(202, 158, 22, 0.92);
+  box-shadow: 0 0 0 2px rgba(255, 240, 153, 0.3);
 }
 
 .syllokite-hl-block {
-  background: rgba(245, 158, 11, 0.22);
-  border: 1.5px dashed rgba(217, 119, 6, 0.92);
+  background: rgba(255, 240, 153, 0.28);
+  border: 1.5px dashed rgba(202, 158, 22, 0.92);
 }
 
 @keyframes syllokitePulse {
   0%,
   100% {
-    box-shadow: inset 0 0 0 4px rgba(217, 119, 6, 0.88);
+    box-shadow: inset 0 0 0 4px rgba(202, 158, 22, 0.88);
   }
   50% {
-    box-shadow: inset 0 0 0 7px rgba(251, 191, 36, 0.4);
+    box-shadow: inset 0 0 0 7px rgba(255, 240, 153, 0.48);
   }
 }
 
 .syllokite-page-pulse {
   animation: syllokitePulse 1.1s ease-in-out 2;
-  box-shadow: inset 0 0 0 3px rgba(217, 119, 6, 0.72);
+  box-shadow: inset 0 0 0 3px rgba(202, 158, 22, 0.74);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -171,9 +403,20 @@
     scroll-behavior: auto;
   }
 
+  .sticky-note,
+  .sticky-note:hover,
+  .index-tab:hover,
+  .index-tab-top:hover {
+    transform: none;
+  }
+
+  .stamp-mastered {
+    animation: none;
+  }
+
   .syllokite-page-pulse {
     animation: none;
-    box-shadow: inset 0 0 0 4px rgba(217, 119, 6, 0.9);
+    box-shadow: inset 0 0 0 4px rgba(202, 158, 22, 0.9);
   }
 }
 
@@ -184,18 +427,20 @@
 
   body,
   body :where(*) {
-    color: #111827 !important;
+    color: #2b2b2b !important;
     background-color: transparent !important;
     background-image: none !important;
     box-shadow: none !important;
-    border-color: #d1d5db !important;
+    border-color: #d4cbb8 !important;
+    transform: none !important;
   }
 
   body {
     background-color: #ffffff !important;
   }
 
-  .no-print {
+  .no-print,
+  .washi-tape {
     display: none !important;
   }
 }

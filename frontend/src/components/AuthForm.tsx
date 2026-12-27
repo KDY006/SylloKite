@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { BrandLogo } from "./BrandLogo";
+import { WashiTape } from "./JournalDecor";
 import { PreferenceControls, usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
 import { browserAuth } from "@/lib/supabase/browser";
@@ -63,18 +64,20 @@ export function AuthForm({
     "mt-1.5 w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-sm text-ink transition focus:border-accent";
 
   return (
-    <div className="min-h-screen bg-canvas">
+    <div className="min-h-screen">
       <header className="mx-auto flex max-w-md items-center justify-between gap-3 px-6 pt-6">
-        <Link href="/" className="flex items-center gap-2 text-sm font-bold text-ink">
-          <BrandLogo />
-          SylloKite
+        <Link href="/" className="flex items-center gap-2.5 text-ink">
+          <BrandLogo size={30} />
+          <span className="font-display text-2xl leading-none tracking-wide">SylloKite</span>
         </Link>
         <PreferenceControls />
       </header>
 
       <main className="mx-auto max-w-md px-6 pb-16 pt-10">
-        <section className="rounded-2xl border border-line bg-surface p-6 shadow-xs sm:p-7">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-ink">{heading}</h1>
+        <section className="paper-card relative p-6 sm:p-7">
+          <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2 -rotate-1" />
+
+          <h1 className="font-display text-3xl tracking-wide text-ink">{heading}</h1>
           <p className="mt-1.5 text-xs text-subtle">{copy.loginRequired}</p>
 
           {!authConfigured && (
@@ -141,13 +144,13 @@ export function AuthForm({
             <button
               type="submit"
               disabled={!authConfigured || posting}
-              className="min-h-10 w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+              className="min-h-10 w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover disabled:opacity-50"
             >
               {posting ? copy.loading : heading}
             </button>
           </form>
 
-          <div className="mt-5 flex items-center justify-between gap-2 border-t border-line pt-4 text-xs font-medium">
+          <div className="mt-5 flex items-center justify-between gap-2 border-t border-dashed border-line pt-4 text-xs font-medium">
             <Link href="/" className="text-muted hover:text-ink hover:underline">
               {t.backHome}
             </Link>

@@ -93,7 +93,7 @@ export function PdfViewer({
     : Array.from({ length: numPages }, (_, i) => i + 1);
 
   return (
-    <div className="flex h-full flex-col bg-inset">
+    <div className="flex h-full flex-col bg-paper-alt">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 text-xs">
         <div className="flex items-center gap-1.5">
           <button
@@ -197,7 +197,7 @@ export function PdfViewer({
                 <div
                   key={pageNum}
                   data-page-number={pageNum}
-                  className="relative overflow-hidden rounded-lg bg-pdf shadow-md ring-1 ring-line"
+                  className="relative overflow-hidden rounded-lg bg-pdf shadow-[2px_4px_14px_rgba(43,43,43,0.1)] ring-1 ring-line"
                 >
                   <Page
                     pageNumber={pageNum}
@@ -234,7 +234,7 @@ export function PdfViewer({
                   {/* Tier 3: Page-level spotlight pulse for visual/unmatched slides */}
                   {isCitedPage && activeCitation.match_level === "page" && (
                     <div className="syllokite-page-pulse pointer-events-none absolute inset-0 z-20 rounded-sm">
-                      <span className="absolute right-3 top-3 rounded-full bg-amber-700 px-2.5 py-1 font-mono text-xs font-semibold text-white shadow">
+                      <span className="absolute right-3 top-3 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-1 font-mono text-xs font-semibold text-hl-yellow-ink shadow">
                         {t.pageCitation(pageNum)}
                       </span>
                     </div>

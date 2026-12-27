@@ -4,7 +4,12 @@ import { supabaseKey, supabaseUrl } from "@/lib/supabase/config";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  const protectedPage = path === "/dashboard" || path === "/history" || path === "/settings";
+  const protectedPage =
+    path === "/dashboard" ||
+    path === "/history" ||
+    path === "/settings" ||
+    path.startsWith("/workspace/") ||
+    path.startsWith("/pack/");
   let response = NextResponse.next({ request });
   let signedIn = false;
 

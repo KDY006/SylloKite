@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { GraduationCap, RotateCcw, Send, Sparkles } from "lucide-react";
+import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { useAccountId } from "@/components/AccountNav";
 import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
@@ -104,8 +105,8 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
   };
 
   return (
-    <div className="flex h-full flex-col bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+    <div className="flex h-full flex-col bg-canvas/70">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
         <div className="text-xs font-medium text-muted">
           {t.tutorMode}:{" "}
           <span className="font-semibold text-ink">
@@ -113,13 +114,19 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
           </span>
         </div>
 
-        <div className="inline-flex rounded-xl bg-inset p-0.5 text-xs" role="group" aria-label={t.tutorMode}>
+        <div
+          className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5 text-xs"
+          role="group"
+          aria-label={t.tutorMode}
+        >
           <button
             type="button"
             aria-pressed={mode === "direct"}
             onClick={() => setMode("direct")}
             className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "direct" ? "bg-surface text-accent shadow-xs" : "text-muted hover:text-ink"
+              mode === "direct"
+                ? "bg-hl-sky text-hl-sky-ink shadow-2xs"
+                : "text-muted hover:text-ink"
             }`}
           >
             <Sparkles aria-hidden="true" className="h-3 w-3" />
@@ -130,7 +137,9 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
             aria-pressed={mode === "socratic"}
             onClick={() => setMode("socratic")}
             className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "socratic" ? "bg-surface text-warning shadow-xs" : "text-muted hover:text-ink"
+              mode === "socratic"
+                ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                : "text-muted hover:text-ink"
             }`}
           >
             <GraduationCap aria-hidden="true" className="h-3 w-3" />
@@ -139,11 +148,14 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
         </div>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
         {messages.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
-            <p className="font-semibold text-ink">{t.askAbout(documentTitle)}</p>
-            <p className="mt-1 text-xs text-subtle">{t.chatIntro}</p>
+          <div className="sticky-note mt-2 p-5 text-sm text-muted">
+            <WashiTape variant="sky" className="-top-2.5 left-8 -rotate-2" />
+            <p className="font-display text-xl tracking-wide text-ink">
+              {t.askAbout(documentTitle)}
+            </p>
+            <p className="mt-1 text-xs text-muted">{t.chatIntro}</p>
             {isSample && (
               <div className="mt-3.5 flex flex-wrap gap-2">
                 {t.sampleQuestions.map((sampleQ) => (
@@ -151,7 +163,7 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
                     key={sampleQ}
                     type="button"
                     onClick={() => setInput(sampleQ)}
-                    className="rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent"
+                    className="rounded-full border border-line-strong/70 bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-2xs transition hover:border-accent hover:bg-hl-sky/50"
                   >
                     {sampleQ}
                   </button>
@@ -169,19 +181,19 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
             <div
               className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                 msg.role === "user"
-                  ? "bg-primary text-primary-ink"
-                  : "border border-line bg-canvas text-ink"
+                  ? "bg-primary text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.12)]"
+                  : "paper-card text-ink"
               }`}
             >
               <p className="whitespace-pre-wrap">{msg.content}</p>
               {msg.citations && msg.citations.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-line/80 pt-2">
+                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-dashed border-line pt-2">
                   {msg.citations.map((cit) => (
                     <button
                       key={cit.id}
                       type="button"
                       onClick={() => onSelectCitation(cit)}
-                      className="inline-flex min-h-7 items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
+                      className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
                       title={cit.quote || t.jumpToSource}
                     >
                       {t.pageCitation(cit.page)}

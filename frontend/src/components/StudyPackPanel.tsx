@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, Download, FileText, Layers, Printer, RotateCcw, Share2, Trash2 } from "lucide-react";
+import { HandCheckIcon, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
 import { MarkdownSummary } from "@/components/MarkdownSummary";
 import { usePreferences } from "@/components/Preferences";
 import { useAccountId } from "@/components/AccountNav";
@@ -211,9 +212,9 @@ export function StudyPackPanel({
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-surface p-4 sm:p-5">
       {!readOnly && (
-        <div className="rounded-2xl border border-line bg-canvas p-4">
+        <div className="paper-card-alt p-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+            <h3 className="flex items-center gap-1.5 font-display text-lg tracking-wide text-ink">
               <Layers aria-hidden="true" className="h-4 w-4 text-accent" />
               {t.packGenerator}
             </h3>
@@ -312,19 +313,20 @@ export function StudyPackPanel({
       )}
 
       {!pack ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-line bg-canvas/50 p-6 text-center text-sm text-subtle">
-          {t.packIntro}
+        <div className="sticky-note mt-6 p-6 text-center text-sm text-muted">
+          <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
+          <p className="font-display text-lg text-ink">{t.packIntro}</p>
         </div>
       ) : (
         <div className="mt-5 space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-line pb-4">
             <div>
               {readOnly ? (
-                <h1 className="font-display text-2xl font-bold tracking-tight text-ink">
+                <h1 className="font-display text-3xl tracking-wide text-ink">
                   {pack.title}
                 </h1>
               ) : (
-                <h2 className="font-display text-xl font-bold tracking-tight text-ink">
+                <h2 className="font-display text-2xl tracking-wide text-ink">
                   {pack.title}
                 </h2>
               )}
@@ -402,12 +404,13 @@ export function StudyPackPanel({
             <p className="rounded-xl bg-inset px-3.5 py-2 text-xs text-muted">{t.shareNote}</p>
           )}
 
-          {/* Summary */}
-          <section>
-            <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
+          {/* Summary — Warm Study Note Sheet */}
+          <section className="relative rounded-2xl bg-warning-soft/75 p-4 sm:p-5">
+            <WashiTape variant="yellow" className="-top-2.5 right-8 rotate-2" />
+            <SectionHeading className="font-display text-lg tracking-wide text-hl-yellow-ink">
               {t.summary}
             </SectionHeading>
-            <div className="mt-2.5">
+            <div className="mt-2">
               <MarkdownSummary content={pack.summary_md} />
             </div>
           </section>
@@ -415,7 +418,7 @@ export function StudyPackPanel({
           {/* Flashcards */}
           {pack.flashcards.length > 0 && (
             <section
-              className="space-y-3 border-t border-line pt-5"
+              className="space-y-3 border-t border-dashed border-line pt-5"
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft" && activePos > 0) {
                   setCardIdx(activePos - 1);
@@ -428,17 +431,21 @@ export function StudyPackPanel({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
+                  <SectionHeading className="font-display text-lg tracking-wide text-ink">
                     {t.flashcards}{" "}
-                    <span className="font-mono tabular-nums">
+                    <span className="font-mono text-xs tabular-nums text-subtle">
                       ({visibleCardIndices.length ? activePos + 1 : 0} / {visibleCardIndices.length})
                     </span>
                   </SectionHeading>
                   {(masteredCount > 0 || reviewCount > 0) && (
                     <span className="tabular-nums text-xs text-subtle">
-                      <span className="text-success font-medium">{masteredCount} {t.mastered.toLowerCase()}</span>
+                      <span className="font-medium text-success">
+                        {masteredCount} {t.mastered.toLowerCase()}
+                      </span>
                       {" · "}
-                      <span className="text-warning font-medium">{reviewCount} {t.review.toLowerCase()}</span>
+                      <span className="font-medium text-warning">
+                        {reviewCount} {t.review.toLowerCase()}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -477,7 +484,7 @@ export function StudyPackPanel({
                     <button
                       type="button"
                       onClick={() => onSelectCitation(pack.flashcards[actualCardIdx].citation)}
-                      className="inline-flex min-h-7 items-center gap-1 rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
+                      className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
                     >
                       {t.viewSource} {t.pageCitation(pack.flashcards[actualCardIdx].page)}
                     </button>
@@ -494,9 +501,18 @@ export function StudyPackPanel({
                   <button
                     type="button"
                     onClick={() => setFlipped((f) => !f)}
-                    className="w-full cursor-pointer rounded-xl bg-accent-soft/60 p-6 text-center transition hover:bg-accent-soft"
+                    className={`relative w-full cursor-pointer rounded-2xl p-6 text-center transition ${
+                      flipped
+                        ? "bg-hl-mint/65 hover:bg-hl-mint/85"
+                        : "bg-hl-sky/55 hover:bg-hl-sky/75"
+                    }`}
                   >
-                    <span className="text-xs font-semibold uppercase tracking-wider text-accent">
+                    <PaperclipIcon className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 rotate-12 text-subtle/75" />
+                    <span
+                      className={`font-display text-sm tracking-wide ${
+                        flipped ? "text-hl-mint-ink" : "text-hl-sky-ink"
+                      }`}
+                    >
                       {flipped ? t.answerFlip : t.questionFlip}
                     </span>
                     <p className="mx-auto mt-2.5 max-w-[54ch] text-sm font-medium leading-relaxed text-ink">
@@ -510,22 +526,25 @@ export function StudyPackPanel({
                         type="button"
                         onClick={() => void markCard(actualCardIdx, "mastered")}
                         disabled={saving || loading}
-                        className={`min-h-8 rounded-lg px-3 py-1 font-medium transition ${
+                        className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 font-medium transition ${
                           mastered[actualCardIdx] === "mastered"
-                            ? "bg-success-soft text-success ring-1 ring-success-line"
-                            : "bg-inset text-muted hover:text-ink"
+                            ? "stamp-mastered border-hl-mint-line bg-hl-mint font-semibold text-hl-mint-ink"
+                            : "border-transparent bg-inset text-muted hover:text-ink"
                         }`}
                       >
+                        {mastered[actualCardIdx] === "mastered" && (
+                          <HandCheckIcon className="h-3.5 w-3.5 shrink-0" />
+                        )}
                         {t.mastered}
                       </button>
                       <button
                         type="button"
                         onClick={() => void markCard(actualCardIdx, "review")}
                         disabled={saving || loading}
-                        className={`min-h-8 rounded-lg px-3 py-1 font-medium transition ${
+                        className={`min-h-8 rounded-lg border px-3 py-1 font-medium transition ${
                           mastered[actualCardIdx] === "review"
-                            ? "bg-warning-soft text-warning ring-1 ring-warning-line"
-                            : "bg-inset text-muted hover:text-ink"
+                            ? "border-hl-yellow-line bg-hl-yellow font-semibold text-hl-yellow-ink"
+                            : "border-transparent bg-inset text-muted hover:text-ink"
                         }`}
                       >
                         {t.review}
@@ -563,10 +582,13 @@ export function StudyPackPanel({
 
           {/* Quizzes */}
           {pack.quizzes.length > 0 && (
-            <section className="space-y-4 border-t border-line pt-5 pb-4">
+            <section className="space-y-4 border-t border-dashed border-line pt-5 pb-4">
               <div className="flex items-center justify-between gap-2">
-                <SectionHeading className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                  {t.quickQuiz} ({t.questions(pack.quizzes.length)})
+                <SectionHeading className="font-display text-lg tracking-wide text-ink">
+                  {t.quickQuiz}{" "}
+                  <span className="font-sans text-xs font-medium text-subtle">
+                    ({t.questions(pack.quizzes.length)})
+                  </span>
                 </SectionHeading>
                 {Object.keys(quizAnswers).length > 0 && (
                   <button
@@ -596,7 +618,7 @@ export function StudyPackPanel({
                       <button
                         type="button"
                         onClick={() => onSelectCitation(q.citation)}
-                        className="no-print inline-flex min-h-7 shrink-0 items-center rounded-full bg-warning-hover px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-warning ring-1 ring-warning-line transition hover:bg-warning-soft"
+                        className="no-print inline-flex min-h-7 shrink-0 items-center rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
                       >
                         {t.pageCitation(q.page)}
                       </button>
@@ -635,8 +657,12 @@ export function StudyPackPanel({
               </div>
 
               {allQuizAnswered && (
-                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
-                  <p role="status" className="font-mono text-xs font-semibold tabular-nums text-ink">
+                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hl-mint-line bg-hl-mint/65 px-4 py-3">
+                  <p
+                    role="status"
+                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-hl-mint-ink"
+                  >
+                    <HandCheckIcon className="h-4 w-4 shrink-0" />
                     {attempt
                       ? `${copy.score}: ${attempt.score}/${attempt.total_questions}`
                       : t.localScore(localCorrectCount, pack.quizzes.length)}

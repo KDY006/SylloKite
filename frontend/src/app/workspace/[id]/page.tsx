@@ -135,14 +135,15 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
 
   return (
     <AppShell defaultCollapsed={true} fullBleed={true} mobileTitle={doc.title}>
-      <div className="flex h-full flex-col overflow-hidden bg-inset">
+      <div className="flex h-full flex-col overflow-hidden bg-paper-alt">
         {/* Compact Document Context Bar */}
         <header className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
           <div className="min-w-0 truncate">
-            <h1 className="truncate text-sm font-bold text-ink">{doc.title}</h1>
+            <h1 className="truncate font-display text-xl leading-tight tracking-wide text-ink">
+              {doc.title}
+            </h1>
             <p className="tabular-nums text-xs text-subtle">
               {t.pages(doc.page_count)} · {t.tokenCount(doc.token_estimate)}
-              {doc.is_sample ? ` · ${t.sample}` : ""}
             </p>
           </div>
         </header>
@@ -153,13 +154,15 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
           </div>
         )}
 
-        {/* Mobile Tab Switcher */}
-        <div className="no-print grid grid-cols-3 border-b border-line bg-surface text-xs font-semibold lg:hidden">
+        {/* Mobile Tab Switcher — Pastel Notebook Tabs */}
+        <div className="no-print grid grid-cols-3 border-b border-line bg-paper-alt px-2 pt-1.5 text-xs font-semibold lg:hidden">
           <button
             type="button"
             onClick={() => setMobileTab("pdf")}
-            className={`flex min-h-11 items-center justify-center gap-1.5 ${
-              mobileTab === "pdf" ? "border-b-2 border-accent text-accent" : "text-muted"
+            className={`flex min-h-10 items-center justify-center gap-1.5 rounded-t-xl border border-b-0 transition ${
+              mobileTab === "pdf"
+                ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                : "border-transparent text-muted"
             }`}
           >
             <BookOpen aria-hidden="true" className="h-3.5 w-3.5" />
@@ -168,8 +171,10 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
           <button
             type="button"
             onClick={() => setMobileTab("chat")}
-            className={`flex min-h-11 items-center justify-center gap-1.5 ${
-              mobileTab === "chat" ? "border-b-2 border-accent text-accent" : "text-muted"
+            className={`flex min-h-10 items-center justify-center gap-1.5 rounded-t-xl border border-b-0 transition ${
+              mobileTab === "chat"
+                ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink"
+                : "border-transparent text-muted"
             }`}
           >
             <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
@@ -178,8 +183,10 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
           <button
             type="button"
             onClick={() => setMobileTab("study")}
-            className={`flex min-h-11 items-center justify-center gap-1.5 ${
-              mobileTab === "study" ? "border-b-2 border-accent text-accent" : "text-muted"
+            className={`flex min-h-10 items-center justify-center gap-1.5 rounded-t-xl border border-b-0 transition ${
+              mobileTab === "study"
+                ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
+                : "border-transparent text-muted"
             }`}
           >
             <Layers aria-hidden="true" className="h-3.5 w-3.5" />
@@ -208,14 +215,15 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
               mobileTab !== "pdf" ? "flex" : "hidden"
             }`}
           >
-            <div className="no-print hidden border-b border-line px-3 pt-2 lg:flex lg:gap-1">
+            {/* Desktop Multicolor Divider Tabs */}
+            <div className="no-print hidden border-b border-line bg-paper-alt px-3 pt-2 lg:flex lg:gap-2">
               <button
                 type="button"
                 onClick={() => setRightTab("chat")}
-                className={`inline-flex items-center gap-1.5 rounded-t-xl px-4 py-2 text-xs font-semibold transition ${
+                className={`index-tab-top inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 px-4 py-2 text-xs font-semibold ${
                   rightTab === "chat"
-                    ? "border-b-2 border-accent text-accent"
-                    : "text-subtle hover:text-ink"
+                    ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-[1px_-2px_6px_rgba(43,43,43,0.05)]"
+                    : "border-line bg-surface/65 text-subtle hover:bg-hl-sky/45 hover:text-ink"
                 }`}
               >
                 <MessageSquare aria-hidden="true" className="h-3.5 w-3.5" />
@@ -224,10 +232,10 @@ function WorkspaceDocument({ documentId, accountId }: { documentId: string; acco
               <button
                 type="button"
                 onClick={() => setRightTab("study")}
-                className={`inline-flex items-center gap-1.5 rounded-t-xl px-4 py-2 text-xs font-semibold transition ${
+                className={`index-tab-top inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 px-4 py-2 text-xs font-semibold ${
                   rightTab === "study"
-                    ? "border-b-2 border-accent text-accent"
-                    : "text-subtle hover:text-ink"
+                    ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-[1px_-2px_6px_rgba(43,43,43,0.05)]"
+                    : "border-line bg-surface/65 text-subtle hover:bg-hl-mint/45 hover:text-ink"
                 }`}
               >
                 <Layers aria-hidden="true" className="h-3.5 w-3.5" />

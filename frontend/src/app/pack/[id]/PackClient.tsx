@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BookOpen, ExternalLink, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
 import { getDocumentPdfUrl } from "@/lib/api";
@@ -55,7 +56,7 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
     <AppShell mobileTitle={pack.title}>
       <div className="no-print border-b border-line bg-surface px-4 py-3 sm:px-6">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2.5">
-          <span className="rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success">
+          <span className="rounded-full border border-hl-mint-line bg-hl-mint px-3 py-0.5 text-xs font-semibold text-hl-mint-ink">
             {t.sharedReadOnly}
           </span>
 
@@ -80,29 +81,30 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
               {t.viewPdf}
             </button>
 
-            {pack.is_sample && (
-              <Link
-                href={`/workspace/${pack.document_id}`}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
-              >
-                {t.openWorkspace}
-                <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
-              </Link>
-            )}
+            <Link
+              href={`/workspace/${pack.document_id}`}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+            >
+              {t.openWorkspace}
+              <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
+            </Link>
           </div>
         </div>
       </div>
 
       <main className="mx-auto max-w-4xl p-4 sm:p-6">
-        <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-xs">
-          <StudyPackPanel
-            documentId={pack.document_id}
-            pageCount={pack.end_page}
-            tocJson={[]}
-            initialPack={pack}
-            readOnly={true}
-            onSelectCitation={handleSelectCitation}
-          />
+        <div className="paper-card relative mt-2">
+          <WashiTape variant="mint" className="-top-2.5 left-1/2 -translate-x-1/2 rotate-1" />
+          <div className="overflow-hidden rounded-[15px]">
+            <StudyPackPanel
+              documentId={pack.document_id}
+              pageCount={pack.end_page}
+              tocJson={[]}
+              initialPack={pack}
+              readOnly={true}
+              onSelectCitation={handleSelectCitation}
+            />
+          </div>
         </div>
       </main>
 
