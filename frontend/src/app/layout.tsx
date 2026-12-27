@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Be_Vietnam_Pro, JetBrains_Mono, Patrick_Hand } from "next/font/google";
 import { PreferencesProvider } from "@/components/Preferences";
 import { AccountProvider } from "@/components/AccountNav";
+import { StudyToolsProvider } from "@/components/StudyToolsProvider";
 import { messages } from "@/lib/messages";
 import { getAccountId, getServerPreferences } from "@/lib/supabase/server";
 import "./globals.css";
@@ -32,7 +33,12 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: messages[locale].metaTitle,
     description: messages[locale].metaDescription,
-    icons: { icon: { url: "/logo.png", type: "image/png" } },
+    icons: {
+      icon: [
+        { url: "/favicon.ico" },
+        { url: "/logo.svg", type: "image/svg+xml" },
+      ],
+    },
   };
 }
 
@@ -52,7 +58,9 @@ export default async function RootLayout({
     >
       <body className="min-h-screen font-sans">
         <PreferencesProvider initialLocale={locale} initialTheme={theme} accountId={accountId}>
-          <AccountProvider accountId={accountId ?? null}>{children}</AccountProvider>
+          <AccountProvider accountId={accountId ?? null}>
+            <StudyToolsProvider>{children}</StudyToolsProvider>
+          </AccountProvider>
         </PreferencesProvider>
       </body>
     </html>

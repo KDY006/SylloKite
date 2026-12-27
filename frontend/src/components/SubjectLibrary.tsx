@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -33,6 +34,7 @@ import {
 import { NavigationHint, useAccountProfile } from "./AccountNav";
 import { HandCheckIcon, PaperclipIcon, WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
+import { useStudyTools } from "./StudyToolsProvider";
 import { accountCopy } from "@/lib/account-copy";
 import {
   createFolder,
@@ -119,6 +121,10 @@ const libraryCopy = {
     delete: "Delete",
     emptyFolderTitle: "This folder is empty",
     emptyFolderHint: "Create a subfolder or upload a PDF right into this folder.",
+    dropToUpload: (name: string) => `Drop PDF here to upload to ${name}`,
+    dropHint: "Release your .pdf file to add it straight into this folder.",
+    clickOrDropHint: "Click here or drag & drop a PDF file to upload.",
+    onlyPdfError: "Only PDF files (.pdf) can be uploaded. Please drop a valid PDF.",
     emptySearchTitle: "No matching folders or documents",
     emptySearchHint: "Try a different keyword or clear the search filter.",
     uploadToFolder: (name: string) => `Upload PDF to ${name}`,
@@ -171,8 +177,12 @@ const libraryCopy = {
     renameAndColor: "Đổi tên & màu",
     moveToFolder: "Chuyển vào thư mục",
     delete: "Xóa",
-    emptyFolderTitle: "Thư mục này chưa có tài liệu",
+    emptyFolderTitle: "Thư mục này đang trống",
     emptyFolderHint: "Hãy tạo thư mục con hoặc tải tệp PDF trực tiếp vào đây.",
+    dropToUpload: (name: string) => `Thả tệp PDF vào đây để tải lên ${name}`,
+    dropHint: "Thả tệp .pdf để tải trực tiếp vào thư mục này.",
+    clickOrDropHint: "Nhấp vào đây hoặc kéo thả tệp PDF để tải lên ngay.",
+    onlyPdfError: "Chỉ hỗ trợ tải lên tệp PDF (.pdf). Vui lòng thả tệp PDF hợp lệ.",
     emptySearchTitle: "Không tìm thấy thư mục hay tài liệu phù hợp",
     emptySearchHint: "Thử từ khóa khác hoặc xóa bộ lọc tìm kiếm.",
     uploadToFolder: (name: string) => `Tải PDF vào ${name}`,
@@ -223,6 +233,7 @@ function clampMenuPosition(rawX: number, rawY: number, menuHeight = 200): { x: n
 
 export function SubjectLibrary() {
   const { locale, t } = usePreferences();
+  const { addNotification } = useStudyTools();
   const profile = useAccountProfile();
   const copy = accountCopy[locale];
   const ui = libraryCopy[locale];
@@ -256,6 +267,9 @@ export function SubjectLibrary() {
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const newFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef(0);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
 
   const uploading = busyAction === "upload" || openingDocument;
   const busy = busyAction !== null || openingDocument;
@@ -498,6 +512,12 @@ export function SubjectLibrary() {
     setErrorBanner(null);
     try {
       const result = await uploadPdf(file, foldersNotMigrated ? null : effectiveFolderId);
+      addNotification({
+        type: "document",
+        title: copy.notifDocUploadedTitle,
+        message: copy.notifDocUploadedBody(file.name),
+        href: `/workspace/${result.document_id}`,
+      });
       startOpeningDocument(() => router.push(`/workspace/${result.document_id}`));
     } catch {
       setErrorBanner(t.uploadFailed);
@@ -689,6 +709,76 @@ export function SubjectLibrary() {
   const isLoading = documents === null && !libraryFailed;
   const isEmptyView =
     !isLoading && visibleFolders.length === 0 && (visibleDocuments?.length ?? 0) === 0;
+  const dragTargetKey = `${effectiveFolderId ?? "root"}:${isSearching ? "s" : "b"}:${isEmptyView ? "e" : "f"}`;
+  const isDragging = draggingKey === dragTargetKey;
+
+  const resetDragState = () => {
+    dragCounterRef.current = 0;
+    setDraggingKey(null);
+  };
+
+  const handleEmptyDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (busy || isSearching) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (draggingKey !== dragTargetKey) {
+      dragCounterRef.current = 0;
+    }
+    dragCounterRef.current += 1;
+    setDraggingKey(dragTargetKey);
+  };
+
+  const handleEmptyDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (busy || isSearching) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+    if (!isDragging) {
+      dragCounterRef.current = Math.max(1, dragCounterRef.current);
+      setDraggingKey(dragTargetKey);
+    }
+  };
+
+  const handleEmptyDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (busy || isSearching) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    const related = event.relatedTarget as Node | null;
+    if (dragCounterRef.current === 0 || (related && !event.currentTarget.contains(related))) {
+      resetDragState();
+    }
+  };
+
+  const handleEmptyDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (isSearching) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resetDragState();
+    if (busy) return;
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!isPdf) {
+      setErrorBanner(ui.onlyPdfError);
+      addNotification({
+        type: "warning",
+        title: copy.notifInvalidPdfTitle,
+        message: copy.notifInvalidPdfBody,
+      });
+      return;
+    }
+    void handleUpload(file);
+  };
+
+  const triggerFilePicker = () => {
+    if (busy) return;
+    fileInputRef.current?.click();
+  };
+
+  const dropTargetName = currentFolder ? currentFolder.name : ui.rootCrumb;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-7 sm:px-8 sm:py-8">
@@ -868,6 +958,7 @@ export function SubjectLibrary() {
                   {openingDocument ? copy.openingWorkspace : uploading ? t.uploading : t.upload}
                 </span>
                 <input
+                  ref={fileInputRef}
                   className="sr-only"
                   type="file"
                   accept="application/pdf,.pdf"
@@ -1187,25 +1278,87 @@ export function SubjectLibrary() {
             </div>
           )}
 
-          {/* Empty State */}
-          {isEmptyView && (
-            <div className="sticky-note my-4 p-6 text-center">
-              <p className="font-display text-lg text-ink">
-                {isSearching
-                  ? ui.emptySearchTitle
-                  : currentFolder
-                    ? ui.emptyFolderTitle
-                    : copy.emptyLibrary}
-              </p>
-              <p className="mt-1 text-xs text-muted">
-                {isSearching
-                  ? ui.emptySearchHint
-                  : currentFolder
-                    ? ui.emptyFolderHint
-                    : t.uploadLimits}
-              </p>
-            </div>
-          )}
+          {/* Empty State / Drag-and-Drop PDF Upload Zone */}
+          {isEmptyView &&
+            (isSearching ? (
+              <div className="sticky-note my-4 p-6 text-center">
+                <p className="font-display text-lg text-ink">{ui.emptySearchTitle}</p>
+                <p className="mt-1 text-xs text-muted">{ui.emptySearchHint}</p>
+              </div>
+            ) : (
+              <div
+                role="button"
+                tabIndex={busy ? -1 : 0}
+                aria-disabled={busy}
+                aria-label={
+                  isDragging
+                    ? ui.dropToUpload(dropTargetName)
+                    : currentFolder
+                      ? ui.uploadToFolder(currentFolder.name)
+                      : t.upload
+                }
+                onClick={triggerFilePicker}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    triggerFilePicker();
+                  }
+                }}
+                onDragEnter={handleEmptyDragEnter}
+                onDragOver={handleEmptyDragOver}
+                onDragLeave={handleEmptyDragLeave}
+                onDrop={handleEmptyDrop}
+                className={`group my-4 flex w-full select-none flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:py-10 ${
+                  busy
+                    ? "cursor-default border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] opacity-80 shadow-[var(--sk-paper-shadow)]"
+                    : isDragging
+                      ? "-translate-y-0.5 rotate-0 cursor-copy border-accent bg-accent-soft shadow-[var(--sk-paper-shadow-lift)] ring-4 ring-accent/15"
+                      : "-rotate-[0.6deg] cursor-pointer border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] shadow-[var(--sk-paper-shadow)] hover:-translate-y-0.5 hover:rotate-0 hover:border-accent-line hover:bg-surface hover:shadow-[var(--sk-paper-shadow-lift)]"
+                }`}
+              >
+                <div className="pointer-events-none flex flex-col items-center">
+                  <span
+                    aria-hidden="true"
+                    className={`mb-3 flex h-11 w-11 items-center justify-center rounded-xl border transition-transform duration-200 ${
+                      isDragging
+                        ? "scale-110 border-accent-line bg-surface text-accent"
+                        : "border-[var(--sk-sticky-line)] bg-surface/80 text-accent group-hover:scale-105 group-hover:border-accent-line"
+                    }`}
+                  >
+                    {uploading ? (
+                      <LoaderCircle className="h-5 w-5 motion-safe:animate-spin" />
+                    ) : (
+                      <Upload className="h-5 w-5" />
+                    )}
+                  </span>
+
+                  <p className="font-display text-xl text-ink">
+                    {isDragging
+                      ? ui.dropToUpload(dropTargetName)
+                      : uploading
+                        ? openingDocument
+                          ? copy.openingWorkspace
+                          : t.uploading
+                        : currentFolder
+                          ? ui.emptyFolderTitle
+                          : copy.emptyLibrary}
+                  </p>
+                  <p className="mt-1 max-w-md text-xs text-muted">
+                    {isDragging
+                      ? ui.dropHint
+                      : currentFolder
+                        ? ui.emptyFolderHint
+                        : t.uploadLimits}
+                  </p>
+                  {!isDragging && !uploading && (
+                    <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line-strong/60 bg-surface/85 px-3 py-1 text-[11px] font-semibold text-accent transition group-hover:border-accent-line group-hover:bg-accent-soft">
+                      <Upload aria-hidden="true" className="h-3 w-3" />
+                      <span>{ui.clickOrDropHint}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
         </div>
       </section>
 

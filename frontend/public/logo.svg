@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="SylloKite">
+  <g stroke="#2B2B2B" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round">
+    <path stroke="none" fill="#FFF099" d="M48 10 72 36 48 70 24 36Z"/>
+    <path stroke="none" fill="#2E5A88" d="M48 10V36H24Z"/>
+    <path stroke="none" fill="#C8F2E0" d="M48 70V36H72Z"/>
+    <path fill="none" d="M48 10 72 36 48 70 24 36Z M24 36H72 M48 10V70"/>
+    <path fill="#2E5A88" d="M11.5 71H84.5L87 84Q63 80 50 86H46Q33 80 9 84Z"/>
+    <path fill="#FAF7F0" d="M14 60Q33 56 48 70Q63 56 82 60L85.5 76.5Q65 70.5 48 80Q31 70.5 10.5 76.5Z"/>
+    <path fill="none" d="M48 70V80"/>
+  </g>
+</svg>

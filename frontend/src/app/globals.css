@@ -257,6 +257,45 @@
   box-shadow: var(--sk-paper-shadow);
 }
 
+/* Punched-hole / perforated notebook sheet (pure CSS, zero raster assets) */
+.notebook-sheet {
+  position: relative;
+  background-color: var(--sk-surface);
+  border: 1px solid var(--sk-line);
+  border-radius: 6px 18px 18px 6px;
+  box-shadow: var(--sk-paper-shadow-lift);
+}
+
+/* Left binder margin with punched circular holes (desktop/tablet) */
+.notebook-margin {
+  background-color: var(--sk-paper-alt);
+  background-image: radial-gradient(
+    circle at center,
+    var(--sk-canvas) 0 6.5px,
+    var(--sk-line-strong) 6.5px 7.6px,
+    transparent 7.6px
+  );
+  background-size: 100% 38px;
+  background-repeat: repeat-y;
+  background-position: center 14px;
+  border-right: 1.5px dashed var(--sk-line-strong);
+}
+
+/* Top perforated edge strip (mobile compact substitute for left margin) */
+.notebook-top-perf {
+  background-color: var(--sk-paper-alt);
+  background-image: radial-gradient(
+    circle at center,
+    var(--sk-canvas) 0 5px,
+    var(--sk-line-strong) 5px 6px,
+    transparent 6px
+  );
+  background-size: 26px 100%;
+  background-repeat: repeat-x;
+  background-position: 10px center;
+  border-bottom: 1.5px dashed var(--sk-line-strong);
+}
+
 /* Yellow sticky note — subtle -0.8deg tilt, settles flat on hover */
 .sticky-note {
   position: relative;

@@ -5,29 +5,73 @@ import { Suspense, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
+  BookmarkCheck,
   CheckCircle2,
+  FileText,
   FileUp,
+  FolderOpen,
   History,
+  Languages,
   Library,
+  ListChecks,
+  MessageSquareQuote,
   Settings,
+  TrendingUp,
 } from "lucide-react";
 import { getDisplayName, useAccountId, useAccountProfile } from "@/components/AccountNav";
 import { AppShell } from "@/components/AppShell";
 import { AuthForm } from "@/components/AuthForm";
 import { BrandLogo } from "@/components/BrandLogo";
-import { HandArrow, HandUnderline, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
+import {
+  HandArrow,
+  HandCheckIcon,
+  HandUnderline,
+  PaperclipIcon,
+  WashiTape,
+} from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
+import { useStudyTools } from "@/components/StudyToolsProvider";
 import { TopPreferencesBar } from "@/components/TopPreferencesBar";
 import { accountCopy } from "@/lib/account-copy";
 import { getApiError, getErrorText, uploadPdf, type ErrorMessage } from "@/lib/api";
 
 type AuthMode = "login" | "signup";
+type PreviewTab = "qa" | "socratic" | "quiz" | "progress";
 
-const workflowTabClasses = [
-  "bg-hl-yellow text-hl-yellow-ink border-hl-yellow-line",
-  "bg-hl-sky text-hl-sky-ink border-hl-sky-line",
-  "bg-hl-mint text-hl-mint-ink border-hl-mint-line",
+const featureCardMeta = [
+  {
+    icon: FolderOpen,
+    tape: "yellow" as const,
+    badgeClass: "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink",
+  },
+  {
+    icon: MessageSquareQuote,
+    tape: "sky" as const,
+    badgeClass: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
+  },
+  {
+    icon: ListChecks,
+    tape: "mint" as const,
+    badgeClass: "border-hl-mint-line bg-hl-mint text-hl-mint-ink",
+  },
+  {
+    icon: TrendingUp,
+    tape: "pink" as const,
+    badgeClass: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
+  },
 ] as const;
+
+const heroBadgeMeta = [
+  { icon: FileText, tone: "border-hl-yellow-line bg-hl-yellow/75 text-hl-yellow-ink" },
+  { icon: BookmarkCheck, tone: "border-hl-sky-line bg-hl-sky/80 text-hl-sky-ink" },
+  { icon: Languages, tone: "border-hl-mint-line bg-hl-mint/80 text-hl-mint-ink" },
+] as const;
+
+const previewQuizBars = [
+  { label: "Q1", pct: 72 },
+  { label: "Q2", pct: 84 },
+  { label: "Q3", pct: 92 },
+];
 
 function HomeContent({
   searchKey,
@@ -35,11 +79,12 @@ function HomeContent({
   urlConfirmationFailed,
 }: {
   searchKey: string;
-  urlAuthMode: AuthMode | null;
+  urlAuthMode: AuthMode;
   urlConfirmationFailed: boolean;
 }) {
   const { locale, t } = usePreferences();
   const copy = accountCopy[locale];
+  const { addNotification } = useStudyTools();
   const router = useRouter();
   const accountId = useAccountId();
   const profile = useAccountProfile();
@@ -49,30 +94,21 @@ function HomeContent({
   const [dragActive, setDragActive] = useState(false);
   const [stepIdx, setStepIdx] = useState<number>(-1);
   const [error, setError] = useState<ErrorMessage | "">("");
-  const [previewTab, setPreviewTab] = useState<"qa" | "socratic" | "pack">("qa");
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("qa");
   const [highlightedPage, setHighlightedPage] = useState<1 | 2>(1);
 
   const [authOverride, setAuthOverride] = useState<{
     key: string;
-    mode: AuthMode | "closed";
+    mode: AuthMode;
     dismissedConfirmation: boolean;
   } | null>(null);
 
   const activeOverride = authOverride?.key === searchKey ? authOverride : null;
-  const authMode: AuthMode | null =
-    activeOverride?.mode === "closed" ? null : (activeOverride?.mode ?? urlAuthMode);
+  const authMode: AuthMode = activeOverride?.mode ?? urlAuthMode;
   const invalidConfirmation =
     urlConfirmationFailed && !activeOverride?.dismissedConfirmation;
 
   const activeSlide = t.previewPages[highlightedPage - 1];
-
-  const openAuth = (mode: AuthMode) => {
-    setAuthOverride({
-      key: searchKey,
-      mode,
-      dismissedConfirmation: activeOverride?.dismissedConfirmation ?? false,
-    });
-  };
 
   const handleModeChange = (mode: AuthMode) => {
     setAuthOverride({
@@ -82,25 +118,16 @@ function HomeContent({
     });
   };
 
-  const closeAuth = () => {
-    setAuthOverride({
-      key: searchKey,
-      mode: "closed",
-      dismissedConfirmation: true,
-    });
-    if (typeof window !== "undefined" && window.location.search) {
-      window.history.replaceState(null, "", "/");
-    }
-  };
-
   const handleFile = async (file: File) => {
-    if (!accountId) {
-      openAuth("login");
-      return;
-    }
+    if (!accountId) return;
     setError("");
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("pdfOnly");
+      addNotification({
+        type: "warning",
+        title: copy.notifInvalidPdfTitle,
+        message: copy.notifInvalidPdfBody,
+      });
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
@@ -116,6 +143,12 @@ function HomeContent({
     try {
       const result = await uploadPdf(file);
       setStepIdx(3);
+      addNotification({
+        type: "document",
+        title: copy.notifDocUploadedTitle,
+        message: copy.notifDocUploadedBody(file.name),
+        href: `/workspace/${result.document_id}`,
+      });
       router.push(`/workspace/${result.document_id}`);
     } catch (err) {
       setError(getApiError(err, "uploadFailed"));
@@ -328,14 +361,33 @@ function HomeContent({
   }
 
   /* ------------------------------------------------------------------
-   * Guest Home: No Sidebar, Simple Top Bar + Showcase + Inline Auth
+   * Guest Home: No Sidebar, Simple Top Bar + Default Inline Auth + 4-Tab Preview
    * ------------------------------------------------------------------ */
+  const previewTabs: Array<{ key: PreviewTab; label: string; activeTone: string }> = [
+    { key: "qa", label: t.previewTabQa, activeTone: "bg-hl-sky text-hl-sky-ink border-hl-sky-line/80" },
+    {
+      key: "socratic",
+      label: t.previewTabSocratic,
+      activeTone: "bg-hl-yellow text-hl-yellow-ink border-hl-yellow-line/80",
+    },
+    {
+      key: "quiz",
+      label: t.previewTabQuiz,
+      activeTone: "bg-hl-mint text-hl-mint-ink border-hl-mint-line/80",
+    },
+    {
+      key: "progress",
+      label: t.previewTabProgress,
+      activeTone: "bg-hl-pink text-hl-pink-ink border-hl-pink-line/80",
+    },
+  ];
+
   return (
     <div className="flex min-h-screen flex-col text-ink">
       <header className="no-print border-b border-line bg-surface/85 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
           <Link href="/" className="flex min-w-0 items-center gap-2.5 text-ink">
-            <BrandLogo size={30} />
+            <BrandLogo size={32} />
             <span className="truncate font-display text-2xl leading-none tracking-wide">
               SylloKite
             </span>
@@ -345,11 +397,12 @@ function HomeContent({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-5 pb-16 pt-10 sm:px-8 lg:pt-14">
-        <section className="grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Left: Thesis & Paper-Cut Action / Inline Auth Card */}
-          <div className="lg:col-span-6">
-            <h1 className="font-display text-4xl leading-[1.08] tracking-normal text-ink sm:text-5xl lg:text-[3.2rem]">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-5 pb-16 pt-6 sm:px-8 lg:pt-8">
+        {/* 1. Balanced 2-Column Hero (~55% Left Intro / ~45% Right Auth Card) */}
+        <section className="grid items-center gap-8 lg:min-h-[calc(100vh-140px)] lg:max-h-[680px] lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
+          {/* Left (~55%): Display Headline, Short Description, 3 Small Badges */}
+          <div className="min-w-0">
+            <h1 className="font-display text-4xl leading-[1.08] tracking-normal text-ink sm:text-5xl lg:text-[3.45rem]">
               {t.heroLead}{" "}
               <span className="relative inline-block text-accent">
                 <span className="relative z-10">{t.heroAccent}</span>
@@ -357,156 +410,246 @@ function HomeContent({
               </span>
             </h1>
 
-            <p className="mt-5 max-w-[54ch] text-base leading-relaxed text-muted">
+            <p className="mt-5 max-w-[52ch] text-base leading-relaxed text-muted sm:text-[1.05rem]">
               {t.heroDescription}
             </p>
 
-            {/* Primary Action Card — Switches In-Place to Inline AuthForm */}
-            <div className="paper-card relative mt-8 p-6 transition">
-              <WashiTape variant="mint" className="-top-2.5 left-8 -rotate-2" />
-              <PaperclipIcon className="pointer-events-none absolute right-4 top-3.5 h-5 w-5 rotate-12 text-subtle/75" />
-
-              {authMode ? (
-                <div className="pt-1">
-                  <AuthForm
-                    mode={authMode}
-                    onModeChange={handleModeChange}
-                    onBack={closeAuth}
-                    invalidConfirmation={invalidConfirmation}
-                  />
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-start gap-3.5 pr-6">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-hl-sky-line bg-hl-sky text-hl-sky-ink">
-                      <FileUp aria-hidden="true" className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-sm font-semibold text-ink">{copy.loginRequired}</h2>
-                      <p className="mt-0.5 text-xs text-subtle">{t.uploadLimits}</p>
-                    </div>
-                  </div>
-
-                  <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => openAuth("login")}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover"
-                    >
-                      {copy.login}
-                      <ArrowRight aria-hidden="true" className="h-4 w-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openAuth("signup")}
-                      className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-hl-yellow-line bg-hl-yellow px-4 py-2 text-sm font-semibold text-hl-yellow-ink transition hover:brightness-95"
-                    >
-                      {copy.signup}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <ul className="mt-6 flex flex-wrap gap-2.5">
+              {t.heroBadges.map((label, idx) => {
+                const meta = heroBadgeMeta[idx % heroBadgeMeta.length];
+                const Icon = meta.icon;
+                return (
+                  <li
+                    key={label}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${meta.tone}`}
+                  >
+                    <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <span>{label}</span>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
 
-          {/* Right: Visual Feature Preview Specimen */}
-          <div className="lg:col-span-6 lg:pt-2">
-            <div className="paper-card relative overflow-visible">
-              <WashiTape variant="sky" className="-top-2.5 right-10 rotate-2" />
+          {/* Right (~45%): Compact Inline Auth Card */}
+          <div className="mx-auto w-full max-w-md lg:mx-0 lg:max-w-none">
+            <div className="paper-card relative p-5 sm:p-6">
+              <WashiTape variant="mint" className="-top-2.5 left-8 -rotate-2" />
+              <PaperclipIcon className="pointer-events-none absolute right-4 top-3 h-4 w-4 rotate-12 text-subtle/75" />
 
-              <div className="overflow-hidden rounded-[15px]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt px-4 py-2.5">
-                  <span className="font-display text-base tracking-wide text-ink">
+              <AuthForm
+                mode={authMode}
+                onModeChange={handleModeChange}
+                invalidConfirmation={invalidConfirmation}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Full-Width Punched Notebook Sheet Preview (max-w-5xl mx-auto) */}
+        <section className="mx-auto mt-14 max-w-5xl lg:mt-10">
+          <div className="mb-5 text-center">
+            <h2 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">
+              {t.previewSectionTitle}
+            </h2>
+            <p className="mx-auto mt-1.5 max-w-[60ch] text-sm leading-relaxed text-muted">
+              {t.previewSectionSubtitle}
+            </p>
+          </div>
+
+          {/* Protruding Pastel Index Tabs */}
+          <div
+            role="tablist"
+            aria-label={t.previewLabel}
+            className="no-print -mb-px flex gap-1.5 overflow-x-auto px-2 pt-1 sm:pl-14"
+          >
+            {previewTabs.map((tab) => {
+              const active = previewTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPreviewTab(tab.key)}
+                  className={`index-tab-top min-h-10 shrink-0 whitespace-nowrap rounded-t-xl border border-b-0 px-4 py-2 text-xs font-semibold sm:px-5 sm:text-sm ${
+                    active
+                      ? `${tab.activeTone} relative z-10 shadow-[1px_-2px_6px_rgba(43,43,43,0.06)]`
+                      : "border-line bg-paper-alt/80 text-muted hover:bg-surface hover:text-ink"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Notebook Sheet with Punched Binder Holes */}
+          <div className="notebook-sheet relative">
+            <WashiTape variant="sky" className="-top-2.5 right-10 z-20 hidden rotate-2 sm:block" />
+
+            {/* Mobile top perforated strip */}
+            <div aria-hidden="true" className="notebook-top-perf h-7 rounded-t-[6px] sm:hidden" />
+
+            <div className="flex overflow-hidden rounded-[5px_17px_17px_5px]">
+              {/* Desktop left punched-hole binder margin */}
+              <div aria-hidden="true" className="notebook-margin hidden w-12 shrink-0 sm:block" />
+
+              <div className="min-w-0 flex-1">
+                {/* Sheet header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-paper-alt/65 px-5 py-3">
+                  <span className="font-display text-lg tracking-wide text-ink">
                     {t.previewDocTitle}
                   </span>
-                  <span className="rounded-full border border-hl-pink-line bg-hl-pink px-2.5 py-0.5 text-xs font-medium text-hl-pink-ink">
+                  <span className="rounded-full border border-hl-pink-line bg-hl-pink px-3 py-0.5 text-xs font-semibold text-hl-pink-ink">
                     {t.previewLabel}
                   </span>
                 </div>
 
-                <div className="grid divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-                  {/* 80% Clean White Paper Mini-PDF */}
-                  <div className="bg-pdf p-4 text-[#2b2b2b]">
-                    <div className="flex items-center justify-between border-b border-[#e5dec9] pb-2 font-mono text-xs text-[#595248]">
+                {/* Spacious 2-Column Interior */}
+                <div className="grid divide-y divide-line md:grid-cols-2 md:divide-x md:divide-y-0">
+                  {/* Left half: Clean Source PDF page */}
+                  <div className="bg-pdf p-6 text-[#2b2b2b] sm:p-7">
+                    <div className="flex items-center justify-between border-b border-[#e5dec9] pb-2.5 font-mono text-xs text-[#595248]">
                       <span>{t.pageNumber(highlightedPage)}</span>
                       <span>CS229 · PDF</span>
                     </div>
-                    <p className="mt-3 text-xs font-semibold text-[#2b2b2b]">
+                    <h3 className="mt-4 text-base font-semibold text-[#2b2b2b]">
                       {highlightedPage}. {activeSlide.title}
-                    </p>
-                    <p className="mt-2 text-xs leading-relaxed text-[#4b463e]">
+                    </h3>
+                    <p className="mt-3 text-sm leading-relaxed text-[#4b463e]">
                       {activeSlide.lead}{" "}
                       <mark className="hl-mark font-medium">{activeSlide.quote}</mark>{" "}
                       {activeSlide.tail}
                     </p>
                   </div>
 
-                  {/* Clean Study Notes Side */}
-                  <div className="flex flex-col justify-between gap-3 bg-paper-alt/70 p-4">
-                    <div className="inline-flex rounded-xl border border-line bg-surface p-0.5 text-xs">
-                      {(
-                        [
-                          ["qa", t.chat, "bg-hl-sky text-hl-sky-ink"],
-                          ["socratic", t.guided, "bg-hl-yellow text-hl-yellow-ink"],
-                          ["pack", t.study, "bg-hl-mint text-hl-mint-ink"],
-                        ] as const
-                      ).map(([key, label, activeTone]) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setPreviewTab(key)}
-                          className={`flex-1 whitespace-nowrap rounded-lg px-2 py-1.5 font-semibold transition ${
-                            previewTab === key
-                              ? `${activeTone} shadow-2xs`
-                              : "text-muted hover:text-ink"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
+                  {/* Right half: Spacious Interactive Study Panel */}
+                  <div className="flex flex-col justify-between gap-5 bg-surface p-6 sm:p-7">
+                    <div className="flex-1 text-sm">
+                      {previewTab === "quiz" ? (
+                        <div className="space-y-3">
+                          <p className="font-semibold leading-snug text-ink">
+                            {activeSlide.quizQuestion}
+                          </p>
+                          <ul className="space-y-2">
+                            {activeSlide.quizOptions.map((option, idx) => {
+                              const isCorrect = idx === activeSlide.quizCorrectIdx;
+                              return (
+                                <li
+                                  key={option}
+                                  className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-snug sm:text-sm ${
+                                    isCorrect
+                                      ? "border-hl-mint-line bg-hl-mint font-semibold text-hl-mint-ink"
+                                      : "border-line bg-paper-alt/50 text-muted"
+                                  }`}
+                                >
+                                  <span>{option}</span>
+                                  {isCorrect && (
+                                    <HandCheckIcon className="h-4 w-4 shrink-0" />
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ) : previewTab === "progress" ? (
+                        <div className="space-y-5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+                              <span className="font-semibold text-ink">
+                                {t.previewProgressCardsLabel}
+                              </span>
+                              <span className="font-mono font-semibold tabular-nums text-hl-mint-ink">
+                                80%
+                              </span>
+                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="mt-2 flex h-3 w-full overflow-hidden rounded-full bg-inset"
+                            >
+                              <span className="h-full w-4/5 bg-hl-mint-line" />
+                              <span className="h-full w-1/5 bg-hl-yellow-line" />
+                            </div>
+                            <p className="mt-1.5 font-mono text-xs tabular-nums text-subtle">
+                              {t.previewProgressMastered} · {t.previewProgressReview}
+                            </p>
+                          </div>
 
-                    <div className="flex-1 pt-1 text-xs">
-                      {previewTab === "pack" ? (
-                        <div className="space-y-1.5">
-                          <p className="font-display text-base text-ink">{t.flashcards}</p>
-                          <p className="leading-relaxed text-muted">{activeSlide.flashcard}</p>
+                          <div>
+                            <p className="text-xs font-semibold text-ink sm:text-sm">
+                              {t.previewProgressQuizLabel}
+                            </p>
+                            <div className="mt-2 flex items-end gap-4 pt-1">
+                              {previewQuizBars.map((bar) => (
+                                <div
+                                  key={bar.label}
+                                  className="flex flex-1 flex-col items-center gap-1.5"
+                                >
+                                  <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+                                    {bar.pct}%
+                                  </span>
+                                  <div className="flex h-16 w-full items-end rounded-lg bg-paper-alt p-1 ring-1 ring-line">
+                                    <svg
+                                      aria-hidden="true"
+                                      viewBox="0 0 24 40"
+                                      preserveAspectRatio="none"
+                                      className="h-full w-full"
+                                    >
+                                      <rect
+                                        x="0"
+                                        y={40 - Math.round((bar.pct / 100) * 40)}
+                                        width="24"
+                                        height={Math.round((bar.pct / 100) * 40)}
+                                        rx="4"
+                                        fill="var(--sk-hl-mint-line)"
+                                      />
+                                    </svg>
+                                  </div>
+                                  <span className="font-mono text-xs text-subtle">
+                                    {bar.label}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
                         </div>
                       ) : (
-                        <div className="space-y-1.5">
-                          <p className="font-semibold text-ink">{activeSlide.question}</p>
-                          <p className="leading-relaxed text-muted">
+                        <div className="space-y-2.5">
+                          <p className="text-base font-semibold leading-snug text-ink">
+                            {activeSlide.question}
+                          </p>
+                          <p className="text-sm leading-relaxed text-muted">
                             {previewTab === "qa" ? activeSlide.answer : activeSlide.hint}
                           </p>
                         </div>
                       )}
+                    </div>
 
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                        <HandArrow className="h-4 w-6 text-subtle" />
-                        <button
-                          type="button"
-                          onClick={() => setHighlightedPage(1)}
-                          className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold transition ${
-                            highlightedPage === 1
-                              ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
-                              : "border-line bg-surface text-muted hover:text-ink"
-                          }`}
-                        >
-                          {t.pageCitation(1)}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setHighlightedPage(2)}
-                          className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold transition ${
-                            highlightedPage === 2
-                              ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
-                              : "border-line bg-surface text-muted hover:text-ink"
-                          }`}
-                        >
-                          {t.pageCitation(2)}
-                        </button>
-                      </div>
+                    <div className="flex flex-wrap items-center gap-2 border-t border-dashed border-line pt-4">
+                      <HandArrow className="h-4 w-6 text-subtle" />
+                      <button
+                        type="button"
+                        onClick={() => setHighlightedPage(1)}
+                        className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold transition ${
+                          highlightedPage === 1
+                            ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                            : "border-line bg-paper-alt text-muted hover:text-ink"
+                        }`}
+                      >
+                        {t.pageCitation(1)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHighlightedPage(2)}
+                        className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold transition ${
+                          highlightedPage === 2
+                            ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                            : "border-line bg-paper-alt text-muted hover:text-ink"
+                        }`}
+                      >
+                        {t.pageCitation(2)}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -515,24 +658,34 @@ function HomeContent({
           </div>
         </section>
 
-        {/* Grounded 3-Step Notebook Strip */}
-        <section className="mt-16 border-t border-dashed border-line-strong/70 pt-10">
-          <h2 className="font-display text-2xl tracking-wide text-ink sm:text-3xl">
+        {/* 3. Synced 2x2 Paper-Cut Feature Cards */}
+        <section className="mx-auto mt-16 max-w-5xl border-t border-dashed border-line-strong/70 pt-12">
+          <h2 className="text-center font-display text-3xl tracking-wide text-ink sm:text-4xl">
             {t.workflowTitle}
           </h2>
-          <div className="mt-6 grid gap-8 md:grid-cols-3">
-            {t.workflowItems.map((item, idx) => (
-              <div key={item.title} className="space-y-2">
-                <span
-                  className={`inline-block rounded-lg border px-3 py-1.5 font-display text-lg leading-none ${
-                    workflowTabClasses[idx % workflowTabClasses.length]
-                  }`}
-                >
-                  {item.title}
-                </span>
-                <p className="text-sm leading-relaxed text-muted">{item.detail}</p>
-              </div>
-            ))}
+          <div className="mt-8 grid gap-6 sm:grid-cols-2">
+            {t.workflowItems.map((item, idx) => {
+              const meta = featureCardMeta[idx % featureCardMeta.length];
+              const Icon = meta.icon;
+              return (
+                <article key={item.title} className="paper-card relative p-6">
+                  <WashiTape variant={meta.tape} className="-top-2.5 left-8 -rotate-1" />
+                  <div className="flex items-start gap-4">
+                    <span
+                      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${meta.badgeClass}`}
+                    >
+                      <Icon aria-hidden="true" className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="font-display text-2xl leading-tight tracking-wide text-ink">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-muted">{item.detail}</p>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </section>
       </main>
@@ -551,12 +704,7 @@ function HomePageWithParams() {
   const searchKey = searchParams.toString();
   const authParam = searchParams.get("auth");
   const urlConfirmationFailed = searchParams.get("confirmation") === "failed";
-  const urlAuthMode: AuthMode | null =
-    authParam === "signup"
-      ? "signup"
-      : authParam === "login" || urlConfirmationFailed
-        ? "login"
-        : null;
+  const urlAuthMode: AuthMode = authParam === "signup" ? "signup" : "login";
 
   return (
     <HomeContent
@@ -573,7 +721,7 @@ export default function HomePage() {
       fallback={
         <HomeContent
           searchKey=""
-          urlAuthMode={null}
+          urlAuthMode="login"
           urlConfirmationFailed={false}
         />
       }

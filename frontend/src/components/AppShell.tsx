@@ -20,8 +20,9 @@ import {
 import { getDisplayName, getInitial, useAccountId, useAccountProfile } from "./AccountNav";
 import { BrandLogo } from "./BrandLogo";
 import { usePreferences } from "./Preferences";
+import { TopUtilityBar } from "./TopUtilityBar";
 import { accountCopy } from "@/lib/account-copy";
-import { browserAuth } from "@/lib/supabase/browser";
+import { browserAuth, clearSessionOnlyMarkers } from "@/lib/supabase/browser";
 
 type TabTone = "yellow" | "sky" | "mint" | "pink";
 
@@ -89,6 +90,7 @@ export function AppShell({
 
   const signOut = async () => {
     setDrawerOpen(false);
+    clearSessionOnlyMarkers();
     await browserAuth()?.auth.signOut({ scope: "local" });
     router.replace("/");
     router.refresh();
@@ -434,13 +436,7 @@ export function AppShell({
           </div>
 
           {accountId ? (
-            <Link
-              href="/settings"
-              aria-label={copy.settings}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-hl-yellow-line bg-hl-yellow font-display text-sm font-bold text-hl-yellow-ink"
-            >
-              {initial}
-            </Link>
+            <TopUtilityBar compact />
           ) : (
             <Link
               href="/?auth=login"
@@ -450,6 +446,19 @@ export function AppShell({
             </Link>
           )}
         </header>
+
+        {/* Desktop Top-Right Utility Bar (Clock/Pomodoro + Bell + Theme) */}
+        {accountId && (
+          <div
+            className={`no-print hidden lg:flex lg:items-center lg:justify-end ${
+              fullBleed
+                ? "shrink-0 border-b border-line bg-surface/90 px-4 py-1.5"
+                : "sticky top-0 z-30 border-b border-line/70 bg-canvas/85 px-6 py-2 backdrop-blur-xs"
+            }`}
+          >
+            <TopUtilityBar />
+          </div>
+        )}
 
         <div className={`min-w-0 flex-1 ${fullBleed ? "flex flex-col overflow-hidden" : ""}`}>
           {children}

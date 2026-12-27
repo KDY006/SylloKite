@@ -15,7 +15,11 @@ import { ChevronDown, LoaderCircle } from "lucide-react";
 import { usePreferences } from "./Preferences";
 import { accountCopy } from "@/lib/account-copy";
 import { fetchProfile } from "@/lib/api";
-import { browserAuth } from "@/lib/supabase/browser";
+import {
+  browserAuth,
+  clearSessionOnlyMarkers,
+  shouldExpireUnrememberedSession,
+} from "@/lib/supabase/browser";
 import type { Profile } from "@/lib/types";
 
 interface AccountContextValue {
@@ -37,10 +41,21 @@ export function AccountProvider({
   accountId: string | null;
   children: ReactNode;
 }) {
+  const router = useRouter();
   const [loaded, setLoaded] = useState<{ accountId: string; profile: Profile } | null>(null);
 
   useEffect(() => {
     if (!accountId) return;
+    if (shouldExpireUnrememberedSession()) {
+      clearSessionOnlyMarkers();
+      void browserAuth()
+        ?.auth.signOut({ scope: "local" })
+        .finally(() => {
+          router.replace("/");
+          router.refresh();
+        });
+      return;
+    }
     let active = true;
     fetchProfile()
       .then((profile) => {
@@ -50,7 +65,7 @@ export function AccountProvider({
     return () => {
       active = false;
     };
-  }, [accountId]);
+  }, [accountId, router]);
 
   const setProfile = useCallback(
     (profile: Profile) => {
@@ -157,6 +172,7 @@ export function AccountNav() {
 
   async function signOut() {
     setMenuOpen(false);
+    clearSessionOnlyMarkers();
     await browserAuth()?.auth.signOut({ scope: "local" });
     router.replace("/");
     router.refresh();

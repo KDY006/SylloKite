@@ -5,6 +5,7 @@ import { Check, Download, FileText, Layers, Printer, RotateCcw, Share2, Trash2 }
 import { HandCheckIcon, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
 import { MarkdownSummary } from "@/components/MarkdownSummary";
 import { usePreferences } from "@/components/Preferences";
+import { useStudyTools } from "@/components/StudyToolsProvider";
 import { useAccountId } from "@/components/AccountNav";
 import { accountCopy } from "@/lib/account-copy";
 import {
@@ -41,6 +42,7 @@ export function StudyPackPanel({
   onSelectCitation,
 }: StudyPackPanelProps) {
   const { locale, t } = usePreferences();
+  const { addNotification } = useStudyTools();
   const accountId = useAccountId();
   const copy = accountCopy[locale];
   const [generatedPack, setGeneratedPack] = useState<StudyPack | null>(initialPack);
@@ -105,6 +107,12 @@ export function StudyPackPanel({
       setMastered({});
       setQuizAnswers({});
       setAttempt(null);
+      addNotification({
+        type: "document",
+        title: copy.notifPackReadyTitle,
+        message: copy.notifPackReadyBody(result.start_page, result.end_page),
+        href: `/workspace/${documentId}?pack=${result.id}`,
+      });
     } catch (err) {
       setError(getApiError(err, "packError"));
     } finally {
@@ -182,7 +190,14 @@ export function StudyPackPanel({
     setSaveError(null);
     try {
       const answers = pack.quizzes.map((_, index) => quizAnswers[index]);
-      setAttempt(await saveQuiz(pack.id, answers));
+      const saved = await saveQuiz(pack.id, answers);
+      setAttempt(saved);
+      addNotification({
+        type: "quiz",
+        title: copy.notifQuizDoneTitle,
+        message: copy.notifQuizDoneBody(saved.score, saved.total_questions),
+        href: "/history",
+      });
     } catch {
       setSaveError("saveFailed");
     } finally {
