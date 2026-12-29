@@ -15,7 +15,10 @@ class Settings(BaseSettings):
     trusted_proxy_count: int = 1
 
     gemini_api_key: str = ""
-    gemini_model_fast: str = "gemini-3.8-flash"
+    gemini_model_fast: str = "gemini-3.5-flash-lite"
+    gemini_model_fallback: str = "gemini-3.1-flash-lite"
+    ai_quota_rpd_limit: int = 500
+    ai_quota_rpm_limit: int = 15
 
     supabase_url: str = ""
     supabase_service_role_key: str = ""
@@ -25,8 +28,13 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 25
     max_pages: int = 150
-    pdf_cache_max_mb: int = 180
+    pdf_cache_max_mb: int = 50
     pdf_cache_dir: str = ""
+
+    rate_limit_window_seconds: int = 3600
+    rate_limit_chat_per_hour: int = 30
+    rate_limit_pack_per_hour: int = 10
+    rate_limit_insights_per_hour: int = 15
 
     @property
     def cors_origin_list(self) -> list[str]:

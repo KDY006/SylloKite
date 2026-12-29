@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
+from collections.abc import Callable
 from typing import Any
 
 from google import genai
@@ -117,6 +119,30 @@ def build_page_excerpt(doc: StoredDocument, page: int) -> str:
     return ""
 
 
+def build_range_excerpt(doc: StoredDocument, start_page: int, end_page: int) -> str:
+    """Return text for pages in [start_page, end_page], capped safely at <= 32,000 chars."""
+    pages = [(p, txt) for p, txt in _page_texts(doc) if start_page <= p <= end_page]
+    if not pages:
+        return ""
+    per_page_budget = max(160, (MAX_DOC_TOTAL_CHARS // max(1, len(pages))) - 18)
+    blocks: list[str] = []
+    total_len = 0
+    for page_num, text in pages:
+        snippet = text[:per_page_budget].strip()
+        if not snippet:
+            continue
+        block = f"[Page {page_num}]\n{snippet}"
+        added_len = len(block) + (2 if blocks else 0)
+        if total_len + added_len > MAX_DOC_TOTAL_CHARS:
+            remaining = MAX_DOC_TOTAL_CHARS - total_len - (2 if blocks else 0)
+            if remaining > 32:
+                blocks.append(block[:remaining])
+            break
+        blocks.append(block)
+        total_len += added_len
+    return "\n\n".join(blocks)[:MAX_DOC_TOTAL_CHARS]
+
+
 def _parse_json_payload(raw_text: str | None) -> Any:
     if not raw_text:
         return None
@@ -139,30 +165,362 @@ def _parse_json_payload(raw_text: str | None) -> Any:
     return None
 
 
+def _error_status_code(exc: Exception) -> int | None:
+    raw = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.isdigit():
+        return int(raw)
+    match = re.search(r"\b(404|429|500|502|503|504)\b", str(exc))
+    return int(match.group(1)) if match else None
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    code = _error_status_code(exc)
+    if code == 429:
+        return True
+    msg = str(exc).upper()
+    return "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RATE_LIMIT" in msg
+
+
+def _is_transient_server_error(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    code = _error_status_code(exc)
+    if code in {500, 502, 503, 504}:
+        return True
+    msg = str(exc).upper()
+    return any(
+        token in msg
+        for token in (
+            "503",
+            "500",
+            "502",
+            "504",
+            "UNAVAILABLE",
+            "OVERLOADED",
+            "HIGH DEMAND",
+            "DEADLINE_EXCEEDED",
+            "TIMED OUT",
+            "TIMEOUT",
+            "INTERNAL",
+        )
+    )
+
+
+def _is_model_not_found_error(exc: Exception) -> bool:
+    code = _error_status_code(exc)
+    if code == 404:
+        return True
+    msg = str(exc).upper()
+    return "404" in msg or "NOT_FOUND" in msg
+
+
+def _should_switch_to_fallback(exc: Exception) -> bool:
+    return (
+        _is_rate_limit_error(exc)
+        or _is_transient_server_error(exc)
+        or _is_model_not_found_error(exc)
+    )
+
+
+def _classify_gemini_error(exc: Exception) -> str:
+    if _is_rate_limit_error(exc):
+        return "rate_limited_429"
+    if _is_model_not_found_error(exc):
+        return "model_not_found_404"
+    code = _error_status_code(exc)
+    if code == 503 or "UNAVAILABLE" in str(exc).upper() or "HIGH DEMAND" in str(exc).upper():
+        return "service_unavailable_503"
+    if isinstance(exc, TimeoutError) or "TIMEOUT" in str(exc).upper() or "DEADLINE_EXCEEDED" in str(exc).upper():
+        return "timeout"
+    if code in {500, 502, 504} or _is_transient_server_error(exc):
+        return f"server_error_{code or 500}"
+    return f"sdk_error:{type(exc).__name__}"
+
+
+def format_fallback_reason(error_code: str | None, locale: str) -> str | None:
+    if not error_code:
+        return None
+    is_vi = locale == "vi"
+    if error_code == "missing_api_key":
+        return (
+            "Chưa cấu hình khóa Gemini API — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Gemini API key is not configured — showing a local excerpt fallback."
+        )
+    if error_code == "service_unavailable_503":
+        return (
+            "Máy chủ Gemini đang quá tải tạm thời (503) — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Gemini servers are temporarily overloaded (503) — showing a local excerpt fallback."
+        )
+    if error_code == "rate_limited_429":
+        return (
+            "Gemini tạm chạm giới hạn lượt gọi (429) — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Gemini temporarily hit rate limits (429) — showing a local excerpt fallback."
+        )
+    if error_code == "model_not_found_404":
+        return (
+            "Không tìm thấy model Gemini (404) — vui lòng kiểm tra cấu hình GEMINI_MODEL_FAST."
+            if is_vi
+            else "Gemini model not found (404) — please check GEMINI_MODEL_FAST configuration."
+        )
+    if error_code == "timeout":
+        return (
+            "Kết nối tới Gemini bị quá thời gian chờ — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Gemini request timed out — showing a local excerpt fallback."
+        )
+    if error_code.startswith("server_error_"):
+        return (
+            "Máy chủ Google Gemini gặp lỗi tạm thời — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Google Gemini encountered a temporary server error — showing a local excerpt fallback."
+        )
+    if error_code in {"empty_response", "invalid_json"}:
+        return (
+            "Gemini trả về phản hồi không đúng định dạng — đang hiển thị đoạn trích cục bộ."
+            if is_vi
+            else "Gemini returned an invalid response — showing a local excerpt fallback."
+        )
+    return (
+        "Không thể gọi Gemini AI lúc này — đang hiển thị đoạn trích cục bộ."
+        if is_vi
+        else "Could not reach Gemini AI right now — showing a local excerpt fallback."
+    )
+
+
+def _build_generate_config(
+    model: str,
+    *,
+    json_mode: bool,
+    system_instruction: str | None,
+    temperature: float | None,
+) -> types.GenerateContentConfig:
+    """
+    Build GenerateContentConfig safely across Gemini model generations.
+    Gemini 3.5* models reject custom `temperature`, so omit it when model starts with `gemini-3.5`.
+    """
+    config_kwargs: dict[str, Any] = {}
+    if not model.startswith("gemini-3.5"):
+        config_kwargs["temperature"] = (
+            temperature if temperature is not None else (0.2 if json_mode else 0.3)
+        )
+    if json_mode:
+        config_kwargs["response_mime_type"] = "application/json"
+    if system_instruction:
+        config_kwargs["system_instruction"] = system_instruction
+    return types.GenerateContentConfig(**config_kwargs)
+
+
+def call_gemini_text_with_reason(
+    api_key: str,
+    model: str,
+    prompt: str,
+    *,
+    json_mode: bool = False,
+    system_instruction: str | None = None,
+    temperature: float | None = None,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[str | None, bool, str | None]:
+    """
+    Call Gemini via google.genai SDK with resilient auto-fallback & retry:
+    - Omits `temperature` for `gemini-3.5*` models (rejected by API).
+    - Switches to `fallback_model` on 429, 503 UNAVAILABLE, 500/502/504, timeout, or 404.
+    - If both primary and fallback hit transient 503/5xx/timeout errors, waits ~1s and retries once.
+    - Logs full traceback (`exc_info=True`) without leaking API keys.
+    Returns (text_or_none, used_fallback, error_code_or_none).
+    """
+    if not api_key:
+        logger.info(
+            "Gemini API key is not configured (model='%s'); using deterministic fallback.",
+            model,
+        )
+        return None, True, "missing_api_key"
+
+    def _redact(exc: Exception) -> str:
+        return str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
+
+    def _invoke(client: Any, target_model: str) -> str | None:
+        if on_api_call is not None:
+            on_api_call()
+        config = _build_generate_config(
+            target_model,
+            json_mode=json_mode,
+            system_instruction=system_instruction,
+            temperature=temperature,
+        )
+        response = client.models.generate_content(
+            model=target_model,
+            contents=prompt,
+            config=config,
+        )
+        text = getattr(response, "text", None)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+        logger.warning(
+            "Gemini model '%s' returned an empty response; using deterministic fallback.",
+            target_model,
+        )
+        return None
+
+    client = genai.Client(api_key=api_key)
+    try:
+        text = _invoke(client, model)
+        if text is not None:
+            return text, False, None
+        return None, True, "empty_response"
+    except Exception as exc:
+        err_msg = _redact(exc)
+        err_code = _classify_gemini_error(exc)
+        primary_transient = _is_transient_server_error(exc)
+        has_distinct_fallback = bool(fallback_model and fallback_model != model)
+
+        if _should_switch_to_fallback(exc) and has_distinct_fallback:
+            logger.warning(
+                "Gemini model '%s' failed (%s / %s: %s); switching to fallback model '%s'.",
+                model,
+                err_code,
+                type(exc).__name__,
+                err_msg[:300],
+                fallback_model,
+                exc_info=True,
+            )
+            try:
+                fb_text = _invoke(client, fallback_model)
+                if fb_text is not None:
+                    return fb_text, False, None
+                return None, True, "empty_response"
+            except Exception as fb_exc:
+                fb_msg = _redact(fb_exc)
+                fb_code = _classify_gemini_error(fb_exc)
+                fb_transient = _is_transient_server_error(fb_exc)
+                logger.warning(
+                    "Gemini fallback model '%s' failed (%s / %s: %s).",
+                    fallback_model,
+                    fb_code,
+                    type(fb_exc).__name__,
+                    fb_msg[:300],
+                    exc_info=True,
+                )
+
+                if primary_transient and fb_transient:
+                    retry_model = fallback_model
+                    logger.warning(
+                        "Both '%s' and '%s' hit transient errors (%s / %s); waiting 1s before final retry on '%s'.",
+                        model,
+                        fallback_model,
+                        err_code,
+                        fb_code,
+                        retry_model,
+                    )
+                    time.sleep(1.0)
+                    try:
+                        retry_text = _invoke(client, retry_model)
+                        if retry_text is not None:
+                            return retry_text, False, None
+                        return None, True, "empty_response"
+                    except Exception as retry_exc:
+                        retry_msg = _redact(retry_exc)
+                        retry_code = _classify_gemini_error(retry_exc)
+                        logger.warning(
+                            "Final Gemini retry on '%s' failed (%s / %s: %s); falling back to local output.",
+                            retry_model,
+                            retry_code,
+                            type(retry_exc).__name__,
+                            retry_msg[:300],
+                            exc_info=True,
+                        )
+                        return None, True, retry_code
+
+                return None, True, fb_code
+
+        if primary_transient:
+            logger.warning(
+                "Gemini model '%s' hit transient error (%s / %s: %s); waiting 1s before retry.",
+                model,
+                err_code,
+                type(exc).__name__,
+                err_msg[:300],
+                exc_info=True,
+            )
+            time.sleep(1.0)
+            try:
+                retry_text = _invoke(client, model)
+                if retry_text is not None:
+                    return retry_text, False, None
+                return None, True, "empty_response"
+            except Exception as retry_exc:
+                retry_msg = _redact(retry_exc)
+                retry_code = _classify_gemini_error(retry_exc)
+                logger.warning(
+                    "Retry on Gemini model '%s' failed (%s / %s: %s); falling back to local output.",
+                    model,
+                    retry_code,
+                    type(retry_exc).__name__,
+                    retry_msg[:300],
+                    exc_info=True,
+                )
+                return None, True, retry_code
+
+        logger.warning(
+            "Gemini request failed for model '%s' (%s / %s: %s); falling back to deterministic output.",
+            model,
+            err_code,
+            type(exc).__name__,
+            err_msg[:300],
+            exc_info=True,
+        )
+        return None, True, err_code
+
+
+def call_gemini_text(
+    api_key: str,
+    model: str,
+    prompt: str,
+    *,
+    json_mode: bool = False,
+    system_instruction: str | None = None,
+    temperature: float | None = None,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[str | None, bool]:
+    text, used_fallback, _ = call_gemini_text_with_reason(
+        api_key,
+        model,
+        prompt,
+        json_mode=json_mode,
+        system_instruction=system_instruction,
+        temperature=temperature,
+        fallback_model=fallback_model,
+        on_api_call=on_api_call,
+    )
+    return text, used_fallback
+
+
 def _call_gemini(
     api_key: str,
     model: str,
     prompt: str,
     *,
     json_mode: bool = False,
+    system_instruction: str | None = None,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
 ) -> str | None:
-    if not api_key:
-        return None
-    try:
-        client = genai.Client(api_key=api_key)
-        config_kwargs: dict[str, Any] = {"temperature": 0.2 if json_mode else 0.3}
-        if json_mode:
-            config_kwargs["response_mime_type"] = "application/json"
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(**config_kwargs),
-        )
-        text = getattr(response, "text", None)
-        return text.strip() if isinstance(text, str) and text.strip() else None
-    except Exception as exc:
-        logger.warning("Gemini insights generation failed (%s); using deterministic fallback.", type(exc).__name__)
-        return None
+    text, _ = call_gemini_text(
+        api_key,
+        model,
+        prompt,
+        json_mode=json_mode,
+        system_instruction=system_instruction,
+        fallback_model=fallback_model,
+        on_api_call=on_api_call,
+    )
+    return text
 
 
 def normalize_toc(raw: Any, page_count: int, *, _depth: int = 0) -> list[dict[str, Any]]:
@@ -328,9 +686,37 @@ def _fallback_summary(
     locale: str,
     scope: str,
     page: int | None,
+    start_page: int | None = None,
+    end_page: int | None = None,
 ) -> str:
     pages = _page_texts(doc)
     page_map = dict(pages)
+
+    if scope == "range" and start_page is not None and end_page is not None:
+        heading = (
+            f"## Tóm tắt trang {start_page}–{end_page}: {doc.title}"
+            if locale == "vi"
+            else f"## Summary (Pages {start_page}–{end_page}): {doc.title}"
+        )
+        scoped = [(p, txt) for p, txt in pages if start_page <= p <= end_page]
+        if not scoped:
+            empty_msg = (
+                f"Khoảng trang {start_page}–{end_page} không có văn bản trích xuất được."
+                if locale == "vi"
+                else f"Pages {start_page}–{end_page} have no extractable text."
+            )
+            return f"{heading}\n\n{empty_msg}"
+        step = max(1, len(scoped) // 8)
+        sampled = scoped[::step][:8]
+        cite_prefix = "tr." if locale == "vi" else "p."
+        bullets: list[str] = []
+        for p_num, text in sampled:
+            title_line = _page_heading(text, p_num, locale)
+            sentences = _extract_sentences(text, limit=2)
+            detail = sentences[0] if sentences else title_line
+            bullets.append(f"- **{title_line}** `[{cite_prefix} {p_num}]`: {detail}")
+        overview_label = "### Điểm chính theo trang" if locale == "vi" else "### Key Takeaways"
+        return f"{heading}\n\n{overview_label}\n\n" + "\n".join(bullets)
 
     if scope == "page" and page is not None:
         text = page_map.get(page, "")
@@ -417,13 +803,15 @@ def _fallback_mindmap(doc: StoredDocument, locale: str) -> dict[str, Any]:
     return {"label": root_label, "page": 1, "children": branches}
 
 
-def generate_toc(
+def generate_toc_with_status(
     doc: StoredDocument,
     *,
     locale: str,
     api_key: str,
     model: str,
-) -> list[dict[str, Any]]:
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
     page_count = max(1, doc.page_count)
     excerpt = build_toc_excerpt(doc)
     if api_key and excerpt:
@@ -439,15 +827,47 @@ def generate_toc(
             "- Do not invent topics not present in the excerpts.\n\n"
             f"PAGE PREVIEWS:\n{excerpt}"
         )
-        raw = _call_gemini(api_key, model, prompt, json_mode=True)
-        parsed = _parse_json_payload(raw)
-        normalized = normalize_toc(parsed, page_count)
-        if normalized:
-            return normalized
-    return _fallback_toc(doc, locale)
+        raw, used_fallback = call_gemini_text(
+            api_key,
+            model,
+            prompt,
+            json_mode=True,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        if not used_fallback and raw:
+            parsed = _parse_json_payload(raw)
+            normalized = normalize_toc(parsed, page_count)
+            if normalized:
+                return normalized, False
+            logger.warning(
+                "Gemini model '%s' returned unusable TOC JSON; using deterministic fallback.",
+                model,
+            )
+    return _fallback_toc(doc, locale), True
 
 
-def generate_summary(
+def generate_toc(
+    doc: StoredDocument,
+    *,
+    locale: str,
+    api_key: str,
+    model: str,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> list[dict[str, Any]]:
+    toc, _ = generate_toc_with_status(
+        doc,
+        locale=locale,
+        api_key=api_key,
+        model=model,
+        fallback_model=fallback_model,
+        on_api_call=on_api_call,
+    )
+    return toc
+
+
+def generate_summary_with_status(
     doc: StoredDocument,
     *,
     locale: str,
@@ -455,9 +875,35 @@ def generate_summary(
     page: int | None,
     api_key: str,
     model: str,
-) -> str:
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+    start_page: int | None = None,
+    end_page: int | None = None,
+) -> tuple[str, bool]:
     lang_name = "Vietnamese" if locale == "vi" else "English"
     cite_example = "[tr. 1]" if locale == "vi" else "[p. 1]"
+
+    if scope == "range" and start_page is not None and end_page is not None:
+        excerpt = build_range_excerpt(doc, start_page, end_page)
+        if api_key and excerpt:
+            prompt = (
+                f"You are SylloKite, an academic study assistant. Write clear, structured study notes in {lang_name} "
+                f"for Pages {start_page}–{end_page} of \"{doc.title}\" using clean Markdown headings (## / ###) and bullet points.\n"
+                f"Include clickable page citations in {cite_example} style for key ideas and definitions. "
+                "Stay strictly grounded in the excerpts below.\n\n"
+                f"{excerpt}"
+            )
+            raw, used_fallback = call_gemini_text(
+                api_key,
+                model,
+                prompt,
+                json_mode=False,
+                fallback_model=fallback_model,
+                on_api_call=on_api_call,
+            )
+            if not used_fallback and raw:
+                return raw, False
+        return _fallback_summary(doc, locale, "range", None, start_page, end_page), True
 
     if scope == "page" and page is not None:
         excerpt = build_page_excerpt(doc, page)
@@ -469,10 +915,17 @@ def generate_summary(
                 "Stay strictly grounded in the text below.\n\n"
                 f"{excerpt}"
             )
-            raw = _call_gemini(api_key, model, prompt, json_mode=False)
-            if raw:
-                return raw
-        return _fallback_summary(doc, locale, "page", page)
+            raw, used_fallback = call_gemini_text(
+                api_key,
+                model,
+                prompt,
+                json_mode=False,
+                fallback_model=fallback_model,
+                on_api_call=on_api_call,
+            )
+            if not used_fallback and raw:
+                return raw, False
+        return _fallback_summary(doc, locale, "page", page), True
 
     excerpt = build_document_excerpt(doc)
     if api_key and excerpt:
@@ -483,19 +936,52 @@ def generate_summary(
             "and important definitions/takeaways. Stay strictly grounded in the excerpts below.\n\n"
             f"{excerpt}"
         )
-        raw = _call_gemini(api_key, model, prompt, json_mode=False)
-        if raw:
-            return raw
-    return _fallback_summary(doc, locale, "document", None)
+        raw, used_fallback = call_gemini_text(
+            api_key,
+            model,
+            prompt,
+            json_mode=False,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        if not used_fallback and raw:
+            return raw, False
+    return _fallback_summary(doc, locale, "document", None), True
 
 
-def generate_mindmap(
+def generate_summary(
+    doc: StoredDocument,
+    *,
+    locale: str,
+    scope: str,
+    page: int | None,
+    api_key: str,
+    model: str,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> str:
+    summary, _ = generate_summary_with_status(
+        doc,
+        locale=locale,
+        scope=scope,
+        page=page,
+        api_key=api_key,
+        model=model,
+        fallback_model=fallback_model,
+        on_api_call=on_api_call,
+    )
+    return summary
+
+
+def generate_mindmap_with_status(
     doc: StoredDocument,
     *,
     locale: str,
     api_key: str,
     model: str,
-) -> dict[str, Any]:
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[dict[str, Any], bool]:
     page_count = max(1, doc.page_count)
     excerpt = build_document_excerpt(doc)
     if api_key and excerpt:
@@ -511,9 +997,41 @@ def generate_mindmap(
             "- Use 3-6 main branches, each with 2-4 child concepts (max depth 3).\n\n"
             f"EXCERPTS:\n{excerpt}"
         )
-        raw = _call_gemini(api_key, model, prompt, json_mode=True)
-        parsed = _parse_json_payload(raw)
-        normalized = normalize_mindmap(parsed, doc.title, page_count)
-        if normalized and normalized.get("children"):
-            return normalized
-    return _fallback_mindmap(doc, locale)
+        raw, used_fallback = call_gemini_text(
+            api_key,
+            model,
+            prompt,
+            json_mode=True,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        if not used_fallback and raw:
+            parsed = _parse_json_payload(raw)
+            normalized = normalize_mindmap(parsed, doc.title, page_count)
+            if normalized and normalized.get("children"):
+                return normalized, False
+            logger.warning(
+                "Gemini model '%s' returned unusable Mindmap JSON; using deterministic fallback.",
+                model,
+            )
+    return _fallback_mindmap(doc, locale), True
+
+
+def generate_mindmap(
+    doc: StoredDocument,
+    *,
+    locale: str,
+    api_key: str,
+    model: str,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    mindmap, _ = generate_mindmap_with_status(
+        doc,
+        locale=locale,
+        api_key=api_key,
+        model=model,
+        fallback_model=fallback_model,
+        on_api_call=on_api_call,
+    )
+    return mindmap

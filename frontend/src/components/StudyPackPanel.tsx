@@ -30,6 +30,47 @@ interface StudyPackPanelProps {
   initialCard?: number;
   readOnly?: boolean;
   onSelectCitation: (citation: Citation) => void;
+  onSelectPage?: (page: number) => void;
+}
+
+const SINGLE_PAGE_TITLE_RE = /^(?:slide|page|trang)\s*#?\d+\b/i;
+
+function extractMajorChapters(tocJson: TocEntry[], pageCount: number): Array<{
+  title: string;
+  startPage: number;
+  endPage: number;
+}> {
+  if (!tocJson.length || pageCount <= 0) return [];
+  const topLevel = tocJson
+    .filter((entry) => entry.level <= 1 && entry.title.trim() && !SINGLE_PAGE_TITLE_RE.test(entry.title.trim()))
+    .sort((a, b) => a.page - b.page);
+
+  // Deduplicate entries pointing to the same page
+  const unique: TocEntry[] = [];
+  for (const entry of topLevel) {
+    if (!unique.length || unique[unique.length - 1].page !== entry.page) {
+      unique.push(entry);
+    }
+  }
+
+  // Only treat as real chapters if there are at least 2 entries with meaningful page spans (>= 3 pages avg)
+  if (unique.length < 2) return [];
+  let totalSpan = 0;
+  for (let i = 0; i < unique.length; i++) {
+    const nextStart = i + 1 < unique.length ? unique[i + 1].page : pageCount + 1;
+    totalSpan += Math.max(1, nextStart - unique[i].page);
+  }
+  if (totalSpan / unique.length < 3) return [];
+
+  return unique.slice(0, 4).map((entry, idx) => {
+    const nextPage = idx + 1 < unique.length ? unique[idx + 1].page - 1 : pageCount;
+    const boundedEnd = Math.min(pageCount, Math.max(entry.page, Math.min(nextPage, entry.page + 39)));
+    return {
+      title: entry.title.trim(),
+      startPage: entry.page,
+      endPage: boundedEnd,
+    };
+  });
 }
 
 export function StudyPackPanel({
@@ -40,6 +81,7 @@ export function StudyPackPanel({
   initialCard = 0,
   readOnly = false,
   onSelectCitation,
+  onSelectPage,
 }: StudyPackPanelProps) {
   const { locale, t } = usePreferences();
   const { addNotification } = useStudyTools();
@@ -48,7 +90,7 @@ export function StudyPackPanel({
   const [generatedPack, setGeneratedPack] = useState<StudyPack | null>(initialPack);
   const pack = readOnly ? initialPack : generatedPack;
   const [startPage, setStartPage] = useState(1);
-  const [endPage, setEndPage] = useState(Math.min(30, pageCount || 30));
+  const [endPage, setEndPage] = useState(Math.min(40, pageCount || 40));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ErrorMessage | "">("");
   const [copied, setCopied] = useState(false);
@@ -223,59 +265,69 @@ export function StudyPackPanel({
       : 0;
 
   const SectionHeading = readOnly ? "h2" : "h3";
+  const wholeDocEnd = Math.min(Math.max(1, pageCount || 1), 40);
+  const isWholeDocSelected = startPage === 1 && endPage === wholeDocEnd;
+  const majorChapters = extractMajorChapters(tocJson, pageCount);
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-surface p-4 sm:p-5">
+    <div className="flex h-full flex-col overflow-y-auto bg-canvas/70 px-4 py-5 sm:px-8 sm:py-6">
+      <div className="mx-auto w-full max-w-4xl">
       {!readOnly && (
-        <div className="paper-card-alt p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 font-display text-lg tracking-wide text-ink">
+        <div className="paper-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 font-display text-xl tracking-wide text-ink">
               <Layers aria-hidden="true" className="h-4 w-4 text-accent" />
               {t.packGenerator}
             </h3>
             <span className="tabular-nums text-xs text-subtle">{t.packLimit}</span>
           </div>
 
-          {tocJson.length > 0 ? (
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {tocJson.slice(0, 4).map((entry, idx) => (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setStartPage(1);
+                setEndPage(wholeDocEnd);
+              }}
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                isWholeDocSelected
+                  ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-2xs"
+                  : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
+              }`}
+            >
+              <span>{t.summaryWholeDocument}</span>
+              <span className="font-mono text-[11px] tabular-nums opacity-85">
+                (1–{wholeDocEnd})
+              </span>
+            </button>
+
+            {majorChapters.map((chapter, idx) => {
+              const active =
+                startPage === chapter.startPage && endPage === chapter.endPage;
+              return (
                 <button
-                  key={`${entry.page}-${idx}`}
+                  key={`${chapter.startPage}-${idx}`}
                   type="button"
                   onClick={() => {
-                    setStartPage(entry.page);
-                    setEndPage(Math.min(pageCount, entry.page + 29));
+                    setStartPage(chapter.startPage);
+                    setEndPage(chapter.endPage);
                   }}
-                  className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-muted transition hover:border-accent hover:text-ink"
+                  className={`inline-flex min-h-8 max-w-[240px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    active
+                      ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-2xs"
+                      : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
+                  }`}
                 >
-                  {entry.title} <span className="font-mono">{t.pageCitation(entry.page)}</span>
+                  <span className="truncate">{chapter.title}</span>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-80">
+                    ({chapter.startPage}–{chapter.endPage})
+                  </span>
                 </button>
-              ))}
-            </div>
-          ) : (
-            pageCount > 30 && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {[
-                  [1, 30],
-                  [31, Math.min(pageCount, 60)],
-                ].map(([s, e]) => (
-                  <button
-                    key={`${s}-${e}`}
-                    type="button"
-                    onClick={() => {
-                      setStartPage(s);
-                      setEndPage(e);
-                    }}
-                    className="rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-xs tabular-nums text-muted transition hover:border-accent hover:text-ink"
-                  >
-                    {s}–{e}
-                  </button>
-                ))}
-              </div>
-            )
-          )}
+              );
+            })}
+          </div>
 
-          <div className="mt-3 flex flex-wrap items-end gap-3">
+          <div className="mt-3.5 flex flex-wrap items-end gap-3">
             <div>
               <label htmlFor="pack-start-page" className="block text-xs font-medium text-muted">
                 {t.startPage}
@@ -287,7 +339,7 @@ export function StudyPackPanel({
                 max={pageCount}
                 value={startPage}
                 onChange={(e) => setStartPage(Number(e.target.value) || 1)}
-                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink"
+                className="mt-1 w-22 rounded-xl border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink focus:border-accent"
               />
             </div>
             <div>
@@ -301,7 +353,7 @@ export function StudyPackPanel({
                 max={pageCount}
                 value={endPage}
                 onChange={(e) => setEndPage(Number(e.target.value) || pageCount)}
-                className="mt-1 w-20 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink"
+                className="mt-1 w-22 rounded-xl border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink focus:border-accent"
               />
             </div>
             <button
@@ -426,7 +478,7 @@ export function StudyPackPanel({
               {t.summary}
             </SectionHeading>
             <div className="mt-2">
-              <MarkdownSummary content={pack.summary_md} />
+              <MarkdownSummary content={pack.summary_md} onSelectPage={onSelectPage} />
             </div>
           </section>
 
@@ -698,6 +750,7 @@ export function StudyPackPanel({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

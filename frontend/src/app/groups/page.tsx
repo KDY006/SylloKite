@@ -141,9 +141,13 @@ export default function StudyGroupsPage() {
 
   const handleJoinSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const normalizedCode = inviteCode.trim().toUpperCase();
+    const normalizedCode = inviteCode.replace(/\D/g, "").slice(0, 4);
     if (!normalizedCode) {
       setJoinError(copy.inviteCodeRequired);
+      return;
+    }
+    if (!/^\d{4}$/.test(normalizedCode)) {
+      setJoinError(copy.inviteCodeInvalid);
       return;
     }
     setSubmittingJoin(true);
@@ -449,7 +453,21 @@ export default function StudyGroupsPage() {
                   />
                 </div>
 
-                <p className="text-xs text-subtle">{copy.maxMembersHint}</p>
+                <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-hl-yellow-line/80 bg-hl-yellow/25 px-3.5 py-2.5 text-xs text-ink">
+                  <Users
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-hl-yellow-ink"
+                  />
+                  <div className="min-w-0">
+                    <span className="font-semibold text-ink">{copy.maxMembersLabel}: </span>
+                    <span className="font-mono font-bold tabular-nums text-hl-yellow-ink">
+                      {copy.maxMembersValue}
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                      {copy.maxMembersHint}
+                    </p>
+                  </div>
+                </div>
 
                 {createError && (
                   <p
@@ -528,15 +546,21 @@ export default function StudyGroupsPage() {
                   <input
                     id="invite-code-input"
                     type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     required
-                    maxLength={16}
+                    maxLength={4}
                     autoFocus
-                    autoComplete="off"
+                    autoComplete="one-time-code"
                     spellCheck={false}
                     value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+                      setInviteCode(digits);
+                      setJoinError(null);
+                    }}
                     placeholder={copy.inviteCodePlaceholder}
-                    className="mt-1.5 w-full rounded-xl border border-line bg-paper-alt px-3.5 py-3 text-center font-mono text-lg font-bold tracking-[0.18em] text-ink uppercase transition focus:border-accent focus:bg-surface focus:outline-none"
+                    className="mt-1.5 w-full rounded-xl border border-line bg-paper-alt px-3.5 py-3 text-center font-mono text-2xl font-bold tracking-[0.4em] tabular-nums text-ink transition focus:border-accent focus:bg-surface focus:outline-none"
                   />
                 </div>
 

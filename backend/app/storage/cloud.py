@@ -27,17 +27,26 @@ FOLDERS_NOT_MIGRATED_CODE = "folders_not_migrated"
 FOLDER_COLUMNS = "id,name,color,parent_id,created_at,updated_at"
 GROUPS_NOT_MIGRATED_DETAIL = "Study groups migration 005_study_groups.sql has not been applied yet."
 GROUPS_NOT_MIGRATED_CODE = "groups_not_migrated"
-INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+NOTES_NOT_MIGRATED_DETAIL = "Highlight notes migration 006_highlight_notes_and_groups.sql has not been applied yet."
+NOTES_NOT_MIGRATED_CODE = "notes_not_migrated"
+NOTE_COLUMNS_006 = "id,group_id,document_id,page_number,author_id,author_name,content,color,selected_text,rects_json,created_at"
+NOTE_COLUMNS_005 = "id,group_id,document_id,page_number,author_id,author_name,content,color,created_at"
 
 
 def generate_invite_code() -> str:
-    suffix = "".join(secrets.choice(INVITE_CODE_ALPHABET) for _ in range(4))
-    return f"KITE-{suffix}"
+    return f"{secrets.randbelow(10000):04d}"
 
 
 class ApiProblem(HTTPException):
-    def __init__(self, status_code: int, detail: str, code: str) -> None:
-        super().__init__(status_code, detail)
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        code: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(status_code, detail, headers=headers)
         self.code = code
 
 
@@ -102,6 +111,38 @@ def is_groups_table_missing(exc: APIError) -> bool:
         )
         and ("does not exist" in text or "schema cache" in text or "could not find the table" in text)
     )
+
+
+def is_notes_006_column_missing(exc: APIError) -> bool:
+    code, text = _api_error_text(exc)
+    if code in {"PGRST204", "42703"}:
+        return any(
+            col in text
+            for col in ("share_owner_notes", "selected_text", "rects_json", "column")
+        ) or not text.strip()
+    return (
+        any(col in text for col in ("share_owner_notes", "selected_text", "rects_json"))
+        and ("does not exist" in text or "schema cache" in text or "could not find" in text)
+    )
+
+
+def _note_payload(row: dict, *, source: str | None = None) -> dict:
+    group_id = row.get("group_id")
+    resolved_source = source if source is not None else ("group" if group_id else "personal")
+    return {
+        "id": row["id"],
+        "group_id": group_id,
+        "document_id": row["document_id"],
+        "page_number": row["page_number"],
+        "author_id": row["author_id"],
+        "author_name": row["author_name"],
+        "content": row["content"],
+        "color": row["color"],
+        "selected_text": row.get("selected_text"),
+        "rects_json": row.get("rects_json"),
+        "source": resolved_source,
+        "created_at": row["created_at"],
+    }
 
 
 def _folder_payload(row: dict) -> dict:
@@ -635,9 +676,9 @@ class CloudRepository:
     def delete_pack(self, pack_id: str, user_id: str) -> bool:
         return bool(self.client.table("study_packs").delete().eq("id", pack_id).eq("user_id", user_id).execute().data)
 
-    def record_turn(self, user_id: str, doc: StoredDocument, mode: str, question: str, answer: str, citations: list) -> None:
+    def record_turn(self, user_id: str, doc: StoredDocument, question: str, answer: str, citations: list) -> None:
         self.client.rpc("syllokite_record_turn", {
-            "p_user": user_id, "p_document": doc.id, "p_title": doc.title, "p_mode": mode,
+            "p_user": user_id, "p_document": doc.id, "p_title": doc.title, "p_mode": "direct",
             "p_question": question, "p_reply": answer, "p_citations": citations,
         }).execute()
 
@@ -648,7 +689,7 @@ class CloudRepository:
         if not session:
             return []
         messages = self.client.table("chat_messages").select(
-            "id,role,mode,content,citations,created_at"
+            "id,role,content,citations,created_at"
         ).eq("user_id", user_id).eq("session_id", session["id"]).order(
             "created_at", desc=True
         ).limit(100).execute().data
@@ -832,10 +873,10 @@ class CloudRepository:
         *,
         name: str,
         subject: str | None = None,
-        max_members: int = 6,
+        max_members: int = 8,
     ) -> dict:
         group: dict | None = None
-        for _ in range(8):
+        for _ in range(10):
             code = generate_invite_code()
             payload = {
                 "name": name,
@@ -874,7 +915,7 @@ class CloudRepository:
         )
 
     def join_group(self, user_id: str, invite_code: str) -> dict:
-        normalized = invite_code.strip().upper()
+        normalized = invite_code.strip()
         try:
             group = first(
                 self.client.table("study_groups")
@@ -965,14 +1006,26 @@ class CloudRepository:
                 .execute()
                 .data
             )
-            shared_rows = (
-                self.client.table("study_group_documents")
-                .select("document_id,shared_by,shared_at")
-                .eq("group_id", group_id)
-                .order("shared_at", desc=True)
-                .execute()
-                .data
-            )
+            try:
+                shared_rows = (
+                    self.client.table("study_group_documents")
+                    .select("document_id,shared_by,shared_at,share_owner_notes")
+                    .eq("group_id", group_id)
+                    .order("shared_at", desc=True)
+                    .execute()
+                    .data
+                )
+            except APIError as col_exc:
+                if not is_notes_006_column_missing(col_exc):
+                    raise
+                shared_rows = (
+                    self.client.table("study_group_documents")
+                    .select("document_id,shared_by,shared_at")
+                    .eq("group_id", group_id)
+                    .order("shared_at", desc=True)
+                    .execute()
+                    .data
+                )
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
             member_rows, shared_rows = [], []
@@ -1004,7 +1057,7 @@ class CloudRepository:
         if doc_ids:
             doc_rows = (
                 self.client.table("documents")
-                .select("id,title,page_count")
+                .select("id,title,page_count,user_id")
                 .in_("id", doc_ids)
                 .execute()
                 .data
@@ -1039,10 +1092,12 @@ class CloudRepository:
                     "document_id": row["document_id"],
                     "title": doc_info["title"],
                     "page_count": doc_info["page_count"],
+                    "owner_id": doc_info.get("user_id") or row["shared_by"],
                     "shared_by": row["shared_by"],
                     "shared_by_name": display_names.get(row["shared_by"], "Student"),
                     "shared_at": row["shared_at"],
                     "study_pack_count": pack_counts.get(row["document_id"], 0),
+                    "share_owner_notes": bool(row.get("share_owner_notes", False)),
                 }
             )
 
@@ -1067,7 +1122,7 @@ class CloudRepository:
             raise ApiProblem(403, "Only the group owner can regenerate the invite code.", "owner_required")
 
         current_code = group["invite_code"]
-        for _ in range(8):
+        for _ in range(10):
             new_code = generate_invite_code()
             if new_code == current_code:
                 continue
@@ -1137,7 +1192,14 @@ class CloudRepository:
             self._raise_if_groups_unmigrated(exc)
         return {"removed": True, "user_id": target}
 
-    def share_document_with_group(self, group_id: str, user_id: str, document_id: str) -> dict:
+    def share_document_with_group(
+        self,
+        group_id: str,
+        user_id: str,
+        document_id: str,
+        *,
+        share_owner_notes: bool = False,
+    ) -> dict:
         group = self._get_group_row(group_id)
         if not group:
             raise ApiProblem(404, "Study group not found.", "group_not_found")
@@ -1150,52 +1212,92 @@ class CloudRepository:
                 raise ApiProblem(403, "You can only share documents you own.", "not_document_owner")
             raise ApiProblem(404, "Document not found.", "document_not_found")
 
+        def _fetch_existing() -> dict | None:
+            try:
+                return first(
+                    self.client.table("study_group_documents")
+                    .select("group_id,document_id,shared_by,shared_at,share_owner_notes")
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+            except APIError as col_exc:
+                if not is_notes_006_column_missing(col_exc):
+                    raise
+                return first(
+                    self.client.table("study_group_documents")
+                    .select("group_id,document_id,shared_by,shared_at")
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+
         try:
-            existing = first(
-                self.client.table("study_group_documents")
-                .select("group_id,document_id,shared_by,shared_at")
-                .eq("group_id", group_id)
-                .eq("document_id", document_id)
-                .limit(1)
-                .execute()
-                .data
-            )
+            existing = _fetch_existing()
             if existing:
+                current_flag = bool(existing.get("share_owner_notes", False))
+                if bool(share_owner_notes) != current_flag:
+                    try:
+                        updated = first(
+                            self.client.table("study_group_documents")
+                            .update({"share_owner_notes": bool(share_owner_notes)})
+                            .eq("group_id", group_id)
+                            .eq("document_id", document_id)
+                            .execute()
+                            .data
+                        )
+                        if updated:
+                            existing = updated
+                    except APIError as col_exc:
+                        if not is_notes_006_column_missing(col_exc):
+                            raise
                 return {
                     "group_id": existing["group_id"],
                     "document_id": existing["document_id"],
                     "shared_by": existing["shared_by"],
                     "shared_at": existing["shared_at"],
+                    "share_owner_notes": bool(existing.get("share_owner_notes", False)),
                 }
+
+            insert_payload = {
+                "group_id": group_id,
+                "document_id": document_id,
+                "shared_by": user_id,
+                "share_owner_notes": bool(share_owner_notes),
+            }
             try:
                 inserted = first(
                     self.client.table("study_group_documents")
-                    .insert(
-                        {
-                            "group_id": group_id,
-                            "document_id": document_id,
-                            "shared_by": user_id,
-                        }
-                    )
+                    .insert(insert_payload)
                     .execute()
                     .data
                 )
             except APIError as insert_exc:
                 if is_groups_table_missing(insert_exc):
                     raise ApiProblem(503, GROUPS_NOT_MIGRATED_DETAIL, GROUPS_NOT_MIGRATED_CODE) from insert_exc
-                err_code, _ = _api_error_text(insert_exc)
-                if err_code == "23505":
+                if is_notes_006_column_missing(insert_exc):
                     inserted = first(
                         self.client.table("study_group_documents")
-                        .select("group_id,document_id,shared_by,shared_at")
-                        .eq("group_id", group_id)
-                        .eq("document_id", document_id)
-                        .limit(1)
+                        .insert(
+                            {
+                                "group_id": group_id,
+                                "document_id": document_id,
+                                "shared_by": user_id,
+                            }
+                        )
                         .execute()
                         .data
                     )
                 else:
-                    raise
+                    err_code, _ = _api_error_text(insert_exc)
+                    if err_code == "23505":
+                        inserted = _fetch_existing()
+                    else:
+                        raise
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
             inserted = None
@@ -1207,6 +1309,74 @@ class CloudRepository:
             "document_id": inserted["document_id"],
             "shared_by": inserted["shared_by"],
             "shared_at": inserted["shared_at"],
+            "share_owner_notes": bool(inserted.get("share_owner_notes", False)),
+        }
+
+    def update_shared_document_settings(
+        self,
+        group_id: str,
+        user_id: str,
+        document_id: str,
+        *,
+        share_owner_notes: bool,
+    ) -> dict:
+        group = self._get_group_row(group_id)
+        if not group:
+            raise ApiProblem(404, "Study group not found.", "group_not_found")
+        try:
+            shared = first(
+                self.client.table("study_group_documents")
+                .select("group_id,document_id,shared_by")
+                .eq("group_id", group_id)
+                .eq("document_id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_groups_unmigrated(exc)
+            shared = None
+        if not shared:
+            raise ApiProblem(404, "Shared document not found in this group.", "shared_document_not_found")
+
+        doc_row = first(
+            self.client.table("documents")
+            .select("id,user_id")
+            .eq("id", document_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not doc_row:
+            raise ApiProblem(404, "Document not found.", "document_not_found")
+        if doc_row.get("user_id") != user_id:
+            raise ApiProblem(
+                403,
+                "Only the document owner can change note sharing settings.",
+                "not_document_owner",
+            )
+
+        try:
+            updated = first(
+                self.client.table("study_group_documents")
+                .update({"share_owner_notes": bool(share_owner_notes)})
+                .eq("group_id", group_id)
+                .eq("document_id", document_id)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_notes_006_column_missing(exc):
+                raise ApiProblem(503, NOTES_NOT_MIGRATED_DETAIL, NOTES_NOT_MIGRATED_CODE) from exc
+            self._raise_if_groups_unmigrated(exc)
+            updated = None
+
+        if not updated:
+            raise ApiProblem(404, "Shared document not found in this group.", "shared_document_not_found")
+        return {
+            "group_id": group_id,
+            "document_id": document_id,
+            "share_owner_notes": bool(updated.get("share_owner_notes", share_owner_notes)),
         }
 
     def unshare_document_from_group(self, group_id: str, user_id: str, document_id: str) -> None:
@@ -1256,16 +1426,29 @@ class CloudRepository:
         if not self._get_membership_row(group_id, user_id):
             raise ApiProblem(404, "Study group not found.", "group_not_found")
         try:
-            query = (
-                self.client.table("slide_notes")
-                .select("id,group_id,document_id,page_number,author_id,author_name,content,color,created_at")
-                .eq("group_id", group_id)
-                .eq("document_id", document_id)
-            )
-            if page is not None:
-                query = query.eq("page_number", page)
-            rows = query.order("created_at", desc=True).execute().data
-            return list(rows)
+            try:
+                query = (
+                    self.client.table("slide_notes")
+                    .select(NOTE_COLUMNS_006)
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                )
+                if page is not None:
+                    query = query.eq("page_number", page)
+                rows = query.order("created_at", desc=True).execute().data
+            except APIError as col_exc:
+                if not is_notes_006_column_missing(col_exc):
+                    raise
+                query = (
+                    self.client.table("slide_notes")
+                    .select(NOTE_COLUMNS_005)
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                )
+                if page is not None:
+                    query = query.eq("page_number", page)
+                rows = query.order("created_at", desc=True).execute().data
+            return [_note_payload(row, source="group") for row in rows]
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
             return []
@@ -1280,6 +1463,8 @@ class CloudRepository:
         page_number: int,
         content: str,
         color: str = "yellow",
+        selected_text: str | None = None,
+        rects_json: list[dict] | None = None,
     ) -> dict:
         if not self._get_membership_row(group_id, user_id):
             raise ApiProblem(404, "Study group not found.", "group_not_found")
@@ -1295,38 +1480,391 @@ class CloudRepository:
             )
             if not shared:
                 raise ApiProblem(404, "Document is not shared in this group.", "shared_document_not_found")
-            row = first(
-                self.client.table("slide_notes")
-                .insert(
-                    {
-                        "group_id": group_id,
-                        "document_id": document_id,
-                        "page_number": page_number,
-                        "author_id": user_id,
-                        "author_name": author_name,
-                        "content": content,
-                        "color": color,
-                    }
-                )
-                .execute()
-                .data
-            )
+            payload = {
+                "group_id": group_id,
+                "document_id": document_id,
+                "page_number": page_number,
+                "author_id": user_id,
+                "author_name": author_name,
+                "content": content,
+                "color": color,
+                "selected_text": selected_text,
+                "rects_json": rects_json,
+            }
+            try:
+                row = first(self.client.table("slide_notes").insert(payload).execute().data)
+            except APIError as col_exc:
+                if not is_notes_006_column_missing(col_exc):
+                    raise
+                legacy_payload = {
+                    "group_id": group_id,
+                    "document_id": document_id,
+                    "page_number": page_number,
+                    "author_id": user_id,
+                    "author_name": author_name,
+                    "content": content,
+                    "color": color,
+                }
+                row = first(self.client.table("slide_notes").insert(legacy_payload).execute().data)
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
             row = None
         if not row:
             raise HTTPException(503, "Slide note could not be created.")
-        return {
-            "id": row["id"],
-            "group_id": row["group_id"],
-            "document_id": row["document_id"],
-            "page_number": row["page_number"],
-            "author_id": row["author_id"],
-            "author_name": row["author_name"],
-            "content": row["content"],
-            "color": row["color"],
-            "created_at": row["created_at"],
+        return _note_payload(row, source="group")
+
+    def list_document_notes(
+        self,
+        document_id: str,
+        user_id: str,
+        *,
+        owner_id: str | None = None,
+        group_id: str | None = None,
+        page: int | None = None,
+    ) -> list[dict]:
+        """
+        List personal notes (when group_id is None) or group notes + optional owner personal notes
+        (when group_id is provided and study_group_documents.share_owner_notes is true).
+        Gracefully returns [] if slide_notes table or 006 columns do not exist yet.
+        """
+        if group_id is None:
+            try:
+                query = (
+                    self.client.table("slide_notes")
+                    .select(NOTE_COLUMNS_006)
+                    .eq("document_id", document_id)
+                    .eq("author_id", user_id)
+                    .is_("group_id", "null")
+                )
+                if page is not None:
+                    query = query.eq("page_number", page)
+                rows = query.order("created_at", desc=True).execute().data
+                return [_note_payload(row, source="personal") for row in rows]
+            except APIError as exc:
+                if is_groups_table_missing(exc) or is_notes_006_column_missing(exc):
+                    return []
+                raise
+
+        # Group-scoped view: verify membership first (gracefully [] if unmigrated)
+        try:
+            membership = self._get_membership_row(group_id, user_id)
+        except ApiProblem as prob:
+            if prob.code == GROUPS_NOT_MIGRATED_CODE:
+                return []
+            raise
+        if not membership:
+            raise ApiProblem(404, "Study group not found.", "group_not_found")
+
+        group_notes: list[dict] = []
+        try:
+            try:
+                query = (
+                    self.client.table("slide_notes")
+                    .select(NOTE_COLUMNS_006)
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                )
+                if page is not None:
+                    query = query.eq("page_number", page)
+                rows = query.order("created_at", desc=True).execute().data
+            except APIError as col_exc:
+                if not is_notes_006_column_missing(col_exc):
+                    raise
+                query = (
+                    self.client.table("slide_notes")
+                    .select(NOTE_COLUMNS_005)
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                )
+                if page is not None:
+                    query = query.eq("page_number", page)
+                rows = query.order("created_at", desc=True).execute().data
+            group_notes = [_note_payload(row, source="group") for row in rows]
+        except APIError as exc:
+            if is_groups_table_missing(exc) or is_notes_006_column_missing(exc):
+                return []
+            raise
+
+        # Optionally include document owner's personal notes when share_owner_notes is enabled
+        owner_notes: list[dict] = []
+        share_owner_notes = False
+        try:
+            shared_row = first(
+                self.client.table("study_group_documents")
+                .select("document_id,share_owner_notes")
+                .eq("group_id", group_id)
+                .eq("document_id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if shared_row:
+                share_owner_notes = bool(shared_row.get("share_owner_notes", False))
+        except APIError as exc:
+            if not (is_groups_table_missing(exc) or is_notes_006_column_missing(exc)):
+                raise
+
+        if share_owner_notes:
+            doc_owner_id = owner_id
+            if not doc_owner_id:
+                doc_row = first(
+                    self.client.table("documents")
+                    .select("user_id")
+                    .eq("id", document_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                doc_owner_id = doc_row.get("user_id") if doc_row else None
+            if doc_owner_id:
+                try:
+                    owner_q = (
+                        self.client.table("slide_notes")
+                        .select(NOTE_COLUMNS_006)
+                        .eq("document_id", document_id)
+                        .eq("author_id", doc_owner_id)
+                        .is_("group_id", "null")
+                    )
+                    if page is not None:
+                        owner_q = owner_q.eq("page_number", page)
+                    owner_rows = owner_q.order("created_at", desc=True).execute().data
+                    owner_notes = [_note_payload(row, source="personal") for row in owner_rows]
+                except APIError as exc:
+                    if not (is_groups_table_missing(exc) or is_notes_006_column_missing(exc)):
+                        raise
+
+        seen: set[str] = set()
+        merged: list[dict] = []
+        for note in group_notes + owner_notes:
+            if note["id"] in seen:
+                continue
+            seen.add(note["id"])
+            merged.append(note)
+        merged.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+        return merged
+
+    def create_document_note(
+        self,
+        document_id: str,
+        user_id: str,
+        author_name: str,
+        *,
+        page_number: int,
+        content: str,
+        color: str = "yellow",
+        group_id: str | None = None,
+        selected_text: str | None = None,
+        rects_json: list[dict] | None = None,
+    ) -> dict:
+        if group_id is not None:
+            return self.create_slide_note(
+                group_id,
+                document_id,
+                user_id,
+                author_name,
+                page_number=page_number,
+                content=content,
+                color=color,
+                selected_text=selected_text,
+                rects_json=rects_json,
+            )
+
+        payload = {
+            "group_id": None,
+            "document_id": document_id,
+            "page_number": page_number,
+            "author_id": user_id,
+            "author_name": author_name,
+            "content": content,
+            "color": color,
+            "selected_text": selected_text,
+            "rects_json": rects_json,
         }
+        try:
+            row = first(self.client.table("slide_notes").insert(payload).execute().data)
+        except APIError as exc:
+            if is_groups_table_missing(exc):
+                raise ApiProblem(503, GROUPS_NOT_MIGRATED_DETAIL, GROUPS_NOT_MIGRATED_CODE) from exc
+            err_code, _ = _api_error_text(exc)
+            if is_notes_006_column_missing(exc) or err_code == "23502":
+                raise ApiProblem(503, NOTES_NOT_MIGRATED_DETAIL, NOTES_NOT_MIGRATED_CODE) from exc
+            raise
+        if not row:
+            raise HTTPException(503, "Slide note could not be created.")
+        return _note_payload(row, source="personal")
+
+    def delete_document_note(self, document_id: str, note_id: str, user_id: str) -> None:
+        try:
+            note = first(
+                self.client.table("slide_notes")
+                .select("id,group_id,author_id")
+                .eq("id", note_id)
+                .eq("document_id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_groups_unmigrated(exc)
+            note = None
+        if not note:
+            raise ApiProblem(404, "Slide note not found.", "note_not_found")
+
+        note_group_id = note.get("group_id")
+        if note_group_id is None:
+            if note["author_id"] != user_id:
+                raise ApiProblem(403, "Only the note author can delete this note.", "forbidden")
+        else:
+            group = self._get_group_row(note_group_id)
+            is_group_owner = bool(group and group["owner_id"] == user_id)
+            if note["author_id"] != user_id and not is_group_owner:
+                raise ApiProblem(
+                    403,
+                    "Only the note author or group owner can delete this note.",
+                    "forbidden",
+                )
+
+        try:
+            self.client.table("slide_notes").delete().eq("id", note_id).eq("document_id", document_id).execute()
+        except APIError as exc:
+            self._raise_if_groups_unmigrated(exc)
+
+    def list_groups_for_document(self, document_id: str, user_id: str) -> list[dict]:
+        """Return the caller's study groups in which `document_id` is shared (gracefully [] if unmigrated)."""
+        try:
+            shared_rows = (
+                self.client.table("study_group_documents")
+                .select("group_id")
+                .eq("document_id", document_id)
+                .execute()
+                .data
+            )
+            if not shared_rows:
+                return []
+            shared_group_ids = list({row["group_id"] for row in shared_rows})
+            memberships = (
+                self.client.table("study_group_members")
+                .select("group_id,role")
+                .eq("user_id", user_id)
+                .in_("group_id", shared_group_ids)
+                .execute()
+                .data
+            )
+            if not memberships:
+                return []
+            role_by_group = {row["group_id"]: row["role"] for row in memberships}
+            group_ids = list(role_by_group.keys())
+            groups = (
+                self.client.table("study_groups")
+                .select("id,name,subject,invite_code,max_members,owner_id,created_at")
+                .in_("id", group_ids)
+                .order("created_at", desc=True)
+                .execute()
+                .data
+            )
+            all_members = (
+                self.client.table("study_group_members")
+                .select("group_id")
+                .in_("group_id", group_ids)
+                .execute()
+                .data
+            )
+            all_docs = (
+                self.client.table("study_group_documents")
+                .select("group_id")
+                .in_("group_id", group_ids)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_groups_table_missing(exc):
+                return []
+            raise
+
+        member_counts = Counter(row["group_id"] for row in all_members)
+        doc_counts = Counter(row["group_id"] for row in all_docs)
+        return [
+            self._group_summary_payload(
+                group,
+                role=role_by_group.get(group["id"], "member"),
+                member_count=member_counts.get(group["id"], 0),
+                document_count=doc_counts.get(group["id"], 0),
+            )
+            for group in groups
+        ]
+
+    def get_usage_counter(self, bucket_key: str) -> int | None:
+        """
+        Read current active count from `usage_counters`.
+        Returns 0 if absent/expired, or None if the table is unavailable (caller falls back to memory).
+        """
+        now_utc = datetime.now(timezone.utc)
+        try:
+            row = first(
+                self.client.table("usage_counters")
+                .select("bucket_key,count,expires_at")
+                .eq("bucket_key", bucket_key)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if not row:
+                return 0
+            exp_raw = str(row.get("expires_at") or "").replace("Z", "+00:00")
+            try:
+                exp_dt = datetime.fromisoformat(exp_raw)
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                return 0
+            if exp_dt <= now_utc:
+                return 0
+            return int(row.get("count") or 0)
+        except Exception:
+            return None
+
+    def increment_usage_counter(self, bucket_key: str, expires_at_iso: str) -> int | None:
+        """
+        Increment a persistent rate-limit counter in `usage_counters`.
+        Returns the updated count, or None if the table is unavailable so the caller
+        can fall back cleanly to in-memory limiting.
+        """
+        now_utc = datetime.now(timezone.utc)
+        try:
+            row = first(
+                self.client.table("usage_counters")
+                .select("bucket_key,count,expires_at")
+                .eq("bucket_key", bucket_key)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if row:
+                exp_raw = str(row.get("expires_at") or "").replace("Z", "+00:00")
+                try:
+                    exp_dt = datetime.fromisoformat(exp_raw)
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    exp_dt = now_utc
+                if exp_dt > now_utc:
+                    new_count = int(row.get("count") or 0) + 1
+                    self.client.table("usage_counters").update(
+                        {"count": new_count}
+                    ).eq("bucket_key", bucket_key).execute()
+                    return new_count
+                self.client.table("usage_counters").update(
+                    {"count": 1, "expires_at": expires_at_iso}
+                ).eq("bucket_key", bucket_key).execute()
+                return 1
+
+            self.client.table("usage_counters").upsert(
+                {"bucket_key": bucket_key, "count": 1, "expires_at": expires_at_iso},
+                on_conflict="bucket_key",
+            ).execute()
+            return 1
+        except Exception:
+            return None
 
     def delete_slide_note(self, group_id: str, note_id: str, user_id: str) -> None:
         group = self._get_group_row(group_id)

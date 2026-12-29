@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { GraduationCap, RotateCcw, Send, Sparkles } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, RotateCcw, Send } from "lucide-react";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { useAccountId } from "@/components/AccountNav";
@@ -22,6 +22,295 @@ interface ChatPanelProps {
   onPendingPromptHandled?: () => void;
 }
 
+// Pattern source for inline markdown: inline code, bold, italic, IEEE [1], or legacy [p. 3] / [tr. 3].
+// IMPORTANT: Always instantiate a fresh RegExp per call inside renderInlineContent — never share a
+// stateful `/g` RegExp across recursive calls (resetting `lastIndex = 0` causes an infinite loop).
+const INLINE_TOKEN_SOURCE =
+  "(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[(\\d{1,2})\\]|\\[(?:p|tr)\\.\\s*(\\d{1,3})\\])";
+const MAX_INLINE_DEPTH = 4;
+
+function renderInlineContent(
+  text: string,
+  citations: Citation[],
+  onSelectCitation: (citation: Citation) => void,
+  pageNumberLabel: (page: number) => string,
+  jumpLabel: string,
+  keyPrefix: string,
+  depth = 0,
+): ReactNode[] {
+  if (!text || depth > MAX_INLINE_DEPTH) {
+    return text ? [text] : [];
+  }
+  const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, "gi");
+  const nodes: ReactNode[] = [];
+  let lastIdx = 0;
+  let matchIdx = 0;
+
+  let match = tokenRe.exec(text);
+  while (match !== null) {
+    if (match[0].length === 0) {
+      tokenRe.lastIndex += 1;
+      match = tokenRe.exec(text);
+      continue;
+    }
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index));
+    }
+
+    const token = match[0];
+    const ieeeNumStr = match[2];
+    const legacyPageStr = match[3];
+    const key = `${keyPrefix}-${matchIdx++}`;
+
+    if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code
+          key={key}
+          className="rounded-md border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[12px] text-ink"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(
+        <strong key={key} className="font-semibold text-ink">
+          {renderInlineContent(
+            token.slice(2, -2),
+            citations,
+            onSelectCitation,
+            pageNumberLabel,
+            jumpLabel,
+            `${key}-b`,
+            depth + 1,
+          )}
+        </strong>,
+      );
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      nodes.push(
+        <em key={key} className="italic text-muted">
+          {renderInlineContent(
+            token.slice(1, -1),
+            citations,
+            onSelectCitation,
+            pageNumberLabel,
+            jumpLabel,
+            `${key}-i`,
+            depth + 1,
+          )}
+        </em>,
+      );
+    } else if (ieeeNumStr) {
+      const idx = Number(ieeeNumStr) - 1;
+      const cit = citations[idx];
+      if (cit) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            onClick={() => onSelectCitation(cit)}
+            title={
+              cit.quote
+                ? `${pageNumberLabel(cit.page)} — “${cit.quote}”`
+                : `${pageNumberLabel(cit.page)} · ${jumpLabel}`
+            }
+            className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-bold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+          >
+            [{ieeeNumStr}]
+          </button>,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else if (legacyPageStr) {
+      const pageNum = Number(legacyPageStr);
+      const cit = citations.find((c) => c.page === pageNum);
+      if (cit) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            onClick={() => onSelectCitation(cit)}
+            title={cit.quote || jumpLabel}
+            className="mx-0.5 inline-flex items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-semibold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+          >
+            {token}
+          </button>,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else {
+      nodes.push(token);
+    }
+
+    lastIdx = match.index + token.length;
+    match = tokenRe.exec(text);
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx));
+  }
+  return nodes;
+}
+
+function ChatMarkdown({
+  content,
+  citations,
+  onSelectCitation,
+  pageNumberLabel,
+  jumpLabel,
+}: {
+  content: string;
+  citations: Citation[];
+  onSelectCitation: (citation: Citation) => void;
+  pageNumberLabel: (page: number) => string;
+  jumpLabel: string;
+}) {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      i += 1; // skip closing fence
+      blocks.push(
+        <pre
+          key={`code-${i}`}
+          className="overflow-x-auto rounded-xl border border-line bg-paper-alt px-3 py-2 font-mono text-xs leading-relaxed text-ink"
+        >
+          <code>{codeLines.join("\n")}</code>
+        </pre>,
+      );
+      continue;
+    }
+
+    // Heading (# / ## / ###)
+    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push(
+        <p key={`h-${i}`} className="font-semibold text-ink">
+          {renderInlineContent(
+            headingMatch[1],
+            citations,
+            onSelectCitation,
+            pageNumberLabel,
+            jumpLabel,
+            `h-${i}`,
+          )}
+        </p>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Unordered list (- or *)
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      const start = i;
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ul key={`ul-${start}`} className="list-disc space-y-1 pl-4">
+          {items.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineContent(
+                item,
+                citations,
+                onSelectCitation,
+                pageNumberLabel,
+                jumpLabel,
+                `ul-${start}-${idx}`,
+              )}
+            </li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Ordered list (1. 2. ...)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      const start = i;
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ol key={`ol-${start}`} className="list-decimal space-y-1 pl-4">
+          {items.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineContent(
+                item,
+                citations,
+                onSelectCitation,
+                pageNumberLabel,
+                jumpLabel,
+                `ol-${start}-${idx}`,
+              )}
+            </li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Regular paragraph (group consecutive non-empty plain lines)
+    const paraLines: string[] = [];
+    const start = i;
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !lines[i].trim().startsWith("```") &&
+      !/^#{1,3}\s+/.test(lines[i].trim()) &&
+      !/^[-*•]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    if (i === start) {
+      paraLines.push(trimmed);
+      i += 1;
+    }
+    blocks.push(
+      <p key={`p-${start}`}>
+        {paraLines.map((line, idx) => (
+          <Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInlineContent(
+              line,
+              citations,
+              onSelectCitation,
+              pageNumberLabel,
+              jumpLabel,
+              `p-${start}-${idx}`,
+            )}
+          </Fragment>
+        ))}
+      </p>,
+    );
+  }
+
+  return <div className="space-y-2">{blocks}</div>;
+}
+
 export function ChatPanel({
   documentId,
   documentTitle,
@@ -33,7 +322,6 @@ export function ChatPanel({
   const { locale, t } = usePreferences();
   const accountId = useAccountId();
   const storageKey = `syllokite_chat_${documentId}`;
-  const [mode, setMode] = useState<"direct" | "socratic">("direct");
   const [input, setInput] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
   const [loading, setLoading] = useState(false);
@@ -99,18 +387,16 @@ export function ChatPanel({
     setLoading(true);
 
     try {
-      const res = await sendChat(documentId, trimmed, mode, locale);
+      const res = await sendChat(documentId, trimmed, locale);
       const assistantMsg: ChatMessage = {
         id: `a-${Date.now()}`,
         role: "assistant",
         content: res.answer,
-        mode: res.mode,
         citations: res.citations,
+        ai_fallback: res.ai_fallback,
+        fallback_reason: res.fallback_reason,
       };
       setMessages((prev) => [...prev, assistantMsg]);
-      if (res.citations?.length) {
-        onSelectCitation(res.citations[0]);
-      }
     } catch (err) {
       setError(getApiError(err, "chatError"));
     } finally {
@@ -148,48 +434,6 @@ export function ChatPanel({
 
   return (
     <div className="flex h-full flex-col bg-canvas/70">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
-        <div className="text-xs font-medium text-muted">
-          {t.tutorMode}:{" "}
-          <span className="font-semibold text-ink">
-            {mode === "direct" ? t.directAnswer : t.guidedHint}
-          </span>
-        </div>
-
-        <div
-          className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5 text-xs"
-          role="group"
-          aria-label={t.tutorMode}
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "direct"}
-            onClick={() => setMode("direct")}
-            className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "direct"
-                ? "bg-hl-sky text-hl-sky-ink shadow-2xs"
-                : "text-muted hover:text-ink"
-            }`}
-          >
-            <Sparkles aria-hidden="true" className="h-3 w-3" />
-            {t.direct}
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "socratic"}
-            onClick={() => setMode("socratic")}
-            className={`inline-flex min-h-7 items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
-              mode === "socratic"
-                ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
-                : "text-muted hover:text-ink"
-            }`}
-          >
-            <GraduationCap aria-hidden="true" className="h-3 w-3" />
-            {t.guided}
-          </button>
-        </div>
-      </div>
-
       <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
         {messages.length === 0 && (
           <div className="sticky-note mt-2 p-5 text-sm text-muted">
@@ -215,40 +459,74 @@ export function ChatPanel({
           </div>
         )}
 
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
-          >
+        {messages.map((msg) => {
+          const msgCitations = msg.citations ?? [];
+          return (
             <div
-              className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                msg.role === "user"
-                  ? "bg-primary text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.12)]"
-                  : "paper-card text-ink"
-              }`}
+              key={msg.id}
+              className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
             >
-              <p className="whitespace-pre-wrap">{msg.content}</p>
-              {msg.citations && msg.citations.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-dashed border-line pt-2">
-                  {msg.citations.map((cit) => (
-                    <button
-                      key={cit.id}
-                      type="button"
-                      onClick={() => onSelectCitation(cit)}
-                      className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-                      title={cit.quote || t.jumpToSource}
-                    >
-                      {t.pageCitation(cit.page)}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div
+                className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                  msg.role === "user"
+                    ? "bg-primary text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.12)]"
+                    : "paper-card text-ink"
+                }`}
+              >
+                {msg.role === "assistant" ? (
+                  <ChatMarkdown
+                    content={msg.content}
+                    citations={msgCitations}
+                    onSelectCitation={onSelectCitation}
+                    pageNumberLabel={t.pageNumber}
+                    jumpLabel={t.jumpToSource}
+                  />
+                ) : (
+                  <p className="whitespace-pre-wrap">{msg.content}</p>
+                )}
+
+                {msg.role === "assistant" && msgCitations.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-dashed border-line pt-2 text-[11px] text-subtle">
+                    <span className="font-semibold text-muted">{t.chatSourcesLabel}</span>
+                    {msgCitations.map((cit, idx) => (
+                      <Fragment key={cit.id}>
+                        {idx > 0 && <span aria-hidden="true">·</span>}
+                        <button
+                          type="button"
+                          onClick={() => onSelectCitation(cit)}
+                          title={
+                            cit.quote
+                              ? `${t.pageNumber(cit.page)} — “${cit.quote}”`
+                              : t.jumpToSource
+                          }
+                          className="inline-flex min-h-6 items-center rounded-md border border-hl-yellow-line/80 bg-hl-yellow/70 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-yellow-ink transition hover:bg-hl-yellow"
+                        >
+                          {t.chatSourceRef(idx + 1, cit.page)}
+                        </button>
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+
+                {msg.role === "assistant" && msg.ai_fallback && msg.fallback_reason && (
+                  <p
+                    role="status"
+                    className="mt-2 flex items-start gap-1.5 rounded-lg border border-warning-line/80 bg-warning-soft/75 px-2.5 py-1.5 text-[11px] leading-snug text-warning"
+                  >
+                    <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{msg.fallback_reason || t.chatFallbackDefault}</span>
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {loading && (
-          <div role="status" className="rounded-2xl border border-line bg-canvas px-4 py-3 text-xs font-medium text-subtle">
+          <div
+            role="status"
+            className="rounded-2xl border border-line bg-canvas px-4 py-3 text-xs font-medium text-subtle"
+          >
             <span className="animate-pulse">{t.chatLoading}</span>
           </div>
         )}

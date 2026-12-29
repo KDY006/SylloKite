@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  StickyNote,
   Trash2,
   UserMinus,
   Users,
@@ -39,9 +40,10 @@ import {
   regenerateGroupCode,
   shareDocumentToGroup,
   unshareDocumentFromGroup,
+  updateGroupDocumentSettings,
 } from "@/lib/api";
 import { getGroupErrorMessage, groupsCopy } from "@/lib/groups-copy";
-import type { LibraryDocument, StudyGroupDetail } from "@/lib/types";
+import type { LibraryDocument, StudyGroupDetail, StudyGroupDocument } from "@/lib/types";
 
 type ConfirmModal = "delete" | "leave" | null;
 
@@ -75,7 +77,9 @@ export default function StudyGroupDetailPage() {
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [librarySearch, setLibrarySearch] = useState("");
+  const [shareOwnerNotes, setShareOwnerNotes] = useState(false);
   const [sharingDocId, setSharingDocId] = useState<string | null>(null);
+  const [togglingNotesDocId, setTogglingNotesDocId] = useState<string | null>(null);
 
   // Inline 2-step confirm states for unshare & kick
   const [confirmUnshareId, setConfirmUnshareId] = useState<string | null>(null);
@@ -195,6 +199,7 @@ export default function StudyGroupDetailPage() {
   const handleOpenShareModal = () => {
     setShareModalOpen(true);
     setLibrarySearch("");
+    setShareOwnerNotes(false);
     setLibraryError(null);
     setLoadingLibrary(true);
     fetchLibrary()
@@ -214,7 +219,7 @@ export default function StudyGroupDetailPage() {
     setSharingDocId(doc.id);
     setLibraryError(null);
     try {
-      await shareDocumentToGroup(group.id, doc.id);
+      await shareDocumentToGroup(group.id, doc.id, shareOwnerNotes);
       const updated = await fetchGroupDetail(group.id);
       setGroup(updated);
       addNotification({
@@ -226,6 +231,45 @@ export default function StudyGroupDetailPage() {
       setLibraryError(getGroupErrorMessage(getApiErrorCode(err), locale, "shareFailed"));
     } finally {
       setSharingDocId(null);
+    }
+  };
+
+  const handleToggleShareOwnerNotes = async (doc: StudyGroupDocument) => {
+    if (!group || togglingNotesDocId) return;
+    const nextValue = !doc.share_owner_notes;
+    setTogglingNotesDocId(doc.document_id);
+    setActionError(null);
+    try {
+      const updated = await updateGroupDocumentSettings(group.id, doc.document_id, {
+        share_owner_notes: nextValue,
+      });
+      setGroup((prev) =>
+        prev
+          ? {
+              ...prev,
+              documents: prev.documents.map((item) =>
+                item.document_id === doc.document_id
+                  ? { ...item, share_owner_notes: updated.share_owner_notes }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+      addNotification({
+        type: "document",
+        title: updated.share_owner_notes
+          ? copy.toastOwnerNotesOnTitle
+          : copy.toastOwnerNotesOffTitle,
+        message: updated.share_owner_notes
+          ? copy.toastOwnerNotesOnBody(doc.title)
+          : copy.toastOwnerNotesOffBody(doc.title),
+      });
+    } catch (err) {
+      setActionError(
+        getGroupErrorMessage(getApiErrorCode(err), locale, "updateShareSettingsFailed"),
+      );
+    } finally {
+      setTogglingNotesDocId(null);
     }
   };
 
@@ -583,9 +627,13 @@ export default function StudyGroupDetailPage() {
                 ) : (
                   <ul className="mt-4 divide-y divide-dashed divide-line">
                     {group.documents.map((doc) => {
+                      const isDocOwner = Boolean(
+                        accountId && (doc.owner_id ?? doc.shared_by) === accountId,
+                      );
                       const canUnshare = isOwner || doc.shared_by === accountId;
                       const isConfirming = confirmUnshareId === doc.document_id;
                       const isUnsharing = unsharingDocId === doc.document_id;
+                      const isTogglingNotes = togglingNotesDocId === doc.document_id;
                       const workspaceHref = `/workspace/${doc.document_id}?groupId=${group.id}`;
 
                       return (
@@ -622,10 +670,48 @@ export default function StudyGroupDetailPage() {
                                   <span>{copy.studyPacksCount(doc.study_pack_count)}</span>
                                 </span>
                               )}
+                              {doc.share_owner_notes && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow/80 px-2 py-0.5 text-[11px] font-semibold text-hl-yellow-ink">
+                                  <StickyNote aria-hidden="true" className="h-3 w-3" />
+                                  <span>{copy.ownerNotesSharedBadge}</span>
+                                </span>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex shrink-0 flex-wrap items-center gap-2 pl-10 sm:pl-0">
+                            {isDocOwner && (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(doc.share_owner_notes)}
+                                disabled={Boolean(togglingNotesDocId)}
+                                onClick={() => void handleToggleShareOwnerNotes(doc)}
+                                title={copy.shareOwnerNotesLabel}
+                                className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                                  doc.share_owner_notes
+                                    ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink hover:opacity-90"
+                                    : "border-line bg-surface text-muted hover:border-hl-yellow-line hover:bg-hl-yellow/45 hover:text-hl-yellow-ink"
+                                }`}
+                              >
+                                {isTogglingNotes ? (
+                                  <LoaderCircle
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5 animate-spin"
+                                  />
+                                ) : (
+                                  <StickyNote aria-hidden="true" className="h-3.5 w-3.5" />
+                                )}
+                                <span>
+                                  {isTogglingNotes
+                                    ? copy.updatingOwnerNotes
+                                    : doc.share_owner_notes
+                                      ? copy.toggleOwnerNotesHide
+                                      : copy.toggleOwnerNotesShare}
+                                </span>
+                              </button>
+                            )}
+
                             <Link
                               href={workspaceHref}
                               className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-hl-sky-line bg-hl-sky px-2.5 py-1 text-xs font-semibold text-hl-sky-ink transition hover:opacity-90"
@@ -855,6 +941,24 @@ export default function StudyGroupDetailPage() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* Share personal notes toggle */}
+              <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-hl-yellow-line/80 bg-hl-yellow/35 px-3.5 py-2.5 transition hover:bg-hl-yellow/50">
+                <input
+                  type="checkbox"
+                  checked={shareOwnerNotes}
+                  onChange={(e) => setShareOwnerNotes(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                />
+                <span className="min-w-0 text-xs">
+                  <span className="block font-semibold text-ink">
+                    {copy.shareOwnerNotesLabel}
+                  </span>
+                  <span className="mt-0.5 block leading-relaxed text-muted">
+                    {copy.shareOwnerNotesHint}
+                  </span>
+                </span>
+              </label>
 
               {libraryDocs.length > 3 && (
                 <div className="relative mt-4">

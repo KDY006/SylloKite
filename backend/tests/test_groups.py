@@ -187,7 +187,10 @@ class FakeGroupsSupabaseBackend:
                     return False
                 continue
             for expr in values:
-                if expr.startswith("eq."):
+                if expr == "is.null":
+                    if row.get(key) is not None:
+                        return False
+                elif expr.startswith("eq."):
                     expected = expr[3:]
                     actual = row.get(key)
                     if expected in {"true", "false"}:
@@ -382,7 +385,7 @@ class FakeGroupsSupabaseBackend:
                             "name": payload["name"],
                             "subject": payload.get("subject"),
                             "invite_code": payload["invite_code"],
-                            "max_members": payload.get("max_members", 6),
+                            "max_members": payload.get("max_members", 8),
                             "owner_id": payload["owner_id"],
                             "created_at": self._next_iso(),
                         }
@@ -446,6 +449,7 @@ class FakeGroupsSupabaseBackend:
                             "document_id": payload["document_id"],
                             "shared_by": payload["shared_by"],
                             "shared_at": self._next_iso(),
+                            "share_owner_notes": bool(payload.get("share_owner_notes", False)),
                         }
                         self.study_group_documents.append(row)
                         return httpx.Response(201, json=[dict(row)])
@@ -462,13 +466,15 @@ class FakeGroupsSupabaseBackend:
                     def insert_note(payload: dict) -> httpx.Response:
                         row = {
                             "id": str(uuid4()),
-                            "group_id": payload["group_id"],
+                            "group_id": payload.get("group_id"),
                             "document_id": payload["document_id"],
                             "page_number": payload["page_number"],
                             "author_id": payload["author_id"],
                             "author_name": payload["author_name"],
                             "content": payload["content"],
                             "color": payload.get("color", "yellow"),
+                            "selected_text": payload.get("selected_text"),
+                            "rects_json": payload.get("rects_json"),
                             "created_at": self._next_iso(),
                         }
                         self.slide_notes.append(row)
@@ -597,13 +603,13 @@ def test_group_lifecycle_join_limit_regenerate_leave_kick_delete(groups_env) -> 
     assert client.post("/api/groups", json={"name": "   "}).status_code == 422
     assert client.post("/api/groups", json={"name": "x" * 81}).status_code == 422
     assert client.post("/api/groups", json={"name": "Valid", "max_members": 1}).status_code == 422
-    assert client.post("/api/groups", json={"name": "Valid", "max_members": 7}).status_code == 422
+    assert client.post("/api/groups", json={"name": "Valid", "max_members": 9}).status_code == 422
 
-    # Default group size is 6 when omitted
+    # Default group size is 8 when omitted
     default_res = client.post("/api/groups", json={"name": "Default Cap Group"})
     assert default_res.status_code == 201
     default_group = default_res.json()
-    assert default_group["max_members"] == 6
+    assert default_group["max_members"] == 8
     assert client.delete(f"/api/groups/{default_group['id']}").status_code == 200
 
     # Create group (max_members = 2 to test full-limit easily)
@@ -620,7 +626,7 @@ def test_group_lifecycle_join_limit_regenerate_leave_kick_delete(groups_env) -> 
     assert group["role"] == "owner"
     assert group["member_count"] == 1
     assert group["document_count"] == 0
-    assert re.fullmatch(r"KITE-[A-HJ-NP-Z2-9]{4}", group["invite_code"])
+    assert re.fullmatch(r"\d{4}", group["invite_code"])
     group_id = group["id"]
     invite_code = group["invite_code"]
 
@@ -630,13 +636,15 @@ def test_group_lifecycle_join_limit_regenerate_leave_kick_delete(groups_env) -> 
     assert len(listed.json()) == 1
     assert listed.json()[0]["id"] == group_id
 
-    # Member joins with lowercase + whitespace invite code
+    # Member joins with invalid format (422), nonexistent 4-digit code (404), and padded valid code (200)
     as_user(member)
-    join_bad = client.post("/api/groups/join", json={"invite_code": "KITE-ZZZZ"})
+    assert client.post("/api/groups/join", json={"invite_code": "KITE-ZZZZ"}).status_code == 422
+    wrong_code = f"{(int(invite_code) + 1) % 10000:04d}"
+    join_bad = client.post("/api/groups/join", json={"invite_code": wrong_code})
     assert join_bad.status_code == 404
     assert join_bad.json()["code"] == "group_not_found"
 
-    join_res = client.post("/api/groups/join", json={"invite_code": f"  {invite_code.lower()}  "})
+    join_res = client.post("/api/groups/join", json={"invite_code": f"  {invite_code}  "})
     assert join_res.status_code == 200
     joined = join_res.json()
     assert joined["id"] == group_id
@@ -677,7 +685,7 @@ def test_group_lifecycle_join_limit_regenerate_leave_kick_delete(groups_env) -> 
     assert regen_res.status_code == 200
     new_code = regen_res.json()["invite_code"]
     assert new_code != invite_code
-    assert re.fullmatch(r"KITE-[A-HJ-NP-Z2-9]{4}", new_code)
+    assert re.fullmatch(r"\d{4}", new_code)
 
     # Owner cannot leave own group (400 owner_cannot_leave)
     owner_leave = client.delete(f"/api/groups/{group_id}/leave")
@@ -750,24 +758,36 @@ def test_share_unshare_documents_and_shared_readonly_access(groups_env) -> None:
     assert share_data["group_id"] == group_id
     assert share_data["document_id"] == doc_id
     assert share_data["shared_by"] == owner.id
+    assert share_data["share_owner_notes"] is False
     share_2 = client.post(f"/api/groups/{group_id}/documents", json={"document_id": doc_id})
     assert share_2.status_code == 200
     assert share_2.json()["shared_at"] == share_data["shared_at"]
 
-    # Group detail shows document metadata + study_pack_count
+    # Group detail shows document metadata + study_pack_count + owner_id + share_owner_notes
     detail = client.get(f"/api/groups/{group_id}").json()
     assert len(detail["documents"]) == 1
     assert detail["documents"][0]["title"] == "Dynamic Programming Notes"
+    assert detail["documents"][0]["owner_id"] == owner.id
     assert detail["documents"][0]["shared_by_name"] == "Alice Tran"
     assert detail["documents"][0]["study_pack_count"] == 1
+    assert detail["documents"][0]["share_owner_notes"] is False
 
-    # Owner sees is_owner=True on GET /api/documents/{id}
+    # Owner sees is_owner=True on GET /api/documents/{id} and auto-detects shared group
     owner_meta = client.get(f"/api/documents/{doc_id}")
     assert owner_meta.status_code == 200
     assert owner_meta.json()["is_owner"] is True
 
-    # Group member CAN read document metadata (is_owner=False), PDF ticket, PDF bytes
+    owner_doc_groups = client.get(f"/api/documents/{doc_id}/groups")
+    assert owner_doc_groups.status_code == 200
+    assert [g["id"] for g in owner_doc_groups.json()] == [group_id]
+
+    # Group member CAN read document metadata (is_owner=False), auto-detected groups, PDF ticket, PDF bytes
     as_user(member)
+    member_doc_groups = client.get(f"/api/documents/{doc_id}/groups")
+    assert member_doc_groups.status_code == 200
+    assert [g["id"] for g in member_doc_groups.json()] == [group_id]
+    assert member_doc_groups.json()[0]["role"] == "member"
+
     member_meta = client.get(f"/api/documents/{doc_id}")
     assert member_meta.status_code == 200
     assert member_meta.json()["is_owner"] is False
@@ -806,7 +826,7 @@ def test_share_unshare_documents_and_shared_readonly_access(groups_env) -> None:
     # Group member CAN chat on shared doc, and chat stays isolated under member's account.id
     chat_res = client.post(
         "/api/chat",
-        json={"document_id": doc_id, "question": "What does gradient descent update?", "mode": "direct"},
+        json={"document_id": doc_id, "question": "What does gradient descent update?"},
     )
     assert chat_res.status_code == 200
     member_chat = client.get(f"/api/documents/{doc_id}/chat")
@@ -927,6 +947,9 @@ def test_slide_notes_crud_filtering_and_permissions(groups_env) -> None:
     assert n1["content"] == "Remember chain rule here!"
     assert n1["color"] == "mint"
     assert n1["page_number"] == 1
+    assert n1["source"] == "group"
+    assert n1["selected_text"] is None
+    assert n1["rects_json"] is None
 
     # Member2 (profile display_name="Student", no metadata) falls back to email prefix "carol"
     as_user(member2)
@@ -992,7 +1015,7 @@ def test_groups_unmigrated_returns_503_and_document_fallback_stays_safe(groups_e
     for method, url, kwargs in [
         ("GET", "/api/groups", {}),
         ("POST", "/api/groups", {"json": {"name": "Study Squad"}}),
-        ("POST", "/api/groups/join", {"json": {"invite_code": "KITE-1234"}}),
+        ("POST", "/api/groups/join", {"json": {"invite_code": "1234"}}),
         ("GET", f"/api/groups/{uuid4()}", {}),
         ("DELETE", f"/api/groups/{uuid4()}", {}),
     ]:
@@ -1005,6 +1028,8 @@ def test_groups_unmigrated_returns_503_and_document_fallback_stays_safe(groups_e
 
     # Owner still reads their own document normally even if 005 isn't migrated yet
     assert client.get(f"/api/documents/{doc['id']}").status_code == 200
+    assert client.get(f"/api/documents/{doc['id']}/groups").status_code == 200
+    assert client.get(f"/api/documents/{doc['id']}/groups").json() == []
 
     # Non-owner gets 404 (not 503) because is_document_shared_with_user gracefully returns False
     as_user(member)
@@ -1017,6 +1042,6 @@ def test_groups_require_authentication(groups_env) -> None:
 
     assert client.get("/api/groups").status_code == 401
     assert client.post("/api/groups", json={"name": "Anon Group"}).status_code == 401
-    assert client.post("/api/groups/join", json={"invite_code": "KITE-1234"}).status_code == 401
+    assert client.post("/api/groups/join", json={"invite_code": "1234"}).status_code == 401
     assert client.get(f"/api/groups/{uuid4()}").status_code == 401
     assert client.delete(f"/api/groups/{uuid4()}").status_code == 401

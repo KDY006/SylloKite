@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { AlertTriangle, Bell, CheckCircle2, Coffee, Play, Timer, X } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, Coffee, Play, Timer, VolumeX, X } from "lucide-react";
 import { WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
 import { useStudyTools, type NotificationType } from "./StudyToolsProvider";
@@ -44,7 +43,6 @@ const toastMeta: Record<
 };
 
 export function NotificationToasts() {
-  const pathname = usePathname();
   const { locale } = usePreferences();
   const copy = accountCopy[locale];
   const {
@@ -55,19 +53,17 @@ export function NotificationToasts() {
     selectFocusPreset,
     startOrResume,
     durationMinutes,
+    isAlarmPlaying,
+    stopAlarm,
   } = useStudyTools();
 
   if (activeToasts.length === 0) return null;
-
-  const positionClass = pathname?.startsWith("/workspace/")
-    ? "bottom-24 right-5"
-    : "bottom-4 right-4";
 
   return (
     <div
       aria-live="polite"
       aria-label={copy.notificationsTitle}
-      className={`no-print pointer-events-none fixed z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3 ${positionClass}`}
+      className="no-print pointer-events-none fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3"
     >
       {activeToasts.map((toast) => {
         const meta = toastMeta[toast.type] ?? toastMeta.reminder;
@@ -96,10 +92,22 @@ export function NotificationToasts() {
                 <p className="mt-0.5 text-xs leading-relaxed text-muted">{toast.message}</p>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {toast.pomodoroAction && isAlarmPlaying && (
+                    <button
+                      type="button"
+                      onClick={() => stopAlarm()}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-pink-line bg-hl-pink px-3 py-1 text-xs font-semibold text-hl-pink-ink transition hover:opacity-90"
+                    >
+                      <VolumeX aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{copy.timerStopAlarmAction}</span>
+                    </button>
+                  )}
+
                   {toast.pomodoroAction === "start_break" && (
                     <button
                       type="button"
                       onClick={() => {
+                        stopAlarm();
                         startBreak();
                         markAsRead(toast.id);
                         dismissToast(toast.id);
@@ -115,6 +123,7 @@ export function NotificationToasts() {
                     <button
                       type="button"
                       onClick={() => {
+                        stopAlarm();
                         selectFocusPreset(durationMinutes === 5 ? 25 : durationMinutes);
                         startOrResume();
                         markAsRead(toast.id);
@@ -145,6 +154,7 @@ export function NotificationToasts() {
               <button
                 type="button"
                 onClick={() => {
+                  if (toast.pomodoroAction) stopAlarm();
                   markAsRead(toast.id);
                   dismissToast(toast.id);
                 }}

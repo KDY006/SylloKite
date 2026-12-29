@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
+  BookMarked,
   LoaderCircle,
   RefreshCw,
   Send,
@@ -12,27 +13,41 @@ import {
 } from "lucide-react";
 import { HandCheckIcon, WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
-import {
-  createSlideNote,
-  deleteSlideNote,
-  fetchSlideNotes,
-  isGroupsNotMigratedError,
-} from "@/lib/api";
 import { groupNotesCopy } from "@/lib/group-notes-copy";
-import type { SlideNote, SlideNoteColor } from "@/lib/types";
+import type { NoteSwatchColor, SlideNote, SlideNoteColor } from "@/lib/types";
 
 export interface GroupSlideNotesProps {
-  groupId: string;
-  groupName: string;
-  documentId: string;
+  groupId?: string | null;
+  groupName?: string | null;
   currentPage: number;
   currentUserId?: string;
-  isGroupOwner: boolean;
+  isGroupOwner?: boolean;
+  notes: SlideNote[];
+  loading?: boolean;
+  loadError?: boolean;
+  notMigrated?: boolean;
+  refreshing?: boolean;
+  activeNoteId?: string | null;
+  onRefresh: () => Promise<void> | void;
+  onCreateNote: (input: {
+    page_number: number;
+    content: string;
+    color: NoteSwatchColor;
+  }) => Promise<void>;
+  onDeleteNote: (noteId: string) => Promise<void>;
   onSelectPage: (page: number) => void;
+  onFocusNote?: (note: SlideNote) => void;
 }
 
 const MAX_NOTE_LENGTH = 500;
-const NOTE_COLORS: SlideNoteColor[] = ["yellow", "mint", "sky"];
+const NOTE_COLORS: NoteSwatchColor[] = ["yellow", "mint", "blue", "pink"];
+
+const BLUE_TONE = {
+  card: "bg-hl-sky/65 border-hl-sky-line",
+  badge: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
+  swatch: "bg-hl-sky border-hl-sky-line text-hl-sky-ink",
+  avatar: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
+};
 
 const NOTE_TONE: Record<
   SlideNoteColor,
@@ -55,11 +70,13 @@ const NOTE_TONE: Record<
     swatch: "bg-hl-mint border-hl-mint-line text-hl-mint-ink",
     avatar: "border-hl-mint-line bg-hl-mint text-hl-mint-ink",
   },
-  sky: {
-    card: "bg-hl-sky/65 border-hl-sky-line",
-    badge: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
-    swatch: "bg-hl-sky border-hl-sky-line text-hl-sky-ink",
-    avatar: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
+  blue: BLUE_TONE,
+  sky: BLUE_TONE,
+  pink: {
+    card: "bg-hl-pink/65 border-hl-pink-line",
+    badge: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
+    swatch: "bg-hl-pink border-hl-pink-line text-hl-pink-ink",
+    avatar: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
   },
 };
 
@@ -79,117 +96,39 @@ function getInitial(name: string): string {
   return trimmed ? trimmed.charAt(0).toUpperCase() : "?";
 }
 
-interface NotesFetchState {
-  key: string;
-  items: SlideNote[];
-  error: boolean;
-  notMigrated: boolean;
-}
-
 export function GroupSlideNotes({
-  groupId,
-  groupName,
-  documentId,
+  groupId = null,
+  groupName = null,
   currentPage,
   currentUserId,
-  isGroupOwner,
+  isGroupOwner = false,
+  notes,
+  loading = false,
+  loadError = false,
+  notMigrated = false,
+  refreshing = false,
+  activeNoteId = null,
+  onRefresh,
+  onCreateNote,
+  onDeleteNote,
   onSelectPage,
+  onFocusNote,
 }: GroupSlideNotesProps) {
   const { locale } = usePreferences();
   const copy = groupNotesCopy[locale];
+  const isGroupMode = Boolean(groupId);
 
   const [scope, setScope] = useState<"page" | "all">("page");
-  const [notesState, setNotesState] = useState<NotesFetchState>({
-    key: "",
-    items: [],
-    error: false,
-    notMigrated: false,
-  });
-  const [refreshing, setRefreshing] = useState(false);
-
   const [content, setContent] = useState("");
-  const [color, setColor] = useState<SlideNoteColor>("yellow");
+  const [color, setColor] = useState<NoteSwatchColor>("yellow");
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const requestKey = `${groupId}:${documentId}:${scope === "page" ? currentPage : "all"}`;
-  const loading = notesState.key !== requestKey;
-  const notes = loading ? [] : notesState.items;
-  const loadError = !loading && notesState.error;
-  const notMigrated = !loading && notesState.notMigrated;
-
-  useEffect(() => {
-    let active = true;
-    const pageParam = scope === "page" ? currentPage : undefined;
-
-    fetchSlideNotes(groupId, documentId, pageParam)
-      .then((rows) => {
-        if (!active) return;
-        setNotesState({
-          key: requestKey,
-          items: rows,
-          error: false,
-          notMigrated: false,
-        });
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (isGroupsNotMigratedError(err)) {
-          setNotesState({
-            key: requestKey,
-            items: [],
-            error: false,
-            notMigrated: true,
-          });
-        } else {
-          setNotesState({
-            key: requestKey,
-            items: [],
-            error: true,
-            notMigrated: false,
-          });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [groupId, documentId, scope, currentPage, requestKey]);
-
-  const handleRefresh = useCallback(async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    setActionError(null);
-    try {
-      const pageParam = scope === "page" ? currentPage : undefined;
-      const rows = await fetchSlideNotes(groupId, documentId, pageParam);
-      setNotesState({
-        key: requestKey,
-        items: rows,
-        error: false,
-        notMigrated: false,
-      });
-    } catch (err) {
-      if (isGroupsNotMigratedError(err)) {
-        setNotesState({
-          key: requestKey,
-          items: [],
-          error: false,
-          notMigrated: true,
-        });
-      } else {
-        setNotesState((prev) => ({
-          ...prev,
-          key: requestKey,
-          error: true,
-          notMigrated: false,
-        }));
-      }
-    } finally {
-      setRefreshing(false);
-    }
-  }, [currentPage, documentId, groupId, refreshing, requestKey, scope]);
+  const visibleNotes = useMemo(
+    () => (scope === "page" ? notes.filter((n) => n.page_number === currentPage) : notes),
+    [currentPage, notes, scope],
+  );
 
   const submitCurrentNote = useCallback(async () => {
     const trimmed = content.trim();
@@ -197,42 +136,18 @@ export function GroupSlideNotes({
     setSubmitting(true);
     setActionError(null);
     try {
-      const created = await createSlideNote(groupId, documentId, {
+      await onCreateNote({
         page_number: currentPage,
         content: trimmed,
         color,
       });
       setContent("");
-      setNotesState((prev) => {
-        if (prev.key !== requestKey) {
-          return {
-            key: requestKey,
-            items: [created],
-            error: false,
-            notMigrated: false,
-          };
-        }
-        return {
-          ...prev,
-          items: [created, ...prev.items.filter((item) => item.id !== created.id)],
-          error: false,
-        };
-      });
-    } catch (err) {
-      if (isGroupsNotMigratedError(err)) {
-        setNotesState({
-          key: requestKey,
-          items: [],
-          error: false,
-          notMigrated: true,
-        });
-      } else {
-        setActionError(copy.createNoteError);
-      }
+    } catch {
+      setActionError(copy.createNoteError);
     } finally {
       setSubmitting(false);
     }
-  }, [color, content, copy.createNoteError, currentPage, documentId, groupId, notMigrated, requestKey, submitting]);
+  }, [color, content, copy.createNoteError, currentPage, notMigrated, onCreateNote, submitting]);
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -252,18 +167,25 @@ export function GroupSlideNotes({
       setDeletingId(noteId);
       setActionError(null);
       try {
-        await deleteSlideNote(groupId, noteId);
-        setNotesState((prev) => ({
-          ...prev,
-          items: prev.items.filter((item) => item.id !== noteId),
-        }));
+        await onDeleteNote(noteId);
       } catch {
         setActionError(copy.deleteNoteError);
       } finally {
         setDeletingId(null);
       }
     },
-    [copy.deleteNoteError, deletingId, groupId],
+    [copy.deleteNoteError, deletingId, onDeleteNote],
+  );
+
+  const handleActivateNote = useCallback(
+    (note: SlideNote) => {
+      if (onFocusNote) {
+        onFocusNote(note);
+      } else {
+        onSelectPage(note.page_number);
+      }
+    },
+    [onFocusNote, onSelectPage],
   );
 
   const trimmedLength = content.length;
@@ -312,7 +234,10 @@ export function GroupSlideNotes({
         <button
           type="button"
           disabled={refreshing || loading}
-          onClick={() => void handleRefresh()}
+          onClick={() => {
+            setActionError(null);
+            void onRefresh();
+          }}
           title={copy.refresh}
           className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink disabled:opacity-55"
         >
@@ -324,14 +249,25 @@ export function GroupSlideNotes({
         </button>
       </div>
 
-      {/* Group Context Strip */}
+      {/* Personal / Group Context Strip */}
       <div className="flex items-center justify-between gap-2 border-b border-dashed border-line bg-paper-alt/65 px-3.5 py-1.5 text-[11px] text-subtle">
         <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-muted">
-          <Users aria-hidden="true" className="h-3 w-3 shrink-0 text-hl-pink-ink" />
-          <span className="truncate">{copy.viewingInGroup(groupName)}</span>
+          {isGroupMode && groupName ? (
+            <>
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0 text-hl-pink-ink" />
+              <span className="truncate">{copy.viewingInGroup(groupName)}</span>
+            </>
+          ) : (
+            <>
+              <BookMarked aria-hidden="true" className="h-3 w-3 shrink-0 text-hl-mint-ink" />
+              <span className="truncate">{copy.viewingPersonal}</span>
+            </>
+          )}
         </span>
         {!loading && !loadError && !notMigrated && (
-          <span className="shrink-0 font-mono tabular-nums">{copy.notesCount(notes.length)}</span>
+          <span className="shrink-0 font-mono tabular-nums">
+            {copy.notesCount(visibleNotes.length)}
+          </span>
         )}
       </div>
 
@@ -352,17 +288,14 @@ export function GroupSlideNotes({
 
         {/* Composer Form */}
         {!notMigrated && (
-          <form
-            onSubmit={handleFormSubmit}
-            className="paper-card-alt mb-4 p-3"
-          >
+          <form onSubmit={handleFormSubmit} className="paper-card-alt mb-4 p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <label
                 htmlFor="group-slide-note-input"
                 className="flex items-center gap-1.5 text-xs font-semibold text-ink"
               >
                 <StickyNote aria-hidden="true" className="h-3.5 w-3.5 text-hl-yellow-ink" />
-                <span>{copy.composerLabel}</span>
+                <span>{isGroupMode ? copy.composerLabel : copy.composerLabelPersonal}</span>
               </label>
               <span className="rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-yellow-ink">
                 {copy.pageTag(currentPage)}
@@ -376,13 +309,17 @@ export function GroupSlideNotes({
               value={content}
               onChange={(e) => setContent(e.target.value)}
               onKeyDown={handleTextareaKeyDown}
-              placeholder={copy.composerPlaceholder(currentPage)}
+              placeholder={
+                isGroupMode
+                  ? copy.composerPlaceholder(currentPage)
+                  : copy.composerPlaceholderPersonal(currentPage)
+              }
               disabled={submitting}
               className="w-full resize-none rounded-xl border border-line-strong bg-surface px-3 py-2 text-xs leading-relaxed text-ink transition focus:border-accent disabled:opacity-65"
             />
 
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              {/* 3 Pastel Sticky-Note Color Swatches + Counter */}
+              {/* 4 Pastel Sticky-Note Color Swatches + Counter */}
               <div className="flex items-center gap-2">
                 <div
                   role="radiogroup"
@@ -450,39 +387,58 @@ export function GroupSlideNotes({
 
         {/* Loading State */}
         {loading && (
-          <div role="status" className="space-y-2.5" aria-label={copy.loadingNotes}>
+          <div
+            role="status"
+            className="space-y-2.5"
+            aria-label={isGroupMode ? copy.loadingNotes : copy.loadingNotesPersonal}
+          >
             <div className="h-24 rounded-xl bg-inset motion-safe:animate-pulse" />
             <div className="h-20 rounded-xl bg-inset motion-safe:animate-pulse" />
           </div>
         )}
 
         {/* Empty State */}
-        {!loading && !loadError && !notMigrated && notes.length === 0 && (
+        {!loading && !loadError && !notMigrated && visibleNotes.length === 0 && (
           <div className="sticky-note mx-auto mt-3 max-w-xs p-5 text-center">
             <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
             <StickyNote aria-hidden="true" className="mx-auto h-6 w-6 text-hl-yellow-ink" />
             <p className="mt-2 font-display text-lg tracking-wide text-ink">
-              {scope === "page" ? copy.emptyPageTitle(currentPage) : copy.emptyAllTitle}
+              {scope === "page"
+                ? copy.emptyPageTitle(currentPage)
+                : isGroupMode
+                  ? copy.emptyAllTitle
+                  : copy.emptyAllTitlePersonal}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted">
-              {scope === "page" ? copy.emptyPageHint : copy.emptyAllHint}
+              {scope === "page"
+                ? isGroupMode
+                  ? copy.emptyPageHint
+                  : copy.emptyPageHintPersonal
+                : isGroupMode
+                  ? copy.emptyAllHint
+                  : copy.emptyAllHintPersonal}
             </p>
           </div>
         )}
 
         {/* Sticky Notes List */}
-        {!loading && notes.length > 0 && (
+        {!loading && visibleNotes.length > 0 && (
           <ul className="space-y-3">
-            {notes.map((note) => {
+            {visibleNotes.map((note) => {
               const tone = NOTE_TONE[note.color] ?? NOTE_TONE.yellow;
+              const isPersonalNote = note.source === "personal" || note.group_id === null;
               const isAuthor = Boolean(currentUserId && note.author_id === currentUserId);
-              const canDelete = isAuthor || isGroupOwner;
+              const canDelete = isPersonalNote ? isAuthor : isAuthor || Boolean(isGroupOwner);
               const isDeleting = deletingId === note.id;
+              const isFocused = activeNoteId === note.id;
 
               return (
                 <li
                   key={note.id}
-                  className={`relative rounded-[4px_12px_12px_12px] border p-3.5 shadow-[var(--sk-paper-shadow)] transition hover:shadow-[var(--sk-paper-shadow-lift)] ${tone.card}`}
+                  onClick={() => handleActivateNote(note)}
+                  className={`relative cursor-pointer rounded-[4px_12px_12px_12px] border p-3.5 shadow-[var(--sk-paper-shadow)] transition hover:shadow-[var(--sk-paper-shadow-lift)] ${tone.card} ${
+                    isFocused ? "ring-2 ring-accent ring-offset-1 ring-offset-surface" : ""
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -500,10 +456,26 @@ export function GroupSlideNotes({
                           {copy.youBadge}
                         </span>
                       )}
+                      <span
+                        className={`rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          isPersonalNote
+                            ? "border-hl-mint-line bg-hl-mint/85 text-hl-mint-ink"
+                            : "border-hl-pink-line bg-hl-pink/85 text-hl-pink-ink"
+                        }`}
+                      >
+                        {isPersonalNote ? copy.sourcePersonalBadge : copy.sourceGroupBadge}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => onSelectPage(note.page_number)}
-                        title={copy.jumpToPage(note.page_number)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleActivateNote(note);
+                        }}
+                        title={
+                          note.selected_text
+                            ? copy.focusNoteHint
+                            : copy.jumpToPage(note.page_number)
+                        }
                         aria-label={copy.jumpToPage(note.page_number)}
                         className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition hover:brightness-95 ${tone.badge}`}
                       >
@@ -515,7 +487,10 @@ export function GroupSlideNotes({
                       <button
                         type="button"
                         disabled={Boolean(deletingId)}
-                        onClick={() => void handleDeleteNote(note.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteNote(note.id);
+                        }}
                         title={copy.deleteNote}
                         aria-label={copy.deleteNote}
                         className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-danger-soft hover:text-danger disabled:opacity-50"
@@ -531,6 +506,15 @@ export function GroupSlideNotes({
                       </button>
                     )}
                   </div>
+
+                  {note.selected_text && (
+                    <blockquote
+                      aria-label={copy.highlightQuoteLabel}
+                      className="mt-2 line-clamp-3 rounded-r-lg border-l-2 border-ink/35 bg-surface/70 px-2.5 py-1.5 text-[11px] italic leading-relaxed text-muted"
+                    >
+                      “{note.selected_text}”
+                    </blockquote>
+                  )}
 
                   <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink">
                     {note.content}

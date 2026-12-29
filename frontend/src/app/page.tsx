@@ -36,7 +36,7 @@ import { accountCopy } from "@/lib/account-copy";
 import { getApiError, getErrorText, uploadPdf, type ErrorMessage } from "@/lib/api";
 
 type AuthMode = "login" | "signup";
-type PreviewTab = "qa" | "socratic" | "quiz" | "progress";
+type PreviewTab = "qa" | "flashcards" | "quiz" | "progress";
 
 const featureCardMeta = [
   {
@@ -366,8 +366,8 @@ function HomeContent({
   const previewTabs: Array<{ key: PreviewTab; label: string; activeTone: string }> = [
     { key: "qa", label: t.previewTabQa, activeTone: "bg-hl-sky text-hl-sky-ink border-hl-sky-line/80" },
     {
-      key: "socratic",
-      label: t.previewTabSocratic,
+      key: "flashcards",
+      label: t.previewTabFlashcard,
       activeTone: "bg-hl-yellow text-hl-yellow-ink border-hl-yellow-line/80",
     },
     {
@@ -614,13 +614,25 @@ function HomeContent({
                             </div>
                           </div>
                         </div>
+                      ) : previewTab === "flashcards" ? (
+                        <div className="space-y-3">
+                          <span className="inline-flex rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold text-hl-yellow-ink">
+                            {activeSlide.flashcard}
+                          </span>
+                          <p className="text-base font-semibold leading-snug text-ink">
+                            {activeSlide.question}
+                          </p>
+                          <p className="rounded-xl border border-line bg-paper-alt/70 px-3.5 py-2.5 text-sm leading-relaxed text-muted">
+                            {activeSlide.answer}
+                          </p>
+                        </div>
                       ) : (
                         <div className="space-y-2.5">
                           <p className="text-base font-semibold leading-snug text-ink">
                             {activeSlide.question}
                           </p>
                           <p className="text-sm leading-relaxed text-muted">
-                            {previewTab === "qa" ? activeSlide.answer : activeSlide.hint}
+                            {activeSlide.answer}
                           </p>
                         </div>
                       )}

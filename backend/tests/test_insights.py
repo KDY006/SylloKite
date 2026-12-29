@@ -554,3 +554,31 @@ def test_free_tier_tpm_excerpt_caps() -> None:
     assert "[Page 150]" in toc_excerpt
     assert "[Page 1]" in doc_excerpt
     assert "[Page 150]" in doc_excerpt
+
+
+def test_insights_force_rate_limit_and_byok_bypass(insights_env) -> None:
+    client, signed_app, backend, owner, _ = insights_env
+    signed_app.state.settings.rate_limit_insights_per_hour = 1
+    doc = backend.seed_document(user_id=owner.id)
+    doc_id = doc["id"]
+
+    # First uncached call consumes the 1 allowed server-key insight slot
+    assert client.post(f"/api/documents/{doc_id}/toc").status_code == 200
+    # Cached read does NOT trigger rate limit
+    cached = client.post(f"/api/documents/{doc_id}/toc")
+    assert cached.status_code == 200
+    assert cached.json()["cached"] is True
+
+    # Forced regeneration without BYOK hits 429 rate_limited
+    blocked = client.post(f"/api/documents/{doc_id}/toc", json={"force": True})
+    assert blocked.status_code == 429
+    assert blocked.json()["code"] == "rate_limited"
+
+    # Forced regeneration WITH BYOK bypasses rate limit
+    byok = client.post(
+        f"/api/documents/{doc_id}/toc",
+        json={"force": True},
+        headers={"X-Gemini-Api-Key": "user-own-key"},
+    )
+    assert byok.status_code == 200
+    assert byok.json()["cached"] is False

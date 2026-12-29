@@ -363,17 +363,19 @@ export function StudyProgressCharts({ history }: { history: StudyHistory }) {
               </svg>
 
               {activePoint && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-line pt-2.5 text-xs">
-                  <div className="min-w-0 flex-1">
-                    <span className="truncate font-medium text-ink">{activePoint.title}</span>
-                    <span className="ml-2 text-subtle">{shortDate(activePoint.completedAt)}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                <div className="mt-2 flex flex-col gap-1 border-t border-dashed border-line pt-2.5 text-xs">
+                  <p className="truncate font-medium text-ink" title={activePoint.title}>
+                    {activePoint.title}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-subtle">
                     <span className="font-semibold text-accent">{activePoint.pct}%</span>
-                    <span className="text-subtle">
+                    <span>
                       ({activePoint.score}/{activePoint.total})
                     </span>
-                    <span className="text-subtle">· {ui.quizAttempts(quizPoints.length)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{ui.quizAttempts(quizPoints.length)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{shortDate(activePoint.completedAt)}</span>
                   </div>
                 </div>
               )}

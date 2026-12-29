@@ -137,6 +137,7 @@ export function PackClient({ pack }: { pack: StudyPack | null }) {
               <PdfViewer
                 pdfUrl={getDocumentPdfUrl(pack.document_id, pack.id)}
                 activeCitation={activeCitation}
+                onClearCitation={() => setActiveCitation(null)}
                 singlePageOnly={true}
               />
             </div>

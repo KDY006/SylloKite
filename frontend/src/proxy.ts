@@ -10,8 +10,7 @@ export async function proxy(request: NextRequest) {
     path.startsWith("/groups/") ||
     path === "/history" ||
     path === "/settings" ||
-    path.startsWith("/workspace/") ||
-    path.startsWith("/pack/");
+    path.startsWith("/workspace/");
   let response = NextResponse.next({ request });
   let signedIn = false;
 

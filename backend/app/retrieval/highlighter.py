@@ -109,18 +109,88 @@ def _best_matching_block(page: pymupdf.Page, quote: str) -> list[pymupdf.Rect]:
     return []
 
 
+def _locate_in_doc(
+    doc: pymupdf.Document,
+    page_number: int,
+    cleaned_quote: str,
+    citation_id: str,
+) -> dict[str, Any]:
+    if page_number < 1 or page_number > doc.page_count:
+        return {
+            "id": citation_id,
+            "page": max(1, min(page_number, doc.page_count)),
+            "quote": cleaned_quote,
+            "match_level": "page",
+            "rects": [],
+        }
+
+    page = doc[page_number - 1]
+    if cleaned_quote:
+        # Tier 1a: fast native PyMuPDF search
+        rects = list(page.search_for(cleaned_quote))
+
+        # Tier 1b: NFKC + casefold + de-accented sliding word window
+        if not rects:
+            rects = _sliding_word_match(page, cleaned_quote)
+
+        # Tier 1c: fuzzy search for quotes >= 15 chars if supported by PyMuPDF version
+        if not rects and len(cleaned_quote) >= 15 and hasattr(page, "search_for_fuzzy"):
+            try:
+                rects = list(page.search_for_fuzzy(cleaned_quote, max_edits=2))
+            except Exception:
+                rects = []
+
+        if rects:
+            norm = _normalize_rects(rects, page)
+            if norm:
+                return {
+                    "id": citation_id,
+                    "page": page_number,
+                    "quote": cleaned_quote,
+                    "match_level": "exact",
+                    "rects": norm,
+                }
+
+        # Tier 2: closest matching text block
+        block_rects = _best_matching_block(page, cleaned_quote)
+        if block_rects:
+            norm = _normalize_rects(block_rects, page)
+            if norm:
+                return {
+                    "id": citation_id,
+                    "page": page_number,
+                    "quote": cleaned_quote,
+                    "match_level": "block",
+                    "rects": norm,
+                }
+
+    # Tier 3: page-level spotlight
+    return {
+        "id": citation_id,
+        "page": page_number,
+        "quote": cleaned_quote,
+        "match_level": "page",
+        "rects": [],
+    }
+
+
 def locate_citation(
     pdf_path: str | Path,
     page_number: int,
     quote: str,
     citation_id: str = "cit_1",
     has_visual: bool = False,
+    *,
+    pdf_doc: pymupdf.Document | None = None,
 ) -> dict[str, Any]:
     """
     Resolve a citation quote to normalized [0, 1] bounding boxes using 3-tier fallback:
     1) exact (search_for -> NFKC/casefold word sliding window -> optional fuzzy)
     2) block (highest keyword overlap block on the page)
     3) page (spotlight pulse for visual/unmatched slides)
+
+    Pass an already-open `pdf_doc` when locating multiple citations in a loop to avoid
+    repeatedly opening and closing the PDF file on Free Tier containers.
     """
     cleaned_quote = " ".join((quote or "").split())
     if has_visual and not cleaned_quote:
@@ -132,64 +202,11 @@ def locate_citation(
             "rects": [],
         }
 
+    if pdf_doc is not None:
+        return _locate_in_doc(pdf_doc, page_number, cleaned_quote, citation_id)
+
     doc = pymupdf.open(str(pdf_path))
     try:
-        if page_number < 1 or page_number > doc.page_count:
-            return {
-                "id": citation_id,
-                "page": max(1, min(page_number, doc.page_count)),
-                "quote": cleaned_quote,
-                "match_level": "page",
-                "rects": [],
-            }
-
-        page = doc[page_number - 1]
-        if cleaned_quote:
-            # Tier 1a: fast native PyMuPDF search
-            rects = list(page.search_for(cleaned_quote))
-
-            # Tier 1b: NFKC + casefold + de-accented sliding word window
-            if not rects:
-                rects = _sliding_word_match(page, cleaned_quote)
-
-            # Tier 1c: fuzzy search for quotes >= 15 chars if supported by PyMuPDF version
-            if not rects and len(cleaned_quote) >= 15 and hasattr(page, "search_for_fuzzy"):
-                try:
-                    rects = list(page.search_for_fuzzy(cleaned_quote, max_edits=2))
-                except Exception:
-                    rects = []
-
-            if rects:
-                norm = _normalize_rects(rects, page)
-                if norm:
-                    return {
-                        "id": citation_id,
-                        "page": page_number,
-                        "quote": cleaned_quote,
-                        "match_level": "exact",
-                        "rects": norm,
-                    }
-
-            # Tier 2: closest matching text block
-            block_rects = _best_matching_block(page, cleaned_quote)
-            if block_rects:
-                norm = _normalize_rects(block_rects, page)
-                if norm:
-                    return {
-                        "id": citation_id,
-                        "page": page_number,
-                        "quote": cleaned_quote,
-                        "match_level": "block",
-                        "rects": norm,
-                    }
-
-        # Tier 3: page-level spotlight
-        return {
-            "id": citation_id,
-            "page": page_number,
-            "quote": cleaned_quote,
-            "match_level": "page",
-            "rects": [],
-        }
+        return _locate_in_doc(doc, page_number, cleaned_quote, citation_id)
     finally:
         doc.close()

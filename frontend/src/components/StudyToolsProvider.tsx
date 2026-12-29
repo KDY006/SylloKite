@@ -31,6 +31,7 @@ export interface StudyNotification {
 
 export type TimerMode = "focus" | "break";
 export type TimerStatus = "idle" | "running" | "paused";
+export type AlarmSoundId = "chime" | "melody" | "classic";
 
 interface PersistedTimer {
   mode: TimerMode;
@@ -49,17 +50,22 @@ interface DailyFocusRecord {
 interface PersistedStudyToolsState {
   notifications: StudyNotification[];
   soundEnabled: boolean;
+  alarmSound: AlarmSoundId;
   dailyGoalMinutes: number;
   dailyFocus: DailyFocusRecord;
   timer: PersistedTimer;
 }
 
 export const FOCUS_PRESETS = [5, 10, 15, 25, 30, 45] as const;
+export const DAILY_GOAL_PRESETS = [15, 30, 45, 60, 90, 120] as const;
+export const ALARM_SOUND_IDS: readonly AlarmSoundId[] = ["chime", "melody", "classic"];
 export const BREAK_MINUTES = 5;
 
 const STORAGE_KEY = "syllokite_study_tools_v1";
 const MAX_NOTIFICATIONS = 30;
 const AUTO_DISMISS_MS = 5000;
+const ALARM_FULL_DURATION_MS = 15_000;
+const ALARM_PREVIEW_DURATION_MS = 4_800;
 
 function getTodayKey(): string {
   const now = new Date();
@@ -72,6 +78,7 @@ function getTodayKey(): string {
 const SERVER_SNAPSHOT: PersistedStudyToolsState = {
   notifications: [],
   soundEnabled: true,
+  alarmSound: "chime",
   dailyGoalMinutes: 30,
   dailyFocus: {
     date: "1970-01-01",
@@ -110,6 +117,10 @@ function sanitizeState(raw: unknown): PersistedStudyToolsState {
     : [];
 
   const soundEnabled = typeof obj.soundEnabled === "boolean" ? obj.soundEnabled : true;
+  const alarmSound: AlarmSoundId =
+    obj.alarmSound === "chime" || obj.alarmSound === "melody" || obj.alarmSound === "classic"
+      ? obj.alarmSound
+      : "chime";
   const rawGoal = Number(obj.dailyGoalMinutes);
   const dailyGoalMinutes =
     Number.isFinite(rawGoal) && rawGoal >= 5 && rawGoal <= 480 ? Math.round(rawGoal) : 30;
@@ -146,6 +157,7 @@ function sanitizeState(raw: unknown): PersistedStudyToolsState {
   return {
     notifications,
     soundEnabled,
+    alarmSound,
     dailyGoalMinutes,
     dailyFocus,
     timer: {
@@ -217,32 +229,205 @@ function subscribeStore(listener: () => void): () => void {
   };
 }
 
-function playTingSound() {
-  if (typeof window === "undefined") return;
+interface ActiveAlarmHandle {
+  stop: () => void;
+}
+
+function scheduleNote(
+  ctx: AudioContext,
+  destination: AudioNode,
+  opts: {
+    freq: number;
+    startTime: number;
+    duration: number;
+    peakGain: number;
+    type?: OscillatorType;
+    attack?: number;
+    overtoneRatio?: number;
+    overtoneGain?: number;
+    lowpassHz?: number;
+  },
+) {
+  const {
+    freq,
+    startTime,
+    duration,
+    peakGain,
+    type = "sine",
+    attack = 0.018,
+    overtoneRatio,
+    overtoneGain = 0.22,
+    lowpassHz,
+  } = opts;
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, startTime);
+  env.gain.linearRampToValueAtTime(peakGain, startTime + attack);
+  env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+  let target: AudioNode = destination;
+  if (lowpassHz) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(lowpassHz, startTime);
+    filter.connect(destination);
+    target = filter;
+  }
+  env.connect(target);
+
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, startTime);
+  osc.connect(env);
+  osc.start(startTime);
+  osc.stop(startTime + duration + 0.03);
+
+  if (overtoneRatio) {
+    const overtone = ctx.createOscillator();
+    const overtoneEnv = ctx.createGain();
+    overtone.type = "sine";
+    overtone.frequency.setValueAtTime(freq * overtoneRatio, startTime);
+    overtoneEnv.gain.setValueAtTime(0.0001, startTime);
+    overtoneEnv.gain.linearRampToValueAtTime(peakGain * overtoneGain, startTime + attack);
+    overtoneEnv.gain.exponentialRampToValueAtTime(0.0001, startTime + duration * 0.72);
+    overtone.connect(overtoneEnv);
+    overtoneEnv.connect(target);
+    overtone.start(startTime);
+    overtone.stop(startTime + duration + 0.03);
+  }
+}
+
+function scheduleAlarmCycle(
+  ctx: AudioContext,
+  master: GainNode,
+  sound: AlarmSoundId,
+  cycleStart: number,
+): number {
+  if (sound === "chime") {
+    // Gentle Cmaj9 wind-chime arpeggio (~2.5s cycle)
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66];
+    notes.forEach((freq, idx) => {
+      scheduleNote(ctx, master, {
+        freq,
+        startTime: cycleStart + idx * 0.21,
+        duration: 1.45,
+        peakGain: 0.14,
+        type: "sine",
+        attack: 0.025,
+        overtoneRatio: 2,
+        overtoneGain: 0.2,
+      });
+    });
+    return 2.55;
+  }
+
+  if (sound === "melody") {
+    // Warm Lo-fi marimba / electric-piano motif (~2.6s cycle)
+    const sequence: Array<[number, number, number]> = [
+      [349.23, 0.0, 0.55], // F4
+      [440.0, 0.34, 0.55], // A4
+      [523.25, 0.68, 0.6], // C5
+      [659.25, 1.02, 0.75], // E5
+      [587.33, 1.46, 0.55], // D5
+      [523.25, 1.82, 0.85], // C5
+    ];
+    for (const [freq, offset, dur] of sequence) {
+      scheduleNote(ctx, master, {
+        freq,
+        startTime: cycleStart + offset,
+        duration: dur,
+        peakGain: 0.17,
+        type: "triangle",
+        attack: 0.015,
+        overtoneRatio: 2,
+        overtoneGain: 0.15,
+        lowpassHz: 1450,
+      });
+    }
+    return 2.75;
+  }
+
+  // Classic clear double-pulse alarm bell (~1.5s cycle)
+  const pulses = [0.0, 0.22, 0.44];
+  for (const offset of pulses) {
+    scheduleNote(ctx, master, {
+      freq: 880,
+      startTime: cycleStart + offset,
+      duration: 0.16,
+      peakGain: 0.16,
+      type: "triangle",
+      attack: 0.008,
+      overtoneRatio: 1.5,
+      overtoneGain: 0.28,
+      lowpassHz: 2600,
+    });
+  }
+  return 1.45;
+}
+
+function startSynthesizedAlarm(
+  sound: AlarmSoundId,
+  durationMs: number,
+  onEnded: () => void,
+): ActiveAlarmHandle | null {
+  if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
+  if (!AudioCtx) return null;
+
   try {
     const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, now);
-    osc.frequency.exponentialRampToValueAtTime(1318.5, now + 0.08);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.34);
-    window.setTimeout(() => {
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+
+    const master = ctx.createGain();
+    const startAt = ctx.currentTime + 0.04;
+    const totalSec = durationMs / 1000;
+    master.gain.setValueAtTime(0.001, startAt);
+    master.gain.linearRampToValueAtTime(0.95, startAt + 0.08);
+    // Gentle fade-out at the end of the alarm duration
+    const fadeStart = startAt + Math.max(0.2, totalSec - 0.55);
+    master.gain.setValueAtTime(0.95, fadeStart);
+    master.gain.exponentialRampToValueAtTime(0.0001, startAt + totalSec);
+    master.connect(ctx.destination);
+
+    let cursor = startAt;
+    const limit = startAt + totalSec - 0.18;
+    while (cursor < limit) {
+      const cycleLen = scheduleAlarmCycle(ctx, master, sound, cursor);
+      cursor += cycleLen;
+    }
+
+    let stopped = false;
+    const endTimer = window.setTimeout(() => {
+      if (stopped) return;
+      stopped = true;
       void ctx.close().catch(() => {});
-    }, 450);
+      onEnded();
+    }, durationMs + 120);
+
+    return {
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        window.clearTimeout(endTimer);
+        try {
+          const now = ctx.currentTime;
+          master.gain.cancelScheduledValues(now);
+          master.gain.setValueAtTime(Math.max(0.0001, master.gain.value), now);
+          master.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+        } catch {
+          // Ignore gain ramp errors on closing context
+        }
+        window.setTimeout(() => {
+          void ctx.close().catch(() => {});
+        }, 70);
+      },
+    };
   } catch {
-    // Gracefully ignore blocked autoplay
+    return null;
   }
 }
 
@@ -285,13 +470,19 @@ export interface StudyToolsContextValue {
   todayFocusMinutes: number;
   dailyGoalMinutes: number;
   soundEnabled: boolean;
+  alarmSound: AlarmSoundId;
+  isAlarmPlaying: boolean;
+  previewingSound: AlarmSoundId | null;
   selectFocusPreset: (minutes: number) => void;
   startBreak: () => void;
   startOrResume: () => void;
   pauseTimer: () => void;
   resetTimer: () => void;
   setSoundEnabled: (enabled: boolean) => void;
+  setAlarmSound: (sound: AlarmSoundId) => void;
   setDailyGoalMinutes: (minutes: number) => void;
+  previewAlarm: (sound: AlarmSoundId) => void;
+  stopAlarm: () => void;
 
   // Notifications & Toasts
   notifications: StudyNotification[];
@@ -322,8 +513,58 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
 
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [activeToasts, setActiveToasts] = useState<StudyNotification[]>([]);
+  const [isAlarmPlaying, setIsAlarmPlaying] = useState(false);
+  const [previewingSound, setPreviewingSound] = useState<AlarmSoundId | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const alarmHandleRef = useRef<ActiveAlarmHandle | null>(null);
   const requestedPermRef = useRef(false);
+
+  const stopAlarm = useCallback(() => {
+    const handle = alarmHandleRef.current;
+    alarmHandleRef.current = null;
+    if (handle) {
+      handle.stop();
+    }
+    setIsAlarmPlaying(false);
+    setPreviewingSound(null);
+  }, []);
+
+  const triggerAlarm = useCallback(
+    (sound: AlarmSoundId, durationMs: number, isPreview: boolean) => {
+      const existing = alarmHandleRef.current;
+      alarmHandleRef.current = null;
+      if (existing) {
+        existing.stop();
+      }
+      const handle = startSynthesizedAlarm(sound, durationMs, () => {
+        if (alarmHandleRef.current === handle) {
+          alarmHandleRef.current = null;
+          setIsAlarmPlaying(false);
+          setPreviewingSound(null);
+        }
+      });
+      if (handle) {
+        alarmHandleRef.current = handle;
+        setIsAlarmPlaying(true);
+        setPreviewingSound(isPreview ? sound : null);
+      } else {
+        setIsAlarmPlaying(false);
+        setPreviewingSound(null);
+      }
+    },
+    [],
+  );
+
+  const previewAlarm = useCallback(
+    (sound: AlarmSoundId) => {
+      if (previewingSound === sound && isAlarmPlaying) {
+        stopAlarm();
+        return;
+      }
+      triggerAlarm(sound, ALARM_PREVIEW_DURATION_MS, true);
+    },
+    [isAlarmPlaying, previewingSound, stopAlarm, triggerAlarm],
+  );
 
   const dismissToast = useCallback((id: string) => {
     const existing = toastTimersRef.current.get(id);
@@ -436,7 +677,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
     }));
 
     if (soundOn) {
-      playTingSound();
+      triggerAlarm(current.alarmSound, ALARM_FULL_DURATION_MS, false);
     }
 
     const c = copyRef.current;
@@ -472,7 +713,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
       });
       sendBrowserNotification(title, body);
     }
-  }, [addNotification]);
+  }, [addNotification, triggerAlarm]);
 
   // 500ms clock & timestamp-based countdown tick + tab visibility sync
   useEffect(() => {
@@ -499,12 +740,15 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
     };
   }, [completeRunningTimer]);
 
-  // Clean up any pending auto-dismiss timers on unmount
+  // Clean up any pending auto-dismiss timers and active audio on unmount
   useEffect(() => {
     const timers = toastTimersRef.current;
     return () => {
       for (const tId of timers.values()) window.clearTimeout(tId);
       timers.clear();
+      const handle = alarmHandleRef.current;
+      alarmHandleRef.current = null;
+      if (handle) handle.stop();
     };
   }, []);
 
@@ -523,6 +767,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startBreak = useCallback(() => {
+    stopAlarm();
     maybeRequestNotificationPermission();
     const ms = BREAK_MINUTES * 60_000;
     const now = Date.now();
@@ -537,9 +782,10 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
         remainingMs: ms,
       },
     }));
-  }, [maybeRequestNotificationPermission]);
+  }, [maybeRequestNotificationPermission, stopAlarm]);
 
   const startOrResume = useCallback(() => {
+    stopAlarm();
     maybeRequestNotificationPermission();
     const now = Date.now();
     setNowMs(now);
@@ -559,7 +805,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
         },
       };
     });
-  }, [maybeRequestNotificationPermission]);
+  }, [maybeRequestNotificationPermission, stopAlarm]);
 
   const pauseTimer = useCallback(() => {
     const now = Date.now();
@@ -579,6 +825,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetTimer = useCallback(() => {
+    stopAlarm();
     updateStore((prev) => ({
       ...prev,
       timer: {
@@ -588,10 +835,18 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
         remainingMs: prev.timer.durationMinutes * 60_000,
       },
     }));
-  }, []);
+  }, [stopAlarm]);
 
-  const setSoundEnabled = useCallback((enabled: boolean) => {
-    updateStore((prev) => ({ ...prev, soundEnabled: enabled }));
+  const setSoundEnabled = useCallback(
+    (enabled: boolean) => {
+      if (!enabled) stopAlarm();
+      updateStore((prev) => ({ ...prev, soundEnabled: enabled }));
+    },
+    [stopAlarm],
+  );
+
+  const setAlarmSound = useCallback((sound: AlarmSoundId) => {
+    updateStore((prev) => ({ ...prev, alarmSound: sound }));
   }, []);
 
   const setDailyGoalMinutes = useCallback((minutes: number) => {
@@ -626,13 +881,19 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
       todayFocusMinutes: store.dailyFocus.minutes,
       dailyGoalMinutes: store.dailyGoalMinutes,
       soundEnabled: store.soundEnabled,
+      alarmSound: store.alarmSound,
+      isAlarmPlaying,
+      previewingSound,
       selectFocusPreset,
       startBreak,
       startOrResume,
       pauseTimer,
       resetTimer,
       setSoundEnabled,
+      setAlarmSound,
       setDailyGoalMinutes,
+      previewAlarm,
+      stopAlarm,
       notifications: store.notifications,
       unreadCount,
       activeToasts,
@@ -651,13 +912,19 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
       store.dailyFocus.minutes,
       store.dailyGoalMinutes,
       store.soundEnabled,
+      store.alarmSound,
+      isAlarmPlaying,
+      previewingSound,
       selectFocusPreset,
       startBreak,
       startOrResume,
       pauseTimer,
       resetTimer,
       setSoundEnabled,
+      setAlarmSound,
       setDailyGoalMinutes,
+      previewAlarm,
+      stopAlarm,
       store.notifications,
       unreadCount,
       activeToasts,

@@ -1,4 +1,5 @@
 import type {
+  AiQuotaStatus,
   AiTocNode,
   CardProgress,
   ChatMessage,
@@ -10,6 +11,7 @@ import type {
   FolderColor,
   LibraryDocument,
   MindmapNode,
+  NoteRect,
   Profile,
   QuizAttempt,
   SlideNote,
@@ -26,6 +28,13 @@ import type { Locale } from "./preferences";
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const BYOK_STORAGE_KEY = "syllokite_byok_gemini_key";
 const pendingGets = new Map<string, Promise<unknown>>();
+export const AI_USED_EVENT = "syllokite:ai-used";
+
+function notifyAiUsed(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AI_USED_EVENT));
+  }
+}
 
 type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed"
   | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError"
@@ -218,15 +227,16 @@ export async function fetchPrivatePdfUrl(id: string): Promise<{ url: string; exp
 export async function sendChat(
   documentId: string,
   question: string,
-  mode: "direct" | "socratic",
   locale: Locale = "en"
 ): Promise<ChatResponse> {
   const res = await accountFetch("/api/chat", {
     method: "POST",
     headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
-    body: JSON.stringify({ document_id: documentId, question, mode }),
+    body: JSON.stringify({ document_id: documentId, question }),
   }, false);
-  return handleJson(res);
+  const data = await handleJson<ChatResponse>(res);
+  notifyAiUsed();
+  return data;
 }
 
 export async function generateStudyPack(params: {
@@ -240,7 +250,9 @@ export async function generateStudyPack(params: {
     headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
     body: JSON.stringify(params),
   }, false);
-  return handleJson(res);
+  const data = await handleJson<StudyPack>(res);
+  notifyAiUsed();
+  return data;
 }
 
 export async function fetchDocumentInsights(id: string): Promise<DocumentInsights> {
@@ -269,20 +281,42 @@ export async function generateDocumentToc(
     },
     false,
   );
-  return handleJson(res);
+  const data = await handleJson<{ toc: AiTocNode[]; cached: boolean }>(res);
+  notifyAiUsed();
+  return data;
 }
 
 export async function generateDocumentSummary(
   id: string,
-  params: { scope: "document" | "page"; page?: number; force?: boolean },
+  params: {
+    scope: "document" | "page" | "range";
+    page?: number;
+    start_page?: number;
+    end_page?: number;
+    force?: boolean;
+  },
   locale: Locale = "en",
 ): Promise<DocumentSummaryResponse> {
-  const payload: { scope: "document" | "page"; page?: number; force: boolean } = {
+  const payload: {
+    scope: "document" | "page" | "range";
+    page?: number;
+    start_page?: number;
+    end_page?: number;
+    force: boolean;
+  } = {
     scope: params.scope,
     force: Boolean(params.force),
   };
   if (params.scope === "page" && typeof params.page === "number") {
     payload.page = params.page;
+  }
+  if (
+    params.scope === "range" &&
+    typeof params.start_page === "number" &&
+    typeof params.end_page === "number"
+  ) {
+    payload.start_page = params.start_page;
+    payload.end_page = params.end_page;
   }
   const res = await accountFetch(
     `/api/documents/${id}/summary`,
@@ -293,7 +327,9 @@ export async function generateDocumentSummary(
     },
     false,
   );
-  return handleJson(res);
+  const data = await handleJson<DocumentSummaryResponse>(res);
+  notifyAiUsed();
+  return data;
 }
 
 export async function generateDocumentMindmap(
@@ -310,7 +346,21 @@ export async function generateDocumentMindmap(
     },
     false,
   );
-  return handleJson(res);
+  const data = await handleJson<{ mindmap: MindmapNode; cached: boolean }>(res);
+  notifyAiUsed();
+  return data;
+}
+
+export async function fetchAiQuota(): Promise<AiQuotaStatus> {
+  const res = await accountFetch(
+    "/api/ai/quota",
+    {
+      method: "GET",
+      headers: buildHeaders(),
+    },
+    true,
+  );
+  return handleJson<AiQuotaStatus>(res);
 }
 
 export async function fetchStudyPack(id: string): Promise<StudyPack> {
@@ -364,6 +414,8 @@ export const updateCredentials = (values: { email?: string; password?: string })
 export const deleteAccount = () => privateJson<{ deleted: boolean }>("/api/me", { method: "DELETE" });
 
 export const fetchGroups = () => privateJson<StudyGroupSummary[]>("/api/groups");
+export const fetchDocumentGroups = (documentId: string) =>
+  privateJson<StudyGroupSummary[]>(`/api/documents/${documentId}/groups`);
 export const createGroup = (values: {
   name: string;
   subject?: string | null;
@@ -386,15 +438,60 @@ export const leaveOrKickGroupMember = (groupId: string, userId?: string) =>
       : `/api/groups/${groupId}/leave`,
     { method: "DELETE" },
   );
-export const shareDocumentToGroup = (groupId: string, documentId: string) =>
+export const shareDocumentToGroup = (
+  groupId: string,
+  documentId: string,
+  shareOwnerNotes = false,
+) =>
   privateJson<{
     group_id: string;
     document_id: string;
     shared_by: string;
     shared_at: string;
-  }>(`/api/groups/${groupId}/documents`, jsonBody("POST", { document_id: documentId }));
+    share_owner_notes: boolean;
+  }>(
+    `/api/groups/${groupId}/documents`,
+    jsonBody("POST", { document_id: documentId, share_owner_notes: shareOwnerNotes }),
+  );
+export const updateGroupDocumentSettings = (
+  groupId: string,
+  documentId: string,
+  values: { share_owner_notes: boolean },
+) =>
+  privateJson<{
+    group_id: string;
+    document_id: string;
+    share_owner_notes: boolean;
+  }>(`/api/groups/${groupId}/documents/${documentId}`, jsonBody("PATCH", values));
 export const unshareDocumentFromGroup = (groupId: string, documentId: string) =>
   privateJson<{ removed: boolean }>(`/api/groups/${groupId}/documents/${documentId}`, {
+    method: "DELETE",
+  });
+export const fetchDocumentNotes = (
+  documentId: string,
+  options?: { groupId?: string | null; page?: number },
+) => {
+  const params = new URLSearchParams();
+  if (options?.groupId) params.set("group_id", options.groupId);
+  if (typeof options?.page === "number") params.set("page", String(options.page));
+  const query = params.toString();
+  return privateJson<SlideNote[]>(
+    query ? `/api/documents/${documentId}/notes?${query}` : `/api/documents/${documentId}/notes`,
+  );
+};
+export const createDocumentNote = (
+  documentId: string,
+  values: {
+    page_number: number;
+    content: string;
+    color?: SlideNoteColor;
+    group_id?: string | null;
+    selected_text?: string | null;
+    rects_json?: NoteRect[] | null;
+  },
+) => privateJson<SlideNote>(`/api/documents/${documentId}/notes`, jsonBody("POST", values));
+export const deleteDocumentNote = (documentId: string, noteId: string) =>
+  privateJson<{ deleted: boolean }>(`/api/documents/${documentId}/notes/${noteId}`, {
     method: "DELETE",
   });
 export const fetchSlideNotes = (groupId: string, documentId: string, page?: number) =>

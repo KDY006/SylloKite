@@ -277,6 +277,7 @@ export function SubjectLibrary() {
   const [shareGroupsNotMigrated, setShareGroupsNotMigrated] = useState(false);
   const [shareGroupsError, setShareGroupsError] = useState<string | null>(null);
   const [selectedShareGroupId, setSelectedShareGroupId] = useState<string | null>(null);
+  const [shareOwnerNotes, setShareOwnerNotes] = useState(false);
 
   const [busyAction, setBusyAction] = useState<
     | "upload"
@@ -695,6 +696,7 @@ export function SubjectLibrary() {
     setShareGroupsNotMigrated(false);
     setShareGroupsError(null);
     setSelectedShareGroupId(null);
+    setShareOwnerNotes(false);
     setShareGroupsLoading(true);
     setDialog({ kind: "shareToGroup", doc });
 
@@ -724,7 +726,7 @@ export function SubjectLibrary() {
     setBusyAction("shareToGroup");
     setShareGroupsError(null);
     try {
-      await shareDocumentToGroup(selectedShareGroupId, targetDoc.id);
+      await shareDocumentToGroup(selectedShareGroupId, targetDoc.id, shareOwnerNotes);
       setDialog(null);
       addNotification({
         type: "document",
@@ -1910,45 +1912,64 @@ export function SubjectLibrary() {
                 ) : (
                   shareGroups &&
                   shareGroups.length > 0 && (
-                    <div className="mt-4 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-canvas">
-                      {shareGroups.map((group) => {
-                        const selected = selectedShareGroupId === group.id;
-                        return (
-                          <button
-                            key={group.id}
-                            type="button"
-                            onClick={() => setSelectedShareGroupId(group.id)}
-                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition ${
-                              selected
-                                ? "bg-hl-pink/55 text-ink"
-                                : "text-ink hover:bg-inset/70"
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-xs font-semibold text-ink">
-                                {group.name}
-                              </p>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-subtle">
-                                {group.subject && (
-                                  <span className="max-w-[140px] truncate rounded-md bg-inset px-1.5 py-0.5 font-medium text-muted">
-                                    {group.subject}
+                    <>
+                      <div className="mt-4 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-canvas">
+                        {shareGroups.map((group) => {
+                          const selected = selectedShareGroupId === group.id;
+                          return (
+                            <button
+                              key={group.id}
+                              type="button"
+                              onClick={() => setSelectedShareGroupId(group.id)}
+                              className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition ${
+                                selected
+                                  ? "bg-hl-pink/55 text-ink"
+                                  : "text-ink hover:bg-inset/70"
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold text-ink">
+                                  {group.name}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-subtle">
+                                  {group.subject && (
+                                    <span className="max-w-[140px] truncate rounded-md bg-inset px-1.5 py-0.5 font-medium text-muted">
+                                      {group.subject}
+                                    </span>
+                                  )}
+                                  <span className="rounded-md border border-hl-mint-line bg-hl-mint/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-hl-mint-ink">
+                                    {gn.membersRatio(group.member_count, group.max_members)}
                                   </span>
-                                )}
-                                <span className="rounded-md border border-hl-mint-line bg-hl-mint/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-hl-mint-ink">
-                                  {gn.membersRatio(group.member_count, group.max_members)}
-                                </span>
-                                <span className="text-[10px] text-subtle">
-                                  {group.role === "owner" ? gn.roleOwner : gn.roleMember}
-                                </span>
+                                  <span className="text-[10px] text-subtle">
+                                    {group.role === "owner" ? gn.roleOwner : gn.roleMember}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
-                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-hl-pink-ink">
-                              {selected && <HandCheckIcon className="h-4 w-4" />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-hl-pink-ink">
+                                {selected && <HandCheckIcon className="h-4 w-4" />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-hl-yellow-line/80 bg-hl-yellow/35 px-3 py-2.5 transition hover:bg-hl-yellow/50">
+                        <input
+                          type="checkbox"
+                          checked={shareOwnerNotes}
+                          onChange={(e) => setShareOwnerNotes(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+                        />
+                        <span className="min-w-0 text-xs">
+                          <span className="block font-semibold text-ink">
+                            {gn.shareOwnerNotesLabel}
+                          </span>
+                          <span className="mt-0.5 block leading-relaxed text-muted">
+                            {gn.shareOwnerNotesHint}
+                          </span>
+                        </span>
+                      </label>
+                    </>
                   )
                 )}
 

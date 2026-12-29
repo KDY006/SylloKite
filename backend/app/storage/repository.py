@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pymupdf
+
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import ParsedDocument, parse_pdf_bytes
 from app.retrieval.highlighter import locate_citation
@@ -118,25 +120,29 @@ class WalkingSkeletonRepository:
         self.documents[doc.id] = doc
         self.sha256_index[doc.sha256] = doc.id
 
-        cit1 = locate_citation(
-            cached_path,
-            1,
-            "gradient descent updates parameters in the opposite direction of the gradient",
-            citation_id="fc_1",
-        )
-        cit2 = locate_citation(
-            cached_path,
-            2,
-            "learning rate controls the step size taken during each parameter update",
-            citation_id="fc_2",
-        )
-        cit3 = locate_citation(
-            cached_path,
-            3,
-            "",
-            citation_id="fc_3",
-            has_visual=True,
-        )
+        with pymupdf.open(str(cached_path)) as pdf_doc:
+            cit1 = locate_citation(
+                cached_path,
+                1,
+                "gradient descent updates parameters in the opposite direction of the gradient",
+                citation_id="fc_1",
+                pdf_doc=pdf_doc,
+            )
+            cit2 = locate_citation(
+                cached_path,
+                2,
+                "learning rate controls the step size taken during each parameter update",
+                citation_id="fc_2",
+                pdf_doc=pdf_doc,
+            )
+            cit3 = locate_citation(
+                cached_path,
+                3,
+                "",
+                citation_id="fc_3",
+                has_visual=True,
+                pdf_doc=pdf_doc,
+            )
 
         pack = StoredStudyPack(
             id=SAMPLE_PACK_ID,

@@ -117,6 +117,7 @@ const en = {
   timerMinutesProgress: (done: number, goal: number) => `${done} / ${goal} min`,
   timerSoundOn: "Sound on",
   timerSoundOff: "Sound muted",
+  timerStopAlarmAction: "Stop alarm",
   timerStartBreakAction: "Start 5m break",
   timerBackToStudyAction: "Back to study",
   timerFocusDoneTitle: "Focus session complete!",
@@ -141,10 +142,69 @@ const en = {
   notifQuizDoneTitle: "Quiz completed",
   notifQuizDoneBody: (score: number, total: number) => `You scored ${score}/${total}. Progress saved.`,
   studyTimerSettingsHeading: "Study timer & alerts",
-  dailyGoalLabel: "Daily study goal (minutes)",
+  dailyGoalLabel: "Daily study goal",
   dailyGoalHint: "Tracked from completed Pomodoro focus sessions.",
-  pomodoroSoundLabel: "Pomodoro chime sound",
-  pomodoroSoundHint: "Play a soft tone when a focus or break timer ends.",
+  pomodoroSoundLabel: "Pomodoro alarm sound",
+  pomodoroSoundHint: "Plays for ~15 seconds when a focus or break session ends (stop anytime from the toast).",
+  alarmStyleLabel: "Choose alarm melody",
+  alarmPreview: "Preview",
+  alarmStop: "Stop",
+  alarmSounds: {
+    chime: {
+      name: "Gentle chimes",
+      description: "Soft wind-chime chord repeating gently — easy on the ears while studying.",
+    },
+    melody: {
+      name: "Warm melody",
+      description: "Cozy Lo-fi marimba / electric-piano motif that loops softly.",
+    },
+    classic: {
+      name: "Classic alarm",
+      description: "Clear double-pulse bell ring — easy to catch even in another tab.",
+    },
+  },
+  // Gemini API usage transparency card
+  aiUsageTitle: "Where is Gemini AI used?",
+  aiUsageSubtitle: "Know exactly which study actions call Gemini and which ones run 100% locally at zero quota.",
+  aiUsageUsesHeading: "Features that CALL Gemini API",
+  aiUsageUsesItems: [
+    {
+      title: "Document Q&A",
+      detail: "Answers questions grounded in your PDF with clickable [1] / [p. X] citations.",
+    },
+    {
+      title: "Select-to-Ask",
+      detail: "Explains, summarizes, or turns highlighted PDF passages into flashcards.",
+    },
+    {
+      title: "Smart Table of Contents",
+      detail: "Calls AI only once when a PDF has no native bookmarks (cached afterward).",
+    },
+    {
+      title: "Summary & Mindmap",
+      detail: "Generates exam notes and interactive SVG mindmaps (cached so reopening costs 0 requests).",
+    },
+    {
+      title: "Study Pack Generator",
+      detail: "Creates grounded Flashcards and randomized multiple-choice Quizzes.",
+    },
+  ],
+  aiUsageFreeHeading: "Features that NEVER use API Key (100% free & local)",
+  aiUsageFreeSummary:
+    "PDF reading, native bookmarks, Minimap, personal & group highlight notes, Study Groups, Pomodoro timer, and Study Progress.",
+  // AI model quota card
+  aiQuotaHeading: "AI model & daily quota",
+  aiQuotaActiveModel: "Active model",
+  aiQuotaFallbackModel: "Auto-fallback",
+  aiQuotaRpdLabel: "Daily requests (RPD)",
+  aiQuotaRpmLabel: "Requests per minute (RPM)",
+  aiQuotaByokBadge: "BYOK",
+  aiQuotaByokActive: "Using your personal Gemini API key",
+  aiQuotaSharedPool: "Shared Free Tier pool",
+  aiQuotaNote: "Estimated from SylloKite requests; resets daily at midnight Pacific Time.",
+  aiQuotaRefresh: "Refresh",
+  aiQuotaLoading: "Checking AI quota…",
+  aiQuotaUnavailable: "Quota metrics are unavailable while the API is offline.",
 };
 
 const vi: typeof en = {
@@ -266,6 +326,7 @@ const vi: typeof en = {
   timerMinutesProgress: (done: number, goal: number) => `${done} / ${goal} phút`,
   timerSoundOn: "Đang bật âm báo",
   timerSoundOff: "Đang tắt âm báo",
+  timerStopAlarmAction: "Tắt chuông",
   timerStartBreakAction: "Bắt đầu nghỉ 5p",
   timerBackToStudyAction: "Quay lại học",
   timerFocusDoneTitle: "Hoàn thành phiên tập trung!",
@@ -290,10 +351,69 @@ const vi: typeof en = {
   notifQuizDoneTitle: "Hoàn thành trắc nghiệm",
   notifQuizDoneBody: (score: number, total: number) => `Bạn đạt ${score}/${total} câu đúng. Tiến độ đã được lưu.`,
   studyTimerSettingsHeading: "Đồng hồ học tập & âm báo",
-  dailyGoalLabel: "Mục tiêu học tập mỗi ngày (phút)",
+  dailyGoalLabel: "Mục tiêu học tập mỗi ngày",
   dailyGoalHint: "Tự động cộng dồn từ các phiên Pomodoro tập trung đã hoàn thành.",
   pomodoroSoundLabel: "Âm báo hết giờ Pomodoro",
-  pomodoroSoundHint: "Phát tiếng ting nhẹ khi kết thúc phiên học hoặc giờ nghỉ.",
+  pomodoroSoundHint: "Phát âm báo êm tai trong ~15 giây khi hết giờ học/nghỉ (có thể tắt ngay trên thông báo).",
+  alarmStyleLabel: "Chọn giai điệu báo thức",
+  alarmPreview: "Nghe thử",
+  alarmStop: "Dừng",
+  alarmSounds: {
+    chime: {
+      name: "Chuông gió dịu",
+      description: "Hợp âm chuông ngân nhẹ lặp theo nhịp đều, dịu tai khi học bài.",
+    },
+    melody: {
+      name: "Giai điệu ấm",
+      description: "Chuỗi nốt piano/marimba nhẹ nhàng kiểu Lo-fi lặp lại.",
+    },
+    classic: {
+      name: "Báo thức cổ điển",
+      description: "Tiếng chuông báo thức nhịp đôi rõ ràng, dễ nghe khi đang chuyển tab khác.",
+    },
+  },
+  // Gemini API usage transparency card
+  aiUsageTitle: "API Key của bạn được dùng ở đâu?",
+  aiUsageSubtitle: "Minh bạch các tính năng có gọi Gemini API và các tính năng chạy hoàn toàn cục bộ không tốn hạn mức.",
+  aiUsageUsesHeading: "Các tính năng CÓ gọi Gemini API",
+  aiUsageUsesItems: [
+    {
+      title: "Hỏi đáp theo tài liệu (Q&A)",
+      detail: "Trả lời câu hỏi theo ngữ cảnh PDF kèm trích dẫn bấm được [1] / [tr. X].",
+    },
+    {
+      title: "Bôi đen để hỏi nhanh (Select-to-Ask)",
+      detail: "Giải thích, tóm tắt hoặc tạo thẻ nhớ từ đoạn chữ bôi đen trên PDF.",
+    },
+    {
+      title: "Mục lục thông minh (Smart TOC)",
+      detail: "Chỉ gọi AI 1 lần khi file PDF không có sẵn bookmark gốc (sau đó lưu cache).",
+    },
+    {
+      title: "Tóm tắt tài liệu & Sơ đồ tư duy (Summary & Mindmap)",
+      detail: "Tạo ghi chú ôn thi và sơ đồ tư duy SVG (lưu cache để mở lại không tốn thêm lượt).",
+    },
+    {
+      title: "Tạo Bộ ôn tập (Study Pack)",
+      detail: "Sinh thẻ ghi nhớ (Flashcards) và câu hỏi trắc nghiệm (Quiz).",
+    },
+  ],
+  aiUsageFreeHeading: "Các tính năng KHÔNG tốn API Key (miễn phí 100% cục bộ)",
+  aiUsageFreeSummary:
+    "Đọc PDF, Mục lục gốc, Minimap, Ghi chú highlight cá nhân & nhóm, Nhóm học, Pomodoro và Tiến độ học tập.",
+  // AI model quota card
+  aiQuotaHeading: "Mô hình AI & hạn mức trong ngày",
+  aiQuotaActiveModel: "Mô hình chính",
+  aiQuotaFallbackModel: "Tự động dự phòng",
+  aiQuotaRpdLabel: "Lượt gọi trong ngày (RPD)",
+  aiQuotaRpmLabel: "Lượt gọi mỗi phút (RPM)",
+  aiQuotaByokBadge: "BYOK",
+  aiQuotaByokActive: "Đang dùng khóa Gemini API cá nhân",
+  aiQuotaSharedPool: "Hạn mức gói miễn phí dùng chung",
+  aiQuotaNote: "Số liệu ước tính theo lượt gọi từ SylloKite, reset mỗi ngày theo giờ Thái Bình Dương.",
+  aiQuotaRefresh: "Làm mới",
+  aiQuotaLoading: "Đang kiểm tra hạn mức AI…",
+  aiQuotaUnavailable: "Không thể tải số liệu hạn mức khi API không phản hồi.",
 };
 
 export const accountCopy = { en, vi };

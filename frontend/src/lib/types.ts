@@ -67,16 +67,18 @@ export interface StudyPack {
 
 export interface ChatResponse {
   answer: string;
-  mode: "direct" | "socratic";
   citations: Citation[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
 }
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  mode?: "direct" | "socratic";
   citations?: Citation[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
 }
 
 export interface Profile {
@@ -163,8 +165,10 @@ export interface DocumentInsights {
 
 export interface DocumentSummaryResponse {
   summary_md: string;
-  scope: "document" | "page";
+  scope: "document" | "page" | "range";
   page: number | null;
+  start_page?: number | null;
+  end_page?: number | null;
   cached: boolean;
 }
 
@@ -178,7 +182,15 @@ export interface SelectToAskPayload {
 
 export type GroupRole = "owner" | "member";
 
-export type SlideNoteColor = "yellow" | "mint" | "sky";
+export type NoteSwatchColor = "yellow" | "mint" | "blue" | "pink";
+export type SlideNoteColor = NoteSwatchColor | "sky";
+
+export interface NoteRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface StudyGroupSummary {
   id: string;
@@ -204,10 +216,12 @@ export interface StudyGroupDocument {
   document_id: string;
   title: string;
   page_count: number;
+  owner_id?: string;
   shared_by: string;
   shared_by_name: string;
   shared_at: string;
   study_pack_count: number;
+  share_owner_notes: boolean;
 }
 
 export interface StudyGroupDetail {
@@ -225,12 +239,25 @@ export interface StudyGroupDetail {
 
 export interface SlideNote {
   id: string;
-  group_id: string;
+  group_id: string | null;
   document_id: string;
   page_number: number;
   author_id: string;
   author_name: string;
   content: string;
   color: SlideNoteColor;
+  selected_text: string | null;
+  rects_json: NoteRect[] | null;
+  source: "personal" | "group";
   created_at: string;
+}
+
+export interface AiQuotaStatus {
+  model: string;
+  fallback_model: string;
+  rpd_used: number;
+  rpd_limit: number;
+  rpm_used: number;
+  rpm_limit: number;
+  is_byok: boolean;
 }

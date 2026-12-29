@@ -49,7 +49,7 @@ class InMemoryCloud:
     def get_pdf_path(self, doc):
         return self.account(doc.user_id).get_pdf_path(doc.id)
 
-    def record_turn(self, user_id, doc, mode, question, answer, citations):
+    def record_turn(self, user_id, doc, question, answer, citations):
         self.turns.append((user_id, doc.id, citations))
 
     def find_pack(self, user_id, doc_id, start, end, locale):
@@ -97,6 +97,7 @@ def signed_client(monkeypatch, tmp_path):
     signed_app = api.create_app(Settings(
         supabase_url="https://example.test", supabase_service_role_key="test",
         pdf_ticket_secret="a-test-secret-that-is-more-than-32-characters",
+        gemini_api_key="",
     ))
     signed_app.dependency_overrides[optional_account] = lambda: owner
     signed_app.dependency_overrides[cloud_for] = lambda: repo
@@ -194,12 +195,11 @@ def test_upload_deduplication_and_validation(signed_client) -> None:
         json={
             "document_id": doc_id,
             "question": "What prevents divergence?",
-            "mode": "socratic",
         },
     )
     assert chat_resp.status_code == 200
     data = chat_resp.json()
-    assert data["mode"] == "socratic"
+    assert "mode" not in data
     assert len(data["citations"]) == 1
     assert data["citations"][0]["match_level"] in {"exact", "block"}
 

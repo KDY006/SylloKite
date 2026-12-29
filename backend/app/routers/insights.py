@@ -8,7 +8,12 @@ from pydantic import BaseModel
 
 from app.core.auth import CurrentAccount
 from app.core.config import Settings
-from app.services.insights import generate_mindmap, generate_summary, generate_toc
+from app.core.rate_limit import enforce_ai_rate_limit, has_byok_key, record_ai_quota_usage
+from app.services.insights import (
+    generate_mindmap_with_status,
+    generate_summary_with_status,
+    generate_toc_with_status,
+)
 from app.storage.cloud import ApiProblem, CloudRepository, cloud_for
 from app.storage.repository import StoredDocument
 from app.study_tools.localization import study_language
@@ -21,8 +26,10 @@ class InsightsGenerateRequest(BaseModel):
 
 
 class SummaryGenerateRequest(BaseModel):
-    scope: Literal["document", "page"] = "document"
+    scope: Literal["document", "page", "range"] = "document"
     page: int | None = None
+    start_page: int | None = None
+    end_page: int | None = None
     force: bool = False
 
 
@@ -108,17 +115,31 @@ def create_document_toc(
         row, _ = repo.get_document_insights(doc.id)
         cached_toc = row.get("toc_json") if row else None
         if isinstance(cached_toc, list) and len(cached_toc) > 0:
-            return {"toc": cached_toc, "cached": True}
+            return {"toc": cached_toc, "cached": True, "ai_fallback": False}
 
+    enforce_ai_rate_limit(
+        request,
+        action="insights",
+        account_id=account.id,
+        repo=repo,
+    )
     settings: Settings = request.app.state.settings
     locale = study_language(accept_language).locale
     api_key = _resolve_api_key(request, x_gemini_api_key)
-    toc = generate_toc(doc, locale=locale, api_key=api_key, model=settings.gemini_model_fast)
+    on_api_call = None if has_byok_key(request) else (lambda: record_ai_quota_usage(request, repo=repo))
+    toc, ai_fallback = generate_toc_with_status(
+        doc,
+        locale=locale,
+        api_key=api_key,
+        model=settings.gemini_model_fast,
+        fallback_model=settings.gemini_model_fallback,
+        on_api_call=on_api_call,
+    )
 
     if repo is not None:
         repo.upsert_document_insights(doc.id, doc.user_id or account.id, {"toc_json": toc})
 
-    return {"toc": toc, "cached": False}
+    return {"toc": toc, "cached": False, "ai_fallback": ai_fallback}
 
 
 @router.post("/documents/{document_id}/summary")
@@ -136,6 +157,53 @@ def create_document_summary(
     locale = study_language(accept_language).locale
     api_key = _resolve_api_key(request, x_gemini_api_key)
 
+    if req.scope == "range":
+        s_page = req.start_page
+        e_page = req.end_page
+        if (
+            s_page is None
+            or e_page is None
+            or not (1 <= s_page <= doc.page_count)
+            or not (1 <= e_page <= doc.page_count)
+            or s_page > e_page
+        ):
+            raise ApiProblem(
+                400,
+                f"Page range must be within 1 and {doc.page_count} with start_page <= end_page.",
+                "invalid_page_range",
+            )
+        range_repo = None if doc.is_sample else _repo_for(request)
+        enforce_ai_rate_limit(
+            request,
+            action="insights",
+            account_id=account.id,
+            repo=range_repo,
+        )
+        range_on_api_call = (
+            None if has_byok_key(request) else (lambda: record_ai_quota_usage(request, repo=range_repo))
+        )
+        summary_md, ai_fallback = generate_summary_with_status(
+            doc,
+            locale=locale,
+            scope="range",
+            page=None,
+            start_page=s_page,
+            end_page=e_page,
+            api_key=api_key,
+            model=settings.gemini_model_fast,
+            fallback_model=settings.gemini_model_fallback,
+            on_api_call=range_on_api_call,
+        )
+        return {
+            "summary_md": summary_md,
+            "scope": "range",
+            "page": None,
+            "start_page": s_page,
+            "end_page": e_page,
+            "cached": False,
+            "ai_fallback": ai_fallback,
+        }
+
     if req.scope == "page":
         if req.page is None or not (1 <= req.page <= doc.page_count):
             raise ApiProblem(
@@ -143,19 +211,32 @@ def create_document_summary(
                 f"Page must be between 1 and {doc.page_count}.",
                 "invalid_page",
             )
-        summary_md = generate_summary(
+        page_repo = None if doc.is_sample else _repo_for(request)
+        enforce_ai_rate_limit(
+            request,
+            action="insights",
+            account_id=account.id,
+            repo=page_repo,
+        )
+        page_on_api_call = (
+            None if has_byok_key(request) else (lambda: record_ai_quota_usage(request, repo=page_repo))
+        )
+        summary_md, ai_fallback = generate_summary_with_status(
             doc,
             locale=locale,
             scope="page",
             page=req.page,
             api_key=api_key,
             model=settings.gemini_model_fast,
+            fallback_model=settings.gemini_model_fallback,
+            on_api_call=page_on_api_call,
         )
         return {
             "summary_md": summary_md,
             "scope": "page",
             "page": req.page,
             "cached": False,
+            "ai_fallback": ai_fallback,
         }
 
     repo = None if doc.is_sample else _repo_for(request)
@@ -168,15 +249,25 @@ def create_document_summary(
                 "scope": "document",
                 "page": None,
                 "cached": True,
+                "ai_fallback": False,
             }
 
-    summary_md = generate_summary(
+    enforce_ai_rate_limit(
+        request,
+        action="insights",
+        account_id=account.id,
+        repo=repo,
+    )
+    doc_on_api_call = None if has_byok_key(request) else (lambda: record_ai_quota_usage(request, repo=repo))
+    summary_md, ai_fallback = generate_summary_with_status(
         doc,
         locale=locale,
         scope="document",
         page=None,
         api_key=api_key,
         model=settings.gemini_model_fast,
+        fallback_model=settings.gemini_model_fallback,
+        on_api_call=doc_on_api_call,
     )
     if repo is not None:
         repo.upsert_document_insights(doc.id, doc.user_id or account.id, {"summary_md": summary_md})
@@ -186,6 +277,7 @@ def create_document_summary(
         "scope": "document",
         "page": None,
         "cached": False,
+        "ai_fallback": ai_fallback,
     }
 
 
@@ -206,14 +298,28 @@ def create_document_mindmap(
         row, _ = repo.get_document_insights(doc.id)
         cached_mindmap = row.get("mindmap_json") if row else None
         if isinstance(cached_mindmap, dict) and cached_mindmap.get("label"):
-            return {"mindmap": cached_mindmap, "cached": True}
+            return {"mindmap": cached_mindmap, "cached": True, "ai_fallback": False}
 
+    enforce_ai_rate_limit(
+        request,
+        action="insights",
+        account_id=account.id,
+        repo=repo,
+    )
     settings: Settings = request.app.state.settings
     locale = study_language(accept_language).locale
     api_key = _resolve_api_key(request, x_gemini_api_key)
-    mindmap = generate_mindmap(doc, locale=locale, api_key=api_key, model=settings.gemini_model_fast)
+    on_api_call = None if has_byok_key(request) else (lambda: record_ai_quota_usage(request, repo=repo))
+    mindmap, ai_fallback = generate_mindmap_with_status(
+        doc,
+        locale=locale,
+        api_key=api_key,
+        model=settings.gemini_model_fast,
+        fallback_model=settings.gemini_model_fallback,
+        on_api_call=on_api_call,
+    )
 
     if repo is not None:
         repo.upsert_document_insights(doc.id, doc.user_id or account.id, {"mindmap_json": mindmap})
 
-    return {"mindmap": mindmap, "cached": False}
+    return {"mindmap": mindmap, "cached": False, "ai_fallback": ai_fallback}

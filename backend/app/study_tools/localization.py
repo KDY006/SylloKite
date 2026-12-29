@@ -15,8 +15,7 @@ class StudyLanguage:
     not_covered: str
     explanation: str
     no_match: str
-    direct_reply: str
-    socratic_reply: str
+    fallback_reply: str
 
 
 ENGLISH = StudyLanguage(
@@ -31,11 +30,7 @@ ENGLISH = StudyLanguage(
     not_covered="Not covered in this range",
     explanation="This passage appears on page {page}.",
     no_match="No matching passage was found in {title}. Try using a term that appears in the PDF.",
-    direct_reply="From {title} {citation}: {excerpt}",
-    socratic_reply=(
-        "Consider this excerpt {citation}: “{quote}”\n\n"
-        "Which idea in the excerpt is most relevant to your question? How would you explain the connection?"
-    ),
+    fallback_reply="From {title} {citation}: {excerpt}",
 )
 
 VIETNAMESE = StudyLanguage(
@@ -50,11 +45,7 @@ VIETNAMESE = StudyLanguage(
     not_covered="Không có trong phạm vi đã chọn",
     explanation="Đoạn trích này nằm ở trang {page}.",
     no_match="Không tìm thấy đoạn phù hợp trong {title}. Hãy thử dùng một thuật ngữ có trong PDF.",
-    direct_reply="Trích từ {title} {citation}: {excerpt}",
-    socratic_reply=(
-        "Hãy đọc đoạn trích {citation}: “{quote}”\n\n"
-        "Ý nào trong đoạn trích liên quan nhất đến câu hỏi của bạn? Bạn sẽ giải thích mối liên hệ đó thế nào?"
-    ),
+    fallback_reply="Trích từ {title} {citation}: {excerpt}",
 )
 
 VIETNAMESE_SAMPLE_QUERIES = {

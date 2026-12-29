@@ -1,14 +1,22 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Check,
+  CheckCircle2,
+  Cpu,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
+  Music,
+  Play,
+  RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Square,
   Timer,
   User,
   Volume2,
@@ -23,17 +31,24 @@ import {
 import { AppShell } from "./AppShell";
 import { WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
-import { useStudyTools } from "./StudyToolsProvider";
+import {
+  ALARM_SOUND_IDS,
+  DAILY_GOAL_PRESETS,
+  useStudyTools,
+} from "./StudyToolsProvider";
 import { TopPreferencesBar } from "./TopPreferencesBar";
 import { accountCopy } from "@/lib/account-copy";
 import {
   deleteAccount,
+  fetchAiQuota,
   getByokKey,
   setByokKey,
   updateCredentials,
   updateProfile,
 } from "@/lib/api";
+import { formatAiModelName } from "@/lib/messages";
 import { browserAuth, clearSessionOnlyMarkers } from "@/lib/supabase/browser";
+import type { AiQuotaStatus } from "@/lib/types";
 
 type SettingsTab = "profile" | "preferences" | "security" | "account";
 
@@ -53,6 +68,10 @@ export function SettingsScreen() {
     setDailyGoalMinutes,
     soundEnabled,
     setSoundEnabled,
+    alarmSound,
+    setAlarmSound,
+    previewingSound,
+    previewAlarm,
   } = useStudyTools();
   const copy = accountCopy[locale];
 
@@ -75,6 +94,48 @@ export function SettingsScreen() {
   const [byokSaved, setByokSaved] = useState(() => Boolean(getByokKey()));
   const [byokFlash, setByokFlash] = useState(false);
   const [showByok, setShowByok] = useState(false);
+
+  // AI Quota card state
+  const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
+  const [quotaError, setQuotaError] = useState(false);
+  const [quotaLoaded, setQuotaLoaded] = useState(false);
+  const [quotaRefreshing, setQuotaRefreshing] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== "preferences") return;
+    let active = true;
+    fetchAiQuota()
+      .then((data) => {
+        if (!active) return;
+        setQuota(data);
+        setQuotaError(false);
+        setQuotaLoaded(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setQuotaError(true);
+        setQuotaLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  const handleRefreshQuota = useCallback(async () => {
+    if (quotaRefreshing) return;
+    setQuotaRefreshing(true);
+    try {
+      const data = await fetchAiQuota();
+      setQuota(data);
+      setQuotaError(false);
+      setQuotaLoaded(true);
+    } catch {
+      setQuotaError(true);
+      setQuotaLoaded(true);
+    } finally {
+      setQuotaRefreshing(false);
+    }
+  }, [quotaRefreshing]);
 
   // Credentials state
   const [newEmail, setNewEmail] = useState("");
@@ -123,12 +184,14 @@ export function SettingsScreen() {
     setByokSaved(active);
     setByokFlash(true);
     window.setTimeout(() => setByokFlash(false), 1600);
+    void handleRefreshQuota();
   };
 
   const handleClearByok = () => {
     setByokInput("");
     setByokKey("");
     setByokSaved(false);
+    void handleRefreshQuota();
   };
 
   const handleUpdateEmail = async (e: React.FormEvent) => {
@@ -393,7 +456,7 @@ export function SettingsScreen() {
                 </div>
 
                 {/* Study Timer & Pomodoro Alerts */}
-                <div className="max-w-md space-y-4 border-t border-dashed border-line pt-6">
+                <div className="max-w-lg space-y-4 border-t border-dashed border-line pt-6">
                   <div className="flex items-center gap-2">
                     <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-hl-yellow text-hl-yellow-ink">
                       <Timer aria-hidden="true" className="h-3.5 w-3.5" />
@@ -404,24 +467,25 @@ export function SettingsScreen() {
                   </div>
 
                   <div>
-                    <label
-                      htmlFor="settings-daily-goal"
-                      className="block text-xs font-medium text-muted"
-                    >
-                      {copy.dailyGoalLabel}
-                    </label>
+                    <p className="text-xs font-medium text-muted">{copy.dailyGoalLabel}</p>
                     <p className="mt-0.5 text-xs text-subtle">{copy.dailyGoalHint}</p>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      {[15, 30, 45, 60, 90].map((goal) => {
+                    <div
+                      role="radiogroup"
+                      aria-label={copy.dailyGoalLabel}
+                      className="mt-2.5 flex flex-wrap items-center gap-2"
+                    >
+                      {DAILY_GOAL_PRESETS.map((goal) => {
                         const active = dailyGoalMinutes === goal;
                         return (
                           <button
                             key={goal}
                             type="button"
+                            role="radio"
+                            aria-checked={active}
                             onClick={() => setDailyGoalMinutes(goal)}
-                            className={`min-h-8 rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums transition ${
+                            className={`min-h-9 min-w-[3.25rem] rounded-xl border px-3 py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
                               active
-                                ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                                ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink shadow-2xs"
                                 : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink"
                             }`}
                           >
@@ -429,48 +493,259 @@ export function SettingsScreen() {
                           </button>
                         );
                       })}
-                      <input
-                        id="settings-daily-goal"
-                        type="number"
-                        min={5}
-                        max={480}
-                        step={5}
-                        value={dailyGoalMinutes}
-                        onChange={(e) => {
-                          const parsed = Number(e.target.value);
-                          if (Number.isFinite(parsed) && parsed >= 5) {
-                            setDailyGoalMinutes(parsed);
-                          }
-                        }}
-                        className="w-20 rounded-lg border border-line-strong bg-canvas px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-ink focus:border-accent"
-                      />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 rounded-xl border border-line bg-paper-alt/70 px-3.5 py-3">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-ink">{copy.pomodoroSoundLabel}</p>
-                      <p className="mt-0.5 text-xs text-subtle">{copy.pomodoroSoundHint}</p>
+                  <div className="space-y-3 rounded-2xl border border-line bg-paper-alt/70 p-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-ink">{copy.pomodoroSoundLabel}</p>
+                        <p className="mt-0.5 text-xs text-subtle">{copy.pomodoroSoundHint}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={soundEnabled}
+                        aria-label={copy.pomodoroSoundLabel}
+                        onClick={() => setSoundEnabled(!soundEnabled)}
+                        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
+                          soundEnabled
+                            ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
+                            : "border-line-strong bg-surface text-muted hover:text-ink"
+                        }`}
+                      >
+                        {soundEnabled ? (
+                          <Volume2 aria-hidden="true" className="h-3.5 w-3.5" />
+                        ) : (
+                          <VolumeX aria-hidden="true" className="h-3.5 w-3.5" />
+                        )}
+                        <span>{soundEnabled ? copy.timerSoundOn : copy.timerSoundOff}</span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={soundEnabled}
-                      aria-label={copy.pomodoroSoundLabel}
-                      onClick={() => setSoundEnabled(!soundEnabled)}
-                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition ${
-                        soundEnabled
-                          ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
-                          : "border-line-strong bg-surface text-muted hover:text-ink"
-                      }`}
-                    >
-                      {soundEnabled ? (
-                        <Volume2 aria-hidden="true" className="h-3.5 w-3.5" />
-                      ) : (
-                        <VolumeX aria-hidden="true" className="h-3.5 w-3.5" />
-                      )}
-                      <span>{soundEnabled ? copy.timerSoundOn : copy.timerSoundOff}</span>
-                    </button>
+
+                    <div className="border-t border-dashed border-line pt-3">
+                      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-subtle">
+                        <Music aria-hidden="true" className="h-3.5 w-3.5" />
+                        <span>{copy.alarmStyleLabel}</span>
+                      </p>
+                      <div
+                        role="radiogroup"
+                        aria-label={copy.alarmStyleLabel}
+                        className="space-y-2"
+                      >
+                        {ALARM_SOUND_IDS.map((soundId) => {
+                          const meta = copy.alarmSounds[soundId];
+                          const selected = alarmSound === soundId;
+                          const isPreviewing = previewingSound === soundId;
+
+                          return (
+                            <div
+                              key={soundId}
+                              className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${
+                                selected
+                                  ? "border-hl-yellow-line bg-hl-yellow/30 shadow-2xs"
+                                  : "border-line bg-surface hover:border-line-strong"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => setAlarmSound(soundId)}
+                                className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
+                                    selected
+                                      ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                                      : "border-line-strong bg-canvas"
+                                  }`}
+                                >
+                                  {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                                </span>
+                                <span className="min-w-0">
+                                  <span className="block text-xs font-semibold text-ink">
+                                    {meta.name}
+                                  </span>
+                                  <span className="mt-0.5 block text-[11px] leading-relaxed text-subtle">
+                                    {meta.description}
+                                  </span>
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => previewAlarm(soundId)}
+                                aria-label={`${isPreviewing ? copy.alarmStop : copy.alarmPreview}: ${meta.name}`}
+                                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                                  isPreviewing
+                                    ? "border-hl-pink-line bg-hl-pink text-hl-pink-ink"
+                                    : "border-line-strong bg-paper-alt text-ink hover:bg-hl-sky/50"
+                                }`}
+                              >
+                                {isPreviewing ? (
+                                  <Square aria-hidden="true" className="h-3 w-3 fill-current" />
+                                ) : (
+                                  <Play aria-hidden="true" className="h-3 w-3 fill-current" />
+                                )}
+                                <span>{isPreviewing ? copy.alarmStop : copy.alarmPreview}</span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* AI Model & Daily Quota Card */}
+                <div className="max-w-lg border-t border-dashed border-line pt-6">
+                  <div className="rounded-2xl border border-line bg-paper-alt/75 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-hl-sky text-hl-sky-ink">
+                          <Cpu aria-hidden="true" className="h-3.5 w-3.5" />
+                        </span>
+                        <h3 className="font-display text-xl tracking-wide text-ink">
+                          {copy.aiQuotaHeading}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {quota && (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              quota.is_byok
+                                ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
+                                : "border-hl-sky-line bg-hl-sky text-hl-sky-ink"
+                            }`}
+                          >
+                            {quota.is_byok ? copy.aiQuotaByokBadge : copy.aiQuotaSharedPool}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={quotaRefreshing}
+                          onClick={() => void handleRefreshQuota()}
+                          title={copy.aiQuotaRefresh}
+                          aria-label={copy.aiQuotaRefresh}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:bg-inset hover:text-ink disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            aria-hidden="true"
+                            className={`h-3.5 w-3.5 ${quotaRefreshing ? "motion-safe:animate-spin" : ""}`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {!quotaLoaded ? (
+                      <p role="status" className="mt-3 text-xs text-subtle">
+                        {copy.aiQuotaLoading}
+                      </p>
+                    ) : quotaError || !quota ? (
+                      <p className="mt-3 text-xs text-muted">{copy.aiQuotaUnavailable}</p>
+                    ) : (
+                      (() => {
+                        const rpdRatio =
+                          quota.rpd_limit > 0 ? quota.rpd_used / quota.rpd_limit : 0;
+                        const rpdPct = Math.min(100, Math.max(0, Math.round(rpdRatio * 100)));
+                        const rpdBarColor =
+                          rpdRatio > 0.9
+                            ? "bg-danger"
+                            : rpdRatio >= 0.7
+                              ? "bg-warning"
+                              : "bg-success";
+                        const rpmRatio =
+                          quota.rpm_limit > 0 ? quota.rpm_used / quota.rpm_limit : 0;
+                        const rpmPct = Math.min(100, Math.max(0, Math.round(rpmRatio * 100)));
+
+                        return (
+                          <div className="mt-3.5 space-y-3">
+                            <div className="grid gap-2.5 sm:grid-cols-2">
+                              <div className="rounded-xl border border-line bg-surface px-3 py-2">
+                                <p className="text-[11px] font-medium text-subtle">
+                                  {copy.aiQuotaActiveModel}
+                                </p>
+                                <p className="mt-0.5 text-xs font-semibold text-ink">
+                                  {formatAiModelName(quota.model)}
+                                </p>
+                                <p className="mt-0.5 truncate font-mono text-[10px] text-subtle">
+                                  {quota.model}
+                                </p>
+                              </div>
+
+                              <div className="rounded-xl border border-line bg-surface px-3 py-2">
+                                <p className="text-[11px] font-medium text-subtle">
+                                  {copy.aiQuotaFallbackModel}
+                                </p>
+                                <p className="mt-0.5 text-xs font-semibold text-ink">
+                                  {formatAiModelName(quota.fallback_model)}
+                                </p>
+                                <p className="mt-0.5 truncate font-mono text-[10px] text-subtle">
+                                  {quota.fallback_model}
+                                </p>
+                              </div>
+                            </div>
+
+                            {quota.is_byok ? (
+                              <p className="rounded-xl border border-hl-mint-line bg-hl-mint/60 px-3 py-2 text-xs font-medium text-hl-mint-ink">
+                                {copy.aiQuotaByokActive}
+                              </p>
+                            ) : (
+                              <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-medium text-muted">
+                                      {copy.aiQuotaRpdLabel}
+                                    </span>
+                                    <span
+                                      className={`font-mono font-semibold tabular-nums ${
+                                        rpdRatio > 0.9
+                                          ? "text-danger"
+                                          : rpdRatio >= 0.7
+                                            ? "text-warning"
+                                            : "text-ink"
+                                      }`}
+                                    >
+                                      {quota.rpd_used} / {quota.rpd_limit}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-inset">
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-300 ${rpdBarColor}`}
+                                      style={{ width: `${rpdPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-medium text-muted">
+                                      {copy.aiQuotaRpmLabel}
+                                    </span>
+                                    <span className="font-mono font-semibold tabular-nums text-ink">
+                                      {quota.rpm_used} / {quota.rpm_limit}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-inset">
+                                    <div
+                                      className="h-full rounded-full bg-accent transition-all duration-300"
+                                      style={{ width: `${rpmPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            <p className="text-[11px] leading-relaxed text-subtle">
+                              {copy.aiQuotaNote}
+                            </p>
+                          </div>
+                        );
+                      })()
+                    )}
                   </div>
                 </div>
 
@@ -534,6 +809,54 @@ export function SettingsScreen() {
                     </button>
                   </div>
                 </form>
+
+                {/* Gemini API Usage Transparency Card */}
+                <div className="max-w-lg rounded-2xl border border-line bg-paper-alt/75 p-4">
+                  <div className="flex items-start gap-2.5">
+                    <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-hl-yellow text-hl-yellow-ink">
+                      <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="font-display text-xl leading-tight tracking-wide text-ink">
+                        {copy.aiUsageTitle}
+                      </h3>
+                      <p className="mt-0.5 text-xs leading-relaxed text-subtle">
+                        {copy.aiUsageSubtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-3">
+                    <div className="rounded-xl border border-line bg-surface p-3.5">
+                      <p className="text-xs font-semibold text-ink">
+                        {copy.aiUsageUsesHeading}
+                      </p>
+                      <ol className="mt-2.5 space-y-2">
+                        {copy.aiUsageUsesItems.map((item, idx) => (
+                          <li key={item.title} className="flex items-start gap-2.5 text-xs">
+                            <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-hl-sky-line bg-hl-sky font-mono text-[10px] font-bold text-hl-sky-ink">
+                              {idx + 1}
+                            </span>
+                            <span className="min-w-0 leading-relaxed text-muted">
+                              <strong className="font-semibold text-ink">{item.title}: </strong>
+                              {item.detail}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+
+                    <div className="rounded-xl border border-hl-mint-line/80 bg-hl-mint/45 p-3.5">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-hl-mint-ink">
+                        <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                        <span>{copy.aiUsageFreeHeading}</span>
+                      </p>
+                      <p className="mt-1.5 text-xs leading-relaxed text-hl-mint-ink/90">
+                        {copy.aiUsageFreeSummary}
+                      </p>
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
           )}

@@ -437,6 +437,83 @@
   box-shadow: inset 0 0 0 3px rgba(202, 158, 22, 0.74);
 }
 
+/* Google-Docs-Style PDF Highlight Note Overlays (inside light-isolated .pdf-paper-page) */
+.syllokite-note-hl {
+  border-radius: 3px;
+  mix-blend-mode: multiply;
+  transition: background-color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.syllokite-note-hl-yellow {
+  background-color: rgba(255, 232, 102, 0.44);
+  border-bottom: 1.5px solid rgba(202, 158, 22, 0.55);
+}
+
+.syllokite-note-hl-yellow:hover,
+.syllokite-note-hl-yellow.syllokite-note-hl-active {
+  background-color: rgba(255, 222, 74, 0.64);
+  border-bottom-color: rgba(180, 134, 12, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(202, 158, 22, 0.45);
+}
+
+.syllokite-note-hl-mint {
+  background-color: rgba(142, 232, 196, 0.42);
+  border-bottom: 1.5px solid rgba(31, 143, 102, 0.52);
+}
+
+.syllokite-note-hl-mint:hover,
+.syllokite-note-hl-mint.syllokite-note-hl-active {
+  background-color: rgba(108, 222, 178, 0.62);
+  border-bottom-color: rgba(20, 118, 82, 0.9);
+  box-shadow: 0 0 0 1.5px rgba(31, 143, 102, 0.42);
+}
+
+.syllokite-note-hl-blue {
+  background-color: rgba(147, 206, 255, 0.42);
+  border-bottom: 1.5px solid rgba(45, 110, 185, 0.52);
+}
+
+.syllokite-note-hl-blue:hover,
+.syllokite-note-hl-blue.syllokite-note-hl-active {
+  background-color: rgba(114, 190, 255, 0.62);
+  border-bottom-color: rgba(33, 92, 166, 0.9);
+  box-shadow: 0 0 0 1.5px rgba(45, 110, 185, 0.42);
+}
+
+.syllokite-note-hl-pink {
+  background-color: rgba(255, 176, 198, 0.44);
+  border-bottom: 1.5px solid rgba(196, 69, 105, 0.52);
+}
+
+.syllokite-note-hl-pink:hover,
+.syllokite-note-hl-pink.syllokite-note-hl-active {
+  background-color: rgba(255, 148, 179, 0.64);
+  border-bottom-color: rgba(173, 45, 83, 0.9);
+  box-shadow: 0 0 0 1.5px rgba(196, 69, 105, 0.42);
+}
+
+.syllokite-note-hl-draft {
+  outline: 1.5px dashed rgba(45, 79, 133, 0.65);
+  outline-offset: 0.5px;
+}
+
+@keyframes syllokiteNotePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(45, 79, 133, 0.15);
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(202, 158, 22, 0.55);
+    filter: brightness(0.95);
+  }
+}
+
+.syllokite-note-pulse {
+  animation: syllokiteNotePulse 0.95s ease-in-out 2;
+  box-shadow: 0 0 0 2px rgba(202, 158, 22, 0.72);
+}
+
 /* PDF.js Light Paper Isolation & Gentle TextLayer Selection (Light + Dark Mode) */
 .pdf-paper-page {
   color-scheme: light;
@@ -481,6 +558,11 @@
   .syllokite-page-pulse {
     animation: none;
     box-shadow: inset 0 0 0 4px rgba(202, 158, 22, 0.9);
+  }
+
+  .syllokite-note-pulse {
+    animation: none;
+    box-shadow: 0 0 0 2.5px rgba(202, 158, 22, 0.85);
   }
 }
 
