@@ -1,5 +1,23 @@
 import type {
-  CardProgress, ChatMessage, ChatResponse, DocumentMeta, Folder, FolderColor, LibraryDocument, Profile, QuizAttempt, StudyHistory, StudyPack,
+  AiTocNode,
+  CardProgress,
+  ChatMessage,
+  ChatResponse,
+  DocumentInsights,
+  DocumentMeta,
+  DocumentSummaryResponse,
+  Folder,
+  FolderColor,
+  LibraryDocument,
+  MindmapNode,
+  Profile,
+  QuizAttempt,
+  SlideNote,
+  SlideNoteColor,
+  StudyGroupDetail,
+  StudyGroupSummary,
+  StudyHistory,
+  StudyPack,
 } from "./types";
 import { browserAuth } from "./supabase/browser";
 import type { messages } from "./messages";
@@ -10,7 +28,8 @@ const BYOK_STORAGE_KEY = "syllokite_byok_gemini_key";
 const pendingGets = new Map<string, Promise<unknown>>();
 
 type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed"
-  | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError";
+  | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError"
+  | "summaryError" | "mindmapError" | "tocError";
 export type ErrorMessage = ErrorFallback | { code: string; fallback: ErrorFallback };
 
 class ApiError extends Error {
@@ -27,6 +46,25 @@ export function isFoldersNotMigratedError(error: unknown): boolean {
     return (error as { code?: unknown }).code === "folders_not_migrated";
   }
   return false;
+}
+
+export function isGroupsNotMigratedError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.code === "groups_not_migrated" || error.status === 503;
+  }
+  if (error && typeof error === "object" && "code" in error) {
+    return (error as { code?: unknown }).code === "groups_not_migrated";
+  }
+  return false;
+}
+
+export function getApiErrorCode(error: unknown): string | undefined {
+  if (error instanceof ApiError) return error.code;
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
 }
 
 export function getApiError(error: unknown, fallback: ErrorFallback): ErrorMessage {
@@ -205,6 +243,76 @@ export async function generateStudyPack(params: {
   return handleJson(res);
 }
 
+export async function fetchDocumentInsights(id: string): Promise<DocumentInsights> {
+  const res = await accountFetch(
+    `/api/documents/${id}/insights`,
+    {
+      method: "GET",
+      headers: buildHeaders(),
+    },
+    false,
+  );
+  return handleJson(res);
+}
+
+export async function generateDocumentToc(
+  id: string,
+  options: { force?: boolean } = {},
+  locale: Locale = "en",
+): Promise<{ toc: AiTocNode[]; cached: boolean }> {
+  const res = await accountFetch(
+    `/api/documents/${id}/toc`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify({ force: Boolean(options.force) }),
+    },
+    false,
+  );
+  return handleJson(res);
+}
+
+export async function generateDocumentSummary(
+  id: string,
+  params: { scope: "document" | "page"; page?: number; force?: boolean },
+  locale: Locale = "en",
+): Promise<DocumentSummaryResponse> {
+  const payload: { scope: "document" | "page"; page?: number; force: boolean } = {
+    scope: params.scope,
+    force: Boolean(params.force),
+  };
+  if (params.scope === "page" && typeof params.page === "number") {
+    payload.page = params.page;
+  }
+  const res = await accountFetch(
+    `/api/documents/${id}/summary`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify(payload),
+    },
+    false,
+  );
+  return handleJson(res);
+}
+
+export async function generateDocumentMindmap(
+  id: string,
+  options: { force?: boolean } = {},
+  locale: Locale = "en",
+): Promise<{ mindmap: MindmapNode; cached: boolean }> {
+  const res = await accountFetch(
+    `/api/documents/${id}/mindmap`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify({ force: Boolean(options.force) }),
+    },
+    false,
+  );
+  return handleJson(res);
+}
+
 export async function fetchStudyPack(id: string): Promise<StudyPack> {
   return getJson(`/api/study-packs/${id}`);
 }
@@ -254,3 +362,57 @@ export const updateProfile = (values: Partial<Pick<Profile, "display_name" | "pr
 export const updateCredentials = (values: { email?: string; password?: string }) =>
   privateJson<{ updated: boolean }>("/api/me/credentials", jsonBody("PATCH", values));
 export const deleteAccount = () => privateJson<{ deleted: boolean }>("/api/me", { method: "DELETE" });
+
+export const fetchGroups = () => privateJson<StudyGroupSummary[]>("/api/groups");
+export const createGroup = (values: {
+  name: string;
+  subject?: string | null;
+  max_members?: number;
+}) => privateJson<StudyGroupSummary>("/api/groups", jsonBody("POST", values));
+export const joinGroup = (inviteCode: string) =>
+  privateJson<StudyGroupSummary>("/api/groups/join", jsonBody("POST", { invite_code: inviteCode }));
+export const fetchGroupDetail = (groupId: string) =>
+  privateJson<StudyGroupDetail>(`/api/groups/${groupId}`);
+export const regenerateGroupCode = (groupId: string) =>
+  privateJson<{ invite_code: string }>(`/api/groups/${groupId}/regenerate-code`, {
+    method: "POST",
+  });
+export const deleteGroup = (groupId: string) =>
+  privateJson<{ deleted: boolean }>(`/api/groups/${groupId}`, { method: "DELETE" });
+export const leaveOrKickGroupMember = (groupId: string, userId?: string) =>
+  privateJson<{ removed: boolean; user_id: string }>(
+    userId
+      ? `/api/groups/${groupId}/leave?user_id=${encodeURIComponent(userId)}`
+      : `/api/groups/${groupId}/leave`,
+    { method: "DELETE" },
+  );
+export const shareDocumentToGroup = (groupId: string, documentId: string) =>
+  privateJson<{
+    group_id: string;
+    document_id: string;
+    shared_by: string;
+    shared_at: string;
+  }>(`/api/groups/${groupId}/documents`, jsonBody("POST", { document_id: documentId }));
+export const unshareDocumentFromGroup = (groupId: string, documentId: string) =>
+  privateJson<{ removed: boolean }>(`/api/groups/${groupId}/documents/${documentId}`, {
+    method: "DELETE",
+  });
+export const fetchSlideNotes = (groupId: string, documentId: string, page?: number) =>
+  privateJson<SlideNote[]>(
+    page
+      ? `/api/groups/${groupId}/documents/${documentId}/notes?page=${page}`
+      : `/api/groups/${groupId}/documents/${documentId}/notes`,
+  );
+export const createSlideNote = (
+  groupId: string,
+  documentId: string,
+  values: { page_number: number; content: string; color?: SlideNoteColor },
+) =>
+  privateJson<SlideNote>(
+    `/api/groups/${groupId}/documents/${documentId}/notes`,
+    jsonBody("POST", values),
+  );
+export const deleteSlideNote = (groupId: string, noteId: string) =>
+  privateJson<{ deleted: boolean }>(`/api/groups/${groupId}/notes/${noteId}`, {
+    method: "DELETE",
+  });

@@ -15,6 +15,7 @@ import {
   Settings,
   Sun,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import { getDisplayName, getInitial, useAccountId, useAccountProfile } from "./AccountNav";
@@ -22,6 +23,7 @@ import { BrandLogo } from "./BrandLogo";
 import { usePreferences } from "./Preferences";
 import { TopUtilityBar } from "./TopUtilityBar";
 import { accountCopy } from "@/lib/account-copy";
+import { groupsCopy } from "@/lib/groups-copy";
 import { browserAuth, clearSessionOnlyMarkers } from "@/lib/supabase/browser";
 
 type TabTone = "yellow" | "sky" | "mint" | "pink";
@@ -75,6 +77,7 @@ export function AppShell({
   const profile = useAccountProfile();
   const { locale, theme, setLocale, setTheme, t } = usePreferences();
   const copy = accountCopy[locale];
+  const groupNavCopy = groupsCopy[locale];
 
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -120,6 +123,13 @@ export function AppShell({
           icon: Library,
           active: pathname === "/dashboard",
           tone: "sky",
+        },
+        {
+          href: "/groups",
+          label: groupNavCopy.navLabel,
+          icon: Users,
+          active: pathname === "/groups" || pathname.startsWith("/groups/"),
+          tone: "pink",
         },
         {
           href: "/history",

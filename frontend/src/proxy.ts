@@ -6,6 +6,8 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const protectedPage =
     path === "/dashboard" ||
+    path === "/groups" ||
+    path.startsWith("/groups/") ||
     path === "/history" ||
     path === "/settings" ||
     path.startsWith("/workspace/") ||
@@ -41,5 +43,14 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/dashboard", "/history", "/settings", "/workspace/:path*", "/pack/:path*"],
+  matcher: [
+    "/",
+    "/dashboard",
+    "/groups",
+    "/groups/:path*",
+    "/history",
+    "/settings",
+    "/workspace/:path*",
+    "/pack/:path*",
+  ],
 };

@@ -27,8 +27,10 @@ import {
   MoreVertical,
   Pencil,
   Search,
+  Share2,
   Trash2,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { NavigationHint, useAccountProfile } from "./AccountNav";
@@ -36,19 +38,29 @@ import { HandCheckIcon, PaperclipIcon, WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
 import { useStudyTools } from "./StudyToolsProvider";
 import { accountCopy } from "@/lib/account-copy";
+import { groupNotesCopy } from "@/lib/group-notes-copy";
 import {
   createFolder,
   deleteDocument,
   deleteFolder,
   fetchFolders,
+  fetchGroups,
   fetchHistory,
   fetchLibrary,
   isFoldersNotMigratedError,
+  isGroupsNotMigratedError,
+  shareDocumentToGroup,
   updateDocument,
   updateFolder,
   uploadPdf,
 } from "@/lib/api";
-import type { Folder, FolderColor, LibraryDocument, StudyHistory } from "@/lib/types";
+import type {
+  Folder,
+  FolderColor,
+  LibraryDocument,
+  StudyGroupSummary,
+  StudyHistory,
+} from "@/lib/types";
 
 const FOLDER_COLORS: FolderColor[] = ["yellow", "mint", "pink", "sky"];
 
@@ -219,6 +231,7 @@ type DialogState =
   | { kind: "deleteFolder"; folder: Folder }
   | { kind: "renameDoc"; doc: LibraryDocument }
   | { kind: "moveDoc"; doc: LibraryDocument }
+  | { kind: "shareToGroup"; doc: LibraryDocument }
   | { kind: "deleteDoc"; doc: LibraryDocument }
   | null;
 
@@ -237,6 +250,7 @@ export function SubjectLibrary() {
   const profile = useAccountProfile();
   const copy = accountCopy[locale];
   const ui = libraryCopy[locale];
+  const gn = groupNotesCopy[locale];
   const router = useRouter();
 
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
@@ -258,8 +272,22 @@ export function SubjectLibrary() {
   const [dialogColor, setDialogColor] = useState<FolderColor>("yellow");
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
 
+  const [shareGroups, setShareGroups] = useState<StudyGroupSummary[] | null>(null);
+  const [shareGroupsLoading, setShareGroupsLoading] = useState(false);
+  const [shareGroupsNotMigrated, setShareGroupsNotMigrated] = useState(false);
+  const [shareGroupsError, setShareGroupsError] = useState<string | null>(null);
+  const [selectedShareGroupId, setSelectedShareGroupId] = useState<string | null>(null);
+
   const [busyAction, setBusyAction] = useState<
-    "upload" | "createFolder" | "editFolder" | "deleteFolder" | "renameDoc" | "moveDoc" | "deleteDoc" | null
+    | "upload"
+    | "createFolder"
+    | "editFolder"
+    | "deleteFolder"
+    | "renameDoc"
+    | "moveDoc"
+    | "shareToGroup"
+    | "deleteDoc"
+    | null
   >(null);
   const [openingDocument, startOpeningDocument] = useTransition();
   const [libraryFailed, setLibraryFailed] = useState(false);
@@ -488,7 +516,7 @@ export function SubjectLibrary() {
 
   const openDocContextMenuAt = useCallback(
     (item: LibraryDocument, x: number, y: number): void => {
-      const pos = clampMenuPosition(x, y, 208);
+      const pos = clampMenuPosition(x, y, 248);
       setMenu({ kind: "doc", item, ...pos });
     },
     [],
@@ -655,6 +683,61 @@ export function SubjectLibrary() {
       setDialog(null);
     } catch {
       setErrorBanner(copy.deleteFailed);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function openShareToGroupDialog(doc: LibraryDocument) {
+    setMenu(null);
+    setErrorBanner(null);
+    setShareGroups(null);
+    setShareGroupsNotMigrated(false);
+    setShareGroupsError(null);
+    setSelectedShareGroupId(null);
+    setShareGroupsLoading(true);
+    setDialog({ kind: "shareToGroup", doc });
+
+    fetchGroups()
+      .then((rows) => {
+        setShareGroups(rows);
+        if (rows.length > 0) {
+          setSelectedShareGroupId(rows[0].id);
+        }
+      })
+      .catch((err) => {
+        if (isGroupsNotMigratedError(err)) {
+          setShareGroupsNotMigrated(true);
+        } else {
+          setShareGroupsError(gn.shareLoadFailed);
+        }
+      })
+      .finally(() => {
+        setShareGroupsLoading(false);
+      });
+  }
+
+  async function handleConfirmShareToGroup() {
+    if (dialog?.kind !== "shareToGroup" || !selectedShareGroupId) return;
+    const targetDoc = dialog.doc;
+    const targetGroup = shareGroups?.find((g) => g.id === selectedShareGroupId) ?? null;
+    setBusyAction("shareToGroup");
+    setShareGroupsError(null);
+    try {
+      await shareDocumentToGroup(selectedShareGroupId, targetDoc.id);
+      setDialog(null);
+      addNotification({
+        type: "document",
+        title: gn.sharedToastTitle,
+        message: gn.sharedToastBody(targetDoc.title, targetGroup?.name ?? ""),
+        href: `/groups/${selectedShareGroupId}`,
+      });
+    } catch (err) {
+      if (isGroupsNotMigratedError(err)) {
+        setShareGroupsNotMigrated(true);
+      } else {
+        setShareGroupsError(gn.shareFailed);
+      }
     } finally {
       setBusyAction(null);
     }
@@ -1261,16 +1344,30 @@ export function SubjectLibrary() {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        data-menu-trigger="true"
-                        aria-label={`${ui.moreActions}: ${doc.title}`}
-                        aria-haspopup="menu"
-                        onClick={(e) => openMenuFromButton(e, { kind: "doc", item: doc })}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
-                      >
-                        <MoreVertical className="h-4 w-4" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          title={gn.shareToGroup}
+                          aria-label={`${gn.shareToGroup}: ${doc.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openShareToGroupDialog(doc);
+                          }}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-hl-pink/70 hover:text-hl-pink-ink"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          data-menu-trigger="true"
+                          aria-label={`${ui.moreActions}: ${doc.title}`}
+                          aria-haspopup="menu"
+                          onClick={(e) => openMenuFromButton(e, { kind: "doc", item: doc })}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
+                      </div>
                     </li>
                   );
                 })}
@@ -1422,6 +1519,16 @@ export function SubjectLibrary() {
                 <BookOpen aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
                 <span>{ui.openWorkspace}</span>
               </Link>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openShareToGroupDialog(menu.item)}
+                className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-hl-pink/55 hover:text-hl-pink-ink"
+              >
+                <Users aria-hidden="true" className="h-3.5 w-3.5 text-hl-pink-ink" />
+                <span>{gn.shareToGroup}</span>
+              </button>
 
               {!foldersNotMigrated && (
                 <button
@@ -1738,6 +1845,138 @@ export function SubjectLibrary() {
                     )}
                     {busyAction === "moveDoc" ? ui.saving : ui.save}
                   </button>
+                </div>
+              </div>
+            )}
+
+            {dialog.kind === "shareToGroup" && (
+              <div>
+                <div className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-hl-pink-line bg-hl-pink text-hl-pink-ink"
+                  >
+                    <Users className="h-4 w-4" />
+                  </span>
+                  <h2 className="font-display text-2xl tracking-wide text-ink">
+                    {gn.shareDialogTitle}
+                  </h2>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  {gn.shareDialogHint(dialog.doc.title)}
+                </p>
+
+                {shareGroupsError && (
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs font-medium text-danger"
+                  >
+                    {shareGroupsError}
+                  </p>
+                )}
+
+                {shareGroupsLoading ? (
+                  <div
+                    role="status"
+                    className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-4 py-7 text-xs text-muted"
+                  >
+                    <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
+                    <span>{gn.loadingGroups}</span>
+                  </div>
+                ) : shareGroupsNotMigrated ? (
+                  <div
+                    role="status"
+                    className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning-line bg-warning-soft px-3.5 py-3 text-xs text-warning"
+                  >
+                    <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="min-w-0 leading-relaxed">
+                      <p className="font-semibold">{gn.migrationTitle}</p>
+                      <p className="mt-0.5 opacity-95">{gn.migrationBody}</p>
+                    </div>
+                  </div>
+                ) : shareGroups && shareGroups.length === 0 ? (
+                  <div className="sticky-note mt-4 p-4 text-center">
+                    <p className="font-display text-lg text-ink">{gn.noGroupsTitle}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-muted">{gn.noGroupsBody}</p>
+                    <Link
+                      href="/groups"
+                      onClick={() => setDialog(null)}
+                      className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+                    >
+                      <Users aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{gn.goToGroupsCta}</span>
+                    </Link>
+                  </div>
+                ) : (
+                  shareGroups &&
+                  shareGroups.length > 0 && (
+                    <div className="mt-4 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-canvas">
+                      {shareGroups.map((group) => {
+                        const selected = selectedShareGroupId === group.id;
+                        return (
+                          <button
+                            key={group.id}
+                            type="button"
+                            onClick={() => setSelectedShareGroupId(group.id)}
+                            className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition ${
+                              selected
+                                ? "bg-hl-pink/55 text-ink"
+                                : "text-ink hover:bg-inset/70"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-ink">
+                                {group.name}
+                              </p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-subtle">
+                                {group.subject && (
+                                  <span className="max-w-[140px] truncate rounded-md bg-inset px-1.5 py-0.5 font-medium text-muted">
+                                    {group.subject}
+                                  </span>
+                                )}
+                                <span className="rounded-md border border-hl-mint-line bg-hl-mint/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-hl-mint-ink">
+                                  {gn.membersRatio(group.member_count, group.max_members)}
+                                </span>
+                                <span className="text-[10px] text-subtle">
+                                  {group.role === "owner" ? gn.roleOwner : gn.roleMember}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center text-hl-pink-ink">
+                              {selected && <HandCheckIcon className="h-4 w-4" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setDialog(null)}
+                    className="min-h-9 rounded-xl border border-line-strong px-3.5 py-2 text-xs font-medium text-muted hover:bg-inset hover:text-ink"
+                  >
+                    {copy.cancel}
+                  </button>
+                  {shareGroups && shareGroups.length > 0 && !shareGroupsNotMigrated && (
+                    <button
+                      type="button"
+                      disabled={busy || !selectedShareGroupId}
+                      onClick={() => void handleConfirmShareToGroup()}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
+                    >
+                      {busyAction === "shareToGroup" && (
+                        <LoaderCircle
+                          aria-hidden="true"
+                          className="size-3.5 motion-safe:animate-spin"
+                        />
+                      )}
+                      {busyAction === "shareToGroup" ? gn.sharingAction : gn.shareAction}
+                    </button>
+                  )}
                 </div>
               </div>
             )}

@@ -437,6 +437,31 @@
   box-shadow: inset 0 0 0 3px rgba(202, 158, 22, 0.74);
 }
 
+/* PDF.js Light Paper Isolation & Gentle TextLayer Selection (Light + Dark Mode) */
+.pdf-paper-page {
+  color-scheme: light;
+  background-color: #ffffff;
+}
+
+.pdf-paper-page .react-pdf__Page,
+.pdf-paper-page .react-pdf__Page__canvas {
+  background-color: #ffffff;
+}
+
+.pdf-paper-page .textLayer ::selection,
+.pdf-paper-page .textLayer span::selection,
+.textLayer ::selection,
+.textLayer span::selection {
+  background: rgba(59, 130, 246, 0.28) !important;
+  color: transparent !important;
+}
+
+.pdf-paper-page .textLayer br::selection,
+.textLayer br::selection {
+  background: transparent !important;
+  color: transparent !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

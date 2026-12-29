@@ -92,10 +92,12 @@ def check_demo_account(repo: CloudRepository, user_id: str) -> None:
 
 
 def pack_for_learning(repo: CloudRepository, request: Request, pack_id: UUID, user_id: str) -> StoredStudyPack:
-    pack = (
-        request.app.state.samples().get_study_pack(SAMPLE_PACK_ID, increment_view=False)
-        if str(pack_id) == SAMPLE_PACK_ID else repo.pack(str(pack_id), user_id)
-    )
+    if str(pack_id) == SAMPLE_PACK_ID:
+        pack = request.app.state.samples().get_study_pack(SAMPLE_PACK_ID, increment_view=False)
+    elif hasattr(repo, "is_document_shared_with_user"):
+        pack = repo.pack(str(pack_id), user_id, allow_group_shared=True)
+    else:
+        pack = repo.pack(str(pack_id), user_id)
     if pack is None:
         raise HTTPException(404, "Study pack not found.")
     return pack
@@ -236,9 +238,15 @@ def delete_document(document_id: UUID, account: CurrentAccount, repo: Cloud) -> 
 
 @router.get("/documents/{document_id}/chat")
 def get_document_chat(document_id: UUID, account: CurrentAccount, repo: Cloud) -> list[dict]:
-    if str(document_id) != SAMPLE_DOC_ID and not repo.document(str(document_id), account.id):
-        raise HTTPException(404, "Document not found.")
-    return repo.chat(account.id, str(document_id))
+    doc_id = str(document_id)
+    if doc_id != SAMPLE_DOC_ID:
+        if hasattr(repo, "is_document_shared_with_user"):
+            doc = repo.document(doc_id, account.id, allow_group_shared=True)
+        else:
+            doc = repo.document(doc_id, account.id)
+        if not doc:
+            raise HTTPException(404, "Document not found.")
+    return repo.chat(account.id, doc_id)
 
 
 @router.get("/history")
@@ -254,7 +262,13 @@ def owned_pack_payload(pack: StoredStudyPack) -> dict:
 
 @router.get("/documents/{document_id}/latest-pack")
 def latest_pack(document_id: UUID, account: CurrentAccount, repo: Cloud) -> dict | None:
-    pack = repo.latest_pack(account.id, str(document_id))
+    doc_id = str(document_id)
+    pack = repo.latest_pack(account.id, doc_id)
+    if pack is None and hasattr(repo, "is_document_shared_with_user"):
+        if repo.is_document_shared_with_user(doc_id, account.id):
+            doc = repo.document(doc_id, account.id, allow_group_shared=True)
+            if doc and doc.user_id:
+                pack = repo.latest_pack(doc.user_id, doc_id)
     return owned_pack_payload(pack) if pack else None
 
 

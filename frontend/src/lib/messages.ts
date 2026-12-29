@@ -1,4 +1,4 @@
-import type { Citation } from "./types";
+import type { Citation, SelectToAskAction } from "./types";
 import type { Locale } from "./preferences";
 
 const en = {
@@ -221,6 +221,48 @@ const en = {
   closePreview: "Close PDF preview",
   shareDescription: (pages: string, cards: number, questions: number) =>
     `${pages} · ${cards} ${cards === 1 ? "flashcard" : "flashcards"} · ${questions} ${questions === 1 ? "quiz question" : "quiz questions"} with PDF citations.`,
+  askSylloKiteAi: "Ask SylloKite AI",
+  aiAssistantTitle: "SylloKite AI",
+  closeAiAssistant: "Close AI Assistant",
+  dockPanel: "Dock to side",
+  floatPanel: "Floating window",
+  aiTabQa: "Q&A",
+  aiTabSummary: "Summary",
+  aiTabMindmap: "Mindmap",
+  aiTabStudyPack: "Study Pack",
+  summaryError: "Could not generate the summary.",
+  mindmapError: "Could not generate the mindmap.",
+  tocError: "Could not generate the table of contents.",
+  summaryScopeLabel: "Summary scope",
+  summaryWholeDocument: "Whole document",
+  summaryCurrentPage: (page: number) => `Current page (p. ${page})`,
+  summaryGenerate: "Generate summary",
+  summaryRegenerate: "Regenerate",
+  summaryLoading: "Drafting structured study notes…",
+  summaryEmptyDoc: "Generate a structured summary of the whole PDF with key concepts and takeaways.",
+  summaryEmptyPage: (page: number) => `Summarize only page ${page} for quick slide-by-slide review.`,
+  summaryCachedBadge: "Saved",
+  summaryPageNote: (page: number) => `Notes for page ${page}`,
+  summaryCopy: "Copy",
+  summaryCopied: "Copied",
+  mindmapGenerate: "Generate mindmap",
+  mindmapRegenerate: "Regenerate",
+  mindmapLoading: "Mapping concepts and branches…",
+  mindmapEmpty: "Turn this document into an interactive concept map. Click any node with a page tag to jump straight to that page.",
+  mindmapHint: "Drag to pan · Scroll to zoom · Click a node to jump to its page",
+  mindmapResetView: "Reset view",
+  mindmapFitView: "Fit to view",
+  mindmapJumpToPage: (page: number) => `Jump to page ${page}`,
+  insightsNotMigrated: "Cloud caching requires migration 004; results still work for this session.",
+  selectToAskPrompt: (action: SelectToAskAction, text: string, page: number) => {
+    if (action === "summarize") {
+      return `Summarize the key takeaway of this passage from page ${page} in 2–3 concise bullet points:\n\n"${text}"`;
+    }
+    if (action === "flashcard") {
+      return `Create a clear Q&A flashcard (Question and concise Answer) based on this passage from page ${page}:\n\n"${text}"`;
+    }
+    return `Explain this passage from page ${page} clearly with an intuitive example:\n\n"${text}"`;
+  },
 };
 
 const vi: typeof en = {
@@ -443,6 +485,48 @@ const vi: typeof en = {
   closePreview: "Đóng bản xem trước PDF",
   shareDescription: (pages, cards, questions) =>
     `${pages} · ${cards} thẻ ghi nhớ · ${questions} câu hỏi trắc nghiệm có trích dẫn PDF.`,
+  askSylloKiteAi: "Hỏi SylloKite AI",
+  aiAssistantTitle: "SylloKite AI",
+  closeAiAssistant: "Đóng trợ lý AI",
+  dockPanel: "Ghim sang cạnh phải",
+  floatPanel: "Cửa sổ nổi",
+  aiTabQa: "Hỏi đáp",
+  aiTabSummary: "Tóm tắt",
+  aiTabMindmap: "Mindmap",
+  aiTabStudyPack: "Bộ ôn tập",
+  summaryError: "Không thể tạo bản tóm tắt.",
+  mindmapError: "Không thể tạo sơ đồ tư duy.",
+  tocError: "Không thể tạo mục lục AI.",
+  summaryScopeLabel: "Phạm vi tóm tắt",
+  summaryWholeDocument: "Toàn tài liệu",
+  summaryCurrentPage: (page) => `Trang hiện tại (tr. ${page})`,
+  summaryGenerate: "Tạo tóm tắt",
+  summaryRegenerate: "Tạo lại",
+  summaryLoading: "Đang tổng hợp ghi chú tóm tắt…",
+  summaryEmptyDoc: "Tạo bản tóm tắt có cấu trúc cho toàn bộ tài liệu PDF với các khái niệm và ý chính.",
+  summaryEmptyPage: (page) => `Tóm tắt riêng trang ${page} để ôn nhanh từng slide.`,
+  summaryCachedBadge: "Đã lưu",
+  summaryPageNote: (page) => `Ghi chú cho trang ${page}`,
+  summaryCopy: "Sao chép",
+  summaryCopied: "Đã chép",
+  mindmapGenerate: "Tạo mindmap",
+  mindmapRegenerate: "Tạo lại",
+  mindmapLoading: "Đang xây dựng sơ đồ tư duy…",
+  mindmapEmpty: "Biến tài liệu thành sơ đồ tư duy tương tác. Bấm vào nhánh có số trang để nhảy thẳng tới trang đó.",
+  mindmapHint: "Kéo để di chuyển · Cuộn để thu phóng · Bấm nhánh để đến trang nguồn",
+  mindmapResetView: "Đặt lại góc nhìn",
+  mindmapFitView: "Vừa khung",
+  mindmapJumpToPage: (page) => `Đến trang ${page}`,
+  insightsNotMigrated: "Lưu đệm đám mây cần chạy migration 004; kết quả vẫn hoạt động trong phiên này.",
+  selectToAskPrompt: (action, text, page) => {
+    if (action === "summarize") {
+      return `Tóm tắt ý chính của đoạn sau ở trang ${page} trong 2–3 gạch đầu dòng ngắn gọn:\n\n"${text}"`;
+    }
+    if (action === "flashcard") {
+      return `Tạo 1 thẻ ghi nhớ (Câu hỏi và Câu trả lời ngắn gọn) từ đoạn sau ở trang ${page}:\n\n"${text}"`;
+    }
+    return `Giải thích rõ đoạn sau ở trang ${page} kèm ví dụ dễ hiểu:\n\n"${text}"`;
+  },
 };
 
 export const messages: Record<Locale, typeof en> = { en, vi };

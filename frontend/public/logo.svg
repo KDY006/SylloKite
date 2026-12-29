@@ -1,11 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="SylloKite">
-  <g stroke="#2B2B2B" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round">
-    <path stroke="none" fill="#FFF099" d="M48 10 72 36 48 70 24 36Z"/>
-    <path stroke="none" fill="#2E5A88" d="M48 10V36H24Z"/>
-    <path stroke="none" fill="#C8F2E0" d="M48 70V36H72Z"/>
-    <path fill="none" d="M48 10 72 36 48 70 24 36Z M24 36H72 M48 10V70"/>
-    <path fill="#2E5A88" d="M11.5 71H84.5L87 84Q63 80 50 86H46Q33 80 9 84Z"/>
-    <path fill="#FAF7F0" d="M14 60Q33 56 48 70Q63 56 82 60L85.5 76.5Q65 70.5 48 80Q31 70.5 10.5 76.5Z"/>
-    <path fill="none" d="M48 70V80"/>
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="-140 -116 1520 1520" width="1520" height="1520" role="img" aria-labelledby="sk-title">
+  <title id="sk-title">SylloKite</title>
+  <g fill="#2B2B2B" stroke="#FAF7F0" stroke-linejoin="round">
+    <path d="M1093 98C1143 71 1185 98 1153 151 1089 257 1052 357 1052 483 1052 553 1067 602 1101 654 1121 685 1103 706 1068 700 929 677 795 710 642 729 504 746 405 786 326 838Q300 856 317 831C403 731 435 641 435 542 435 454 406 399 363 378Q338 367 361 339C430 253 554 244 672 234 807 222 951 177 1093 98Z" stroke-width="36" paint-order="stroke"/>
+  </g>
+  <path fill="#2E5A88" d="M401 336C548 234 688 310 1060 155 951 259 854 310 710 441 569 369 476 335 401 336ZM424 762C554 637 613 580 711 489 803 539 899 605 1014 663 815 655 558 690 424 762Z"/>
+  <path fill="#FFF099" d="M742 461C851 359 963 286 1110 138Q1127 121 1116 143C1013 300 976 527 1065 660 934 586 863 528 742 461Z"/>
+  <path fill="#C8F2E0" d="M397 361C468 363 554 404 679 471 584 556 475 672 405 754 486 607 482 424 397 361Z"/>
+  <g fill="#FAF7F0" stroke="#FAF7F0" stroke-width="75" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(-11 16) scale(.92)">
+      <path id="page-a" d="M188 557C253 547 290 493 335 514Q392 546 399 601C393 643 340 711 306 771Q300 784 281 778C219 754 176 736 103 750 121 699 208 688 188 557Z"/>
+      <use xlink:href="#page-a" stroke="#2B2B2B" stroke-width="39"/>
+      <path d="M332 510Q320 555 305 595Q301 607 315 606L400 603Q399 554 332 510Z" fill="#FFF099" stroke="#2B2B2B" stroke-width="30"/>
+    </g>
+    <g transform="translate(158 109) scale(.91)">
+      <path id="page-b" d="M407 819C481 832 539 751 596 787Q651 816 678 859C634 945 571 1036 487 993 426 962 413 945 331 937 366 897 397 896 407 819Z"/>
+      <use xlink:href="#page-b" stroke="#2B2B2B" stroke-width="39"/>
+      <path d="M586 782Q582 808 565 855Q560 870 577 867L678 859Q645 807 586 782Z" fill="#C8F2E0" stroke="#2B2B2B" stroke-width="30"/>
+    </g>
+    <g transform="translate(-7 113) scale(.89)">
+      <path id="page-c" d="M182 967C226 948 262 972 351 982Q398 987 438 1067C401 1162 343 1211 237 1171 193 1155 148 1147 102 1161 116 1115 208 1083 182 967Z"/>
+      <use xlink:href="#page-c" stroke="#2B2B2B" stroke-width="39"/>
+      <path d="M355 982Q351 1014 335 1052Q331 1063 344 1063L438 1067Q402 996 355 982Z" fill="#2E5A88" stroke="#2B2B2B" stroke-width="30"/>
+    </g>
   </g>
 </svg>

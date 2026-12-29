@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
 import pymupdf
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -117,26 +120,49 @@ def parse_pdf_bytes(
         raw_title = (doc.metadata or {}).get("title") or ""
         title = raw_title.strip() or filename.rsplit(".", 1)[0].strip() or "Untitled Lecture"
 
-        toc_raw = doc.get_toc(simple=True) or []
-        toc_json = [
-            {"level": int(level), "title": str(entry_title).strip(), "page": int(page)}
-            for level, entry_title, page in toc_raw
-            if str(entry_title).strip() and 1 <= int(page) <= page_count
-        ]
+        try:
+            toc_raw = doc.get_toc(simple=True) or []
+        except Exception as exc:
+            logger.warning("PDF TOC extraction failed (%s): %s", type(exc).__name__, exc)
+            toc_raw = []
+
+        toc_json: list[dict[str, Any]] = []
+        for entry in toc_raw:
+            try:
+                level, entry_title, page = entry
+                clean_title = str(entry_title).strip()
+                page_num_toc = int(page)
+                if clean_title and 1 <= page_num_toc <= page_count:
+                    toc_json.append(
+                        {"level": int(level), "title": clean_title, "page": page_num_toc}
+                    )
+            except Exception:
+                continue
 
         chunks: list[ParsedChunk] = []
         total_tokens = 0
         low_text_pages = 0
 
         for idx in range(page_count):
-            page = doc[idx]
             page_num = idx + 1
-            text = (page.get_text("text") or "").strip()
-            images = page.get_images(full=False)
-            is_low_text = len(text) < 50
-            if is_low_text:
+            try:
+                page = doc[idx]
+                text = (page.get_text("text") or "").strip()
+                images = page.get_images(full=False)
+                is_low_text = len(text) < 50
+                if is_low_text:
+                    low_text_pages += 1
+                has_visual = is_low_text or (len(images) > 0 and len(text) < 250)
+            except Exception as exc:
+                logger.warning(
+                    "PDF page %d extraction failed (%s): %s",
+                    page_num,
+                    type(exc).__name__,
+                    exc,
+                )
+                text = ""
+                has_visual = True
                 low_text_pages += 1
-            has_visual = is_low_text or (len(images) > 0 and len(text) < 250)
 
             page_parts = _split_long_page(text) if text else [""]
             for chunk_idx, part in enumerate(page_parts):

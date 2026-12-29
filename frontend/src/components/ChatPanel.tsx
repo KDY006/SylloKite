@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GraduationCap, RotateCcw, Send, Sparkles } from "lucide-react";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
@@ -8,14 +8,28 @@ import { useAccountId } from "@/components/AccountNav";
 import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
 import type { ChatMessage, Citation } from "@/lib/types";
 
+export interface PendingChatPrompt {
+  id: number;
+  text: string;
+}
+
 interface ChatPanelProps {
   documentId: string;
   documentTitle: string;
   isSample: boolean;
   onSelectCitation: (citation: Citation) => void;
+  pendingPrompt?: PendingChatPrompt | null;
+  onPendingPromptHandled?: () => void;
 }
 
-export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitation }: ChatPanelProps) {
+export function ChatPanel({
+  documentId,
+  documentTitle,
+  isSample,
+  onSelectCitation,
+  pendingPrompt = null,
+  onPendingPromptHandled,
+}: ChatPanelProps) {
   const { locale, t } = usePreferences();
   const accountId = useAccountId();
   const storageKey = `syllokite_chat_${documentId}`;
@@ -25,6 +39,11 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
   const [loading, setLoading] = useState(false);
   const [historyReady, setHistoryReady] = useState(!accountId);
   const [error, setError] = useState<ErrorMessage | "">("");
+  const handledPromptIdRef = useRef<number | null>(null);
+  const askQuestionRef = useRef<(questionText: string, appendUser: boolean) => Promise<void>>(
+    async () => {},
+  );
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === "undefined" || accountId) return [];
     try {
@@ -98,6 +117,29 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    askQuestionRef.current = askQuestion;
+  });
+
+  useEffect(() => {
+    if (!pendingPrompt || !historyReady || loading) return;
+    if (handledPromptIdRef.current === pendingPrompt.id) return;
+
+    const timer = window.setTimeout(() => {
+      if (handledPromptIdRef.current === pendingPrompt.id) return;
+      handledPromptIdRef.current = pendingPrompt.id;
+      onPendingPromptHandled?.();
+      void askQuestionRef.current(pendingPrompt.text, true);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [pendingPrompt, historyReady, loading, onPendingPromptHandled]);
+
+  useEffect(() => {
+    if (messages.length === 0 && !loading) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, loading]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,6 +270,7 @@ export function ChatPanel({ documentId, documentTitle, isSample, onSelectCitatio
             )}
           </div>
         )}
+        <div ref={messagesEndRef} />
       </div>
 
       <form onSubmit={handleSubmit} className="border-t border-line bg-surface p-3">

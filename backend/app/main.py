@@ -28,6 +28,8 @@ from app.storage.cloud import ApiProblem, FOLDERS_NOT_MIGRATED_CODE, cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack, WalkingSkeletonRepository
 from app.study_tools.localization import VIETNAMESE_SAMPLE_QUERIES, study_language, vietnamese_sample_content
 from app.library import router as library_router
+from app.routers.groups import router as groups_router
+from app.routers.insights import router as insights_router
 
 
 def pack_content(pack: StoredStudyPack, locale: str) -> dict:
@@ -79,13 +81,23 @@ class VisionRequest(BaseModel):
     pages: list[int] = Field(min_length=1, max_length=15)
 
 
-def document_for(request: Request, document_id: str, user_id: str | None, *, with_chunks: bool = False):
+def document_for(
+    request: Request,
+    document_id: str,
+    user_id: str | None,
+    *,
+    with_chunks: bool = False,
+    allow_group_shared: bool = False,
+):
     if document_id == SAMPLE_DOC_ID:
         return get_repository().get_document(document_id)
     if user_id is None:
         raise signed_in_required()
     repo = cloud_for(request)
-    document = repo.document(document_id, user_id)
+    if allow_group_shared and hasattr(repo, "is_document_shared_with_user"):
+        document = repo.document(document_id, user_id, allow_group_shared=True)
+    else:
+        document = repo.document(document_id, user_id)
     if document and with_chunks:
         document.chunks = repo.load_chunks(document.id)
     return document
@@ -124,6 +136,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["Accept-Ranges", "Content-Range", "ETag"],
     )
     app.include_router(library_router)
+    app.include_router(insights_router)
+    app.include_router(groups_router)
 
     @app.middleware("http")
     async def set_response_cache_policy(request: Request, call_next) -> Response:
@@ -207,7 +221,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/documents/{document_id}")
     def get_document(document_id: UUID, request: Request, account: OptionalAccount) -> dict:
-        doc = document_for(request, str(document_id), account.id if account else None)
+        doc = document_for(
+            request,
+            str(document_id),
+            account.id if account else None,
+            allow_group_shared=True,
+        )
         if not doc:
             raise ApiProblem(404, "Document not found.", "document_not_found")
         return {
@@ -218,6 +237,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "toc_json": doc.toc_json,
             "is_scanned_like": doc.is_scanned_like,
             "is_sample": doc.is_sample,
+            "is_owner": bool(account is not None and doc.user_id == account.id),
             "status": doc.status,
             "created_at": doc.created_at,
             "folder_id": doc.folder_id,
@@ -238,7 +258,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if user_id is None and pack_id is None:
                 raise HTTPException(404, "PDF file not found.")
             repo = cloud_for(request)
-            doc = repo.document(doc_id, user_id)
+            if hasattr(repo, "is_document_shared_with_user"):
+                doc = repo.document(doc_id, user_id, allow_group_shared=True)
+            else:
+                doc = repo.document(doc_id, user_id)
             if not doc and pack_id:
                 shared = repo.pack(str(pack_id), public_only=True)
                 if shared and shared.document_id == doc_id:
@@ -262,7 +285,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/documents/{document_id}/pdf-ticket")
     def issue_pdf_ticket(document_id: UUID, request: Request, account: CurrentAccount, response: Response) -> dict:
         doc_id = str(document_id)
-        doc = document_for(request, doc_id, account.id)
+        doc = document_for(request, doc_id, account.id, allow_group_shared=True)
         if not doc:
             raise ApiProblem(404, "Document not found.", "document_not_found")
         response.headers["Cache-Control"] = "private, no-store"
@@ -309,7 +332,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def chat_with_document(
         body: ChatRequest, request: Request, account: OptionalAccount, accept_language: str = Header(default="en")
     ) -> dict:
-        doc = document_for(request, str(body.document_id), account.id if account else None, with_chunks=True)
+        doc = document_for(
+            request,
+            str(body.document_id),
+            account.id if account else None,
+            with_chunks=True,
+            allow_group_shared=True,
+        )
         pdf_path = pdf_path_for(request, doc) if doc else None
         if not doc or not pdf_path:
             raise ApiProblem(404, "Document not found.", "document_not_found")

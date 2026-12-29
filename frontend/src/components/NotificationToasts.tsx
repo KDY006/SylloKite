@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { AlertTriangle, Bell, CheckCircle2, Coffee, Play, Timer, X } from "lucide-react";
 import { WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
@@ -43,6 +44,7 @@ const toastMeta: Record<
 };
 
 export function NotificationToasts() {
+  const pathname = usePathname();
   const { locale } = usePreferences();
   const copy = accountCopy[locale];
   const {
@@ -57,11 +59,15 @@ export function NotificationToasts() {
 
   if (activeToasts.length === 0) return null;
 
+  const positionClass = pathname?.startsWith("/workspace/")
+    ? "bottom-24 right-5"
+    : "bottom-4 right-4";
+
   return (
     <div
       aria-live="polite"
       aria-label={copy.notificationsTitle}
-      className="no-print pointer-events-none fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3"
+      className={`no-print pointer-events-none fixed z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-3 ${positionClass}`}
     >
       {activeToasts.map((toast) => {
         const meta = toastMeta[toast.type] ?? toastMeta.reminder;

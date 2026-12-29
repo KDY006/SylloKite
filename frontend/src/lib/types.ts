@@ -29,6 +29,7 @@ export interface DocumentMeta {
   is_sample: boolean;
   status: string;
   created_at: string;
+  is_owner?: boolean;
 }
 
 export interface Flashcard {
@@ -138,4 +139,98 @@ export interface CardProgress {
   card_index: number;
   status: "review" | "mastered";
   review_count: number;
+}
+
+export interface AiTocNode {
+  title: string;
+  page: number;
+  children?: AiTocNode[];
+}
+
+export interface MindmapNode {
+  label: string;
+  page?: number | null;
+  children?: MindmapNode[];
+}
+
+export interface DocumentInsights {
+  toc: AiTocNode[] | null;
+  summary_md: string | null;
+  mindmap: MindmapNode | null;
+  updated_at: string | null;
+  migrated: boolean;
+}
+
+export interface DocumentSummaryResponse {
+  summary_md: string;
+  scope: "document" | "page";
+  page: number | null;
+  cached: boolean;
+}
+
+export type SelectToAskAction = "explain" | "summarize" | "flashcard";
+
+export interface SelectToAskPayload {
+  action: SelectToAskAction;
+  text: string;
+  page: number;
+}
+
+export type GroupRole = "owner" | "member";
+
+export type SlideNoteColor = "yellow" | "mint" | "sky";
+
+export interface StudyGroupSummary {
+  id: string;
+  name: string;
+  subject: string | null;
+  invite_code: string;
+  max_members: number;
+  owner_id: string;
+  role: GroupRole;
+  member_count: number;
+  document_count: number;
+  created_at: string;
+}
+
+export interface StudyGroupMember {
+  user_id: string;
+  display_name: string;
+  role: GroupRole;
+  joined_at: string;
+}
+
+export interface StudyGroupDocument {
+  document_id: string;
+  title: string;
+  page_count: number;
+  shared_by: string;
+  shared_by_name: string;
+  shared_at: string;
+  study_pack_count: number;
+}
+
+export interface StudyGroupDetail {
+  id: string;
+  name: string;
+  subject: string | null;
+  invite_code: string;
+  max_members: number;
+  owner_id: string;
+  role: GroupRole;
+  created_at: string;
+  members: StudyGroupMember[];
+  documents: StudyGroupDocument[];
+}
+
+export interface SlideNote {
+  id: string;
+  group_id: string;
+  document_id: string;
+  page_number: number;
+  author_id: string;
+  author_name: string;
+  content: string;
+  color: SlideNoteColor;
+  created_at: string;
 }
