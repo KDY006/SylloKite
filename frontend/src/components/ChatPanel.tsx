@@ -20,6 +20,7 @@ interface ChatPanelProps {
   onSelectCitation: (citation: Citation) => void;
   pendingPrompt?: PendingChatPrompt | null;
   onPendingPromptHandled?: () => void;
+  isVisible?: boolean;
 }
 
 // Pattern source for inline markdown: inline code, bold, italic, IEEE [1], or legacy [p. 3] / [tr. 3].
@@ -318,6 +319,7 @@ export function ChatPanel({
   onSelectCitation,
   pendingPrompt = null,
   onPendingPromptHandled,
+  isVisible = true,
 }: ChatPanelProps) {
   const { locale, t } = usePreferences();
   const accountId = useAccountId();
@@ -328,10 +330,12 @@ export function ChatPanel({
   const [historyReady, setHistoryReady] = useState(!accountId);
   const [error, setError] = useState<ErrorMessage | "">("");
   const handledPromptIdRef = useRef<number | null>(null);
+  const didScrollInitialHistoryRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
   const askQuestionRef = useRef<(questionText: string, appendUser: boolean) => Promise<void>>(
     async () => {},
   );
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === "undefined" || accountId) return [];
     try {
@@ -423,9 +427,22 @@ export function ChatPanel({
   }, [pendingPrompt, historyReady, loading, onPendingPromptHandled]);
 
   useEffect(() => {
-    if (messages.length === 0 && !loading) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, loading]);
+    if (!isVisible) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    if (messages.length > 0 && !didScrollInitialHistoryRef.current && historyReady) {
+      didScrollInitialHistoryRef.current = true;
+      prevMessageCountRef.current = messages.length;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    if (messages.length > prevMessageCountRef.current || loading) {
+      prevMessageCountRef.current = messages.length;
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages.length, loading, historyReady, isVisible]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -434,8 +451,17 @@ export function ChatPanel({
 
   return (
     <div className="flex h-full flex-col bg-canvas/70">
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
-        {messages.length === 0 && (
+      <div ref={scrollContainerRef} className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+        {!historyReady && messages.length === 0 && (
+          <div
+            role="status"
+            className="rounded-2xl border border-line bg-canvas px-4 py-3 text-xs font-medium text-subtle"
+          >
+            <span className="animate-pulse">{t.chatHistoryLoading}</span>
+          </div>
+        )}
+
+        {historyReady && messages.length === 0 && (
           <div className="sticky-note mt-2 p-5 text-sm text-muted">
             <WashiTape variant="sky" className="-top-2.5 left-8 -rotate-2" />
             <p className="font-display text-xl tracking-wide text-ink">
@@ -548,7 +574,6 @@ export function ChatPanel({
             )}
           </div>
         )}
-        <div ref={messagesEndRef} />
       </div>
 
       <form onSubmit={handleSubmit} className="border-t border-line bg-surface p-3">

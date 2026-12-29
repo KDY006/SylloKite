@@ -150,8 +150,10 @@ function WorkspaceDocument({
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("pdf");
 
   // SylloKite AI right panel in Read PDF mode (2 lightweight tabs: Q&A + Notes)
+  // Default open (docked) on desktop (>= 1024px) once doc loads; closed on mobile (< 1024px).
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMode, setAiMode] = useState<AiPanelMode>("docked");
+  const didInitAiOpenRef = useRef(false);
   const [activeTab, setActiveTab] = useState<PdfAiTab>("chat");
   const [aiPanelWidth, setAiPanelWidth] = useState<number>(AI_DEFAULT_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
@@ -242,6 +244,13 @@ function WorkspaceDocument({
       .then((data) => {
         if (!active) return;
         setDoc(data);
+        if (!didInitAiOpenRef.current) {
+          didInitAiOpenRef.current = true;
+          if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
+            setAiMode("docked");
+            setAiOpen(true);
+          }
+        }
         setSummaryEndPage(Math.min(Math.max(1, data.page_count), 10));
         if (data.is_sample) setPdfUrl(getDocumentPdfUrl(data.id));
         else void loadTicket();
@@ -597,6 +606,15 @@ function WorkspaceDocument({
     [t],
   );
 
+  const handleToggleAiButton = useCallback(() => {
+    if (workspaceMode !== "pdf") {
+      setWorkspaceMode("pdf");
+      setAiOpen(true);
+      return;
+    }
+    setAiOpen((open) => !open);
+  }, [workspaceMode]);
+
   const handlePendingPromptHandled = useCallback(() => {
     setPendingPrompt(null);
   }, []);
@@ -767,24 +785,22 @@ function WorkspaceDocument({
               </p>
             </div>
 
-            {/* Compact mobile AI button when in PDF mode */}
-            {workspaceMode === "pdf" && (
-              <button
-                type="button"
-                onClick={() => setAiOpen((open) => !open)}
-                title={t.askSylloKiteAi}
-                aria-label={t.askSylloKiteAi}
-                aria-expanded={aiOpen}
-                className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 lg:hidden ${
-                  aiOpen
-                    ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
-                    : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
-                }`}
-              >
-                <BrandLogo size={18} />
-                <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
-              </button>
-            )}
+            {/* Compact mobile AI button (always visible across all 4 modes) */}
+            <button
+              type="button"
+              onClick={handleToggleAiButton}
+              title={t.askSylloKiteAi}
+              aria-label={t.askSylloKiteAi}
+              aria-expanded={workspaceMode === "pdf" && aiOpen}
+              className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 lg:hidden ${
+                workspaceMode === "pdf" && aiOpen
+                  ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
+                  : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
+              }`}
+            >
+              <BrandLogo size={18} />
+              <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
+            </button>
           </div>
 
           {/* 4-Pill Mode Switcher (horizontally scrollable on 390px mobile) */}
@@ -860,23 +876,21 @@ function WorkspaceDocument({
                 )}
               </>
             )}
-            {workspaceMode === "pdf" && (
-              <button
-                type="button"
-                onClick={() => setAiOpen((open) => !open)}
-                title={t.askSylloKiteAi}
-                aria-label={t.askSylloKiteAi}
-                aria-expanded={aiOpen}
-                className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 ${
-                  aiOpen
-                    ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
-                    : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
-                }`}
-              >
-                <BrandLogo size={18} />
-                <span>{t.aiAssistantTitle}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleToggleAiButton}
+              title={t.askSylloKiteAi}
+              aria-label={t.askSylloKiteAi}
+              aria-expanded={workspaceMode === "pdf" && aiOpen}
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 ${
+                workspaceMode === "pdf" && aiOpen
+                  ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
+                  : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
+              }`}
+            >
+              <BrandLogo size={18} />
+              <span>{t.aiAssistantTitle}</span>
+            </button>
           </div>
         </header>
 
@@ -947,12 +961,12 @@ function WorkspaceDocument({
             </div>
           )}
 
-          {aiOpen && (
-            <aside
-              aria-label={t.aiAssistantTitle}
-              style={aiPanelStyle}
-              className={aiPanelContainerClass}
-            >
+          {/* Keep AI panel mounted across open/close and mode switches so chat history & notes state stay intact */}
+          <aside
+            aria-label={t.aiAssistantTitle}
+            style={aiOpen ? aiPanelStyle : undefined}
+            className={aiOpen ? aiPanelContainerClass : "hidden"}
+          >
               {/* AI Assistant Header */}
               <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
@@ -1049,6 +1063,7 @@ function WorkspaceDocument({
                     onSelectCitation={handleSelectCitation}
                     pendingPrompt={pendingPrompt}
                     onPendingPromptHandled={handlePendingPromptHandled}
+                    isVisible={workspaceMode === "pdf" && aiOpen && activeTab === "chat"}
                   />
                 </div>
 
@@ -1170,7 +1185,6 @@ function WorkspaceDocument({
                 </div>
               )}
             </aside>
-          )}
         </div>
 
         {/* MODE 2: Full-Screen Summary Study Sheet */}
