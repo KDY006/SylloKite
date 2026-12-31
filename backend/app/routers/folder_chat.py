@@ -8,13 +8,14 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.auth import CurrentAccount
 from app.core.config import Settings
-from app.core.rate_limit import enforce_ai_rate_limit, record_ai_quota_usage
+from app.core.deps import quota_recorder_for, repo_for, resolve_gemini_api_key
+from app.core.rate_limit import enforce_ai_rate_limit
 from app.services.study_ai import (
     MAX_FOLDER_CHAT_DOCS,
     MAX_FOLDER_CHAT_HISTORY,
     generate_folder_chat_reply,
 )
-from app.storage.cloud import ApiProblem, CloudRepository, cloud_for
+from app.storage.cloud import ApiProblem
 from app.study_tools.localization import study_language
 
 router = APIRouter(prefix="/api")
@@ -63,15 +64,6 @@ class FolderChatResponse(BaseModel):
     fallback_reason: str | None = None
 
 
-def _repo_for(request: Request) -> CloudRepository:
-    override = request.app.dependency_overrides.get(cloud_for)
-    if override is not None:
-        return override()
-    from app import main as app_main
-
-    return app_main.cloud_for(request)
-
-
 @router.post("/folders/{folder_id}/chat", response_model=FolderChatResponse)
 def chat_with_folder(
     folder_id: UUID,
@@ -82,7 +74,7 @@ def chat_with_folder(
     x_gemini_api_key: str | None = Header(default=None),
 ) -> dict:
     settings: Settings = request.app.state.settings
-    repo = _repo_for(request)
+    repo = repo_for(request)
 
     folder = repo.folder(str(folder_id), account.id)
     if not folder:
@@ -120,12 +112,8 @@ def chat_with_folder(
     for doc in docs:
         doc.chunks = chunks_by_doc.get(doc.id, [])
 
-    byok_key = (x_gemini_api_key or "").strip()
-    api_key = byok_key or (settings.gemini_api_key or "").strip()
+    api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
     language = study_language(accept_language)
-    on_api_call = (
-        None if byok_key else (lambda: record_ai_quota_usage(request, repo=repo))
-    )
 
     trimmed_history = [
         {"role": turn.role, "content": turn.content}
@@ -141,7 +129,7 @@ def chat_with_folder(
         api_key=api_key,
         model=settings.gemini_model_fast,
         fallback_model=settings.gemini_model_fallback,
-        on_api_call=on_api_call,
+        on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
     )
 
     return {

@@ -19,11 +19,11 @@ from app.core.auth import (
     verify_pdf_ticket,
 )
 from app.core.config import Settings, get_settings
+from app.core.deps import optional_repo_for, quota_recorder_for, resolve_gemini_api_key
 from app.core.rate_limit import (
     enforce_ai_rate_limit,
     get_trusted_client_ip,
     has_byok_key,
-    record_ai_quota_usage,
 )
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import PdfValidationError, parse_pdf_bytes
@@ -357,29 +357,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not doc or not pdf_path:
             raise ApiProblem(404, "Document not found.", "document_not_found")
 
-        byok_key = (x_gemini_api_key or "").strip()
+        api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
         rate_repo = None
         # Keep anonymous sample chat deterministic (0 server AI quota spent); use Gemini for signed-in users or BYOK.
-        if doc.id == SAMPLE_DOC_ID and account is None and not byok_key:
+        if doc.id == SAMPLE_DOC_ID and account is None and not is_byok:
             api_key = ""
         else:
-            rate_repo = (
-                cloud_for(request)
-                if (cfg.supabase_url and cfg.supabase_service_role_key)
-                else None
-            )
+            rate_repo = optional_repo_for(request)
             enforce_ai_rate_limit(
                 request,
                 action="chat",
                 account_id=account.id if account else None,
                 repo=rate_repo,
             )
-            api_key = byok_key or (cfg.gemini_api_key or "").strip()
 
         language = study_language(accept_language)
-        on_api_call = (
-            None if byok_key else (lambda: record_ai_quota_usage(request, repo=rate_repo))
-        )
         answer, citations, ai_fallback, fallback_reason = generate_chat_reply(
             doc,
             question=body.question,
@@ -388,7 +380,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             api_key=api_key,
             model=cfg.gemini_model_fast,
             fallback_model=cfg.gemini_model_fallback,
-            on_api_call=on_api_call,
+            on_api_call=quota_recorder_for(request, rate_repo, is_byok=is_byok),
         )
 
         if account:
@@ -449,9 +441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             account_id=account.id,
             repo=repo,
         )
-        byok_key = (x_gemini_api_key or "").strip()
-        api_key = byok_key or (cfg.gemini_api_key or "").strip()
-        on_api_call = None if byok_key else (lambda: record_ai_quota_usage(request, repo=repo))
+        api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
         summary_md, flashcards, quizzes, ai_fallback = generate_study_pack_content(
             doc,
             start_page=body.start_page,
@@ -461,7 +451,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             api_key=api_key,
             model=cfg.gemini_model_fast,
             fallback_model=cfg.gemini_model_fallback,
-            on_api_call=on_api_call,
+            on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
         )
 
         pack = repo.create_pack(

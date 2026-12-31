@@ -15,6 +15,7 @@ from app.services.insights import (
     _clamp_page,
     _page_texts,
     _parse_json_payload,
+    build_range_excerpt,
     call_gemini_text,
     call_gemini_text_with_reason,
     format_fallback_reason,
@@ -370,29 +371,6 @@ def generate_chat_reply(
     return answer, citations, True, fallback_reason
 
 
-def _build_range_excerpt(doc: StoredDocument, start_page: int, end_page: int) -> str:
-    pages = [(p, txt) for p, txt in _page_texts(doc) if start_page <= p <= end_page]
-    if not pages:
-        return ""
-    per_page_budget = max(200, (MAX_PACK_EXCERPT_CHARS // max(1, len(pages))) - 18)
-    blocks: list[str] = []
-    total_len = 0
-    for p_num, text in pages:
-        snippet = text[:per_page_budget].strip()
-        if not snippet:
-            continue
-        block = f"[Page {p_num}]\n{snippet}"
-        added = len(block) + (2 if blocks else 0)
-        if total_len + added > MAX_PACK_EXCERPT_CHARS:
-            rem = MAX_PACK_EXCERPT_CHARS - total_len - (2 if blocks else 0)
-            if rem > 48:
-                blocks.append(block[:rem])
-            break
-        blocks.append(block)
-        total_len += added
-    return "\n\n".join(blocks)[:MAX_PACK_EXCERPT_CHARS]
-
-
 def _shuffle_quiz_options(options: list[str], answer_idx: int) -> tuple[list[str], int]:
     """Randomly permute quiz options while preserving the exact correct answer index."""
     tagged = [(opt, idx == answer_idx) for idx, opt in enumerate(options)]
@@ -483,7 +461,13 @@ def generate_study_pack_content(
     Returns (summary_md, flashcards, quizzes, ai_fallback).
     """
     if api_key:
-        excerpt = _build_range_excerpt(doc, start_page, end_page)
+        excerpt = build_range_excerpt(
+            doc,
+            start_page,
+            end_page,
+            max_chars=MAX_PACK_EXCERPT_CHARS,
+            min_per_page=200,
+        )
         if excerpt:
             prompt = build_study_pack_prompt(
                 title=doc.title,

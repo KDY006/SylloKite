@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 
-from app.core.auth import Account, CurrentAccount
+from app.core.auth import CurrentAccount
+from app.core.deps import resolve_author_name
 from app.core.rate_limit import enforce_group_join_rate_limit
 from app.schemas.groups import (
     DeleteGroupResponse,
@@ -28,26 +29,6 @@ from app.storage.cloud import CloudRepository, cloud_for
 
 router = APIRouter(prefix="/api")
 Cloud = Annotated[CloudRepository, Depends(cloud_for)]
-
-
-def _resolve_author_name(repo: CloudRepository, account: Account) -> str:
-    stored = ""
-    try:
-        profile = repo.profile(account.id)
-        stored = str(profile.get("display_name") or "").strip()
-    except HTTPException:
-        stored = ""
-    meta = account.display_name.strip()
-    email_prefix = account.email.split("@", 1)[0].strip() if "@" in account.email else ""
-    if stored and stored != "Student":
-        return stored[:80]
-    if meta:
-        return meta[:80]
-    if email_prefix:
-        return email_prefix[:80]
-    if stored:
-        return stored[:80]
-    return "Student"
 
 
 @router.get("/groups", response_model=list[StudyGroupSummary])
@@ -176,7 +157,7 @@ def create_slide_note(
     account: CurrentAccount,
     repo: Cloud,
 ) -> dict:
-    author_name = _resolve_author_name(repo, account)
+    author_name = resolve_author_name(repo, account)
     rects = [r.model_dump() for r in body.rects_json] if body.rects_json is not None else None
     return repo.create_slide_note(
         str(group_id),

@@ -19,7 +19,6 @@ import {
   Check,
   Copy,
   FileText,
-  KeyRound,
   Layers,
   MessageSquare,
   Minimize2,
@@ -33,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { useAccountId } from "@/components/AccountNav";
+import { AiQuotaStrip } from "@/components/AiQuotaStrip";
 import { AppShell } from "@/components/AppShell";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ChatPanel, type PendingChatPrompt } from "@/components/ChatPanel";
@@ -44,10 +44,8 @@ import { usePreferences } from "@/components/Preferences";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
 import { accountCopy } from "@/lib/account-copy";
 import {
-  AI_USED_EVENT,
   createDocumentNote,
   deleteDocumentNote,
-  fetchAiQuota,
   fetchDocument,
   fetchDocumentGroups,
   fetchDocumentInsights,
@@ -66,9 +64,7 @@ import {
   type ErrorMessage,
 } from "@/lib/api";
 import { groupNotesCopy } from "@/lib/group-notes-copy";
-import { formatAiModelName } from "@/lib/messages";
 import type {
-  AiQuotaStatus,
   AiTocNode,
   Citation,
   DocumentMeta,
@@ -98,7 +94,7 @@ const AI_DEFAULT_WIDTH = 420;
 function WorkspaceLoadingFallback() {
   const { t } = usePreferences();
   return (
-    <AppShell defaultCollapsed={true}>
+    <AppShell>
       <div className="flex min-h-[60vh] items-center justify-center text-sm text-subtle">
         <p role="status">{t.workspaceLoading}</p>
       </div>
@@ -193,6 +189,7 @@ function WorkspaceDocument({
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState<ErrorMessage | "">("");
   const [summaryCopied, setSummaryCopied] = useState(false);
+  const summaryCopyTimerRef = useRef<number | null>(null);
 
   const [mindmap, setMindmap] = useState<MindmapNode | null>(null);
   const [mindmapLoading, setMindmapLoading] = useState(false);
@@ -217,9 +214,6 @@ function WorkspaceDocument({
   const [notesRefreshing, setNotesRefreshing] = useState(false);
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
   const [highlightedNoteSeq, setHighlightedNoteSeq] = useState(0);
-
-  // AI Quota indicator
-  const [aiQuota, setAiQuota] = useState<AiQuotaStatus | null>(null);
 
   const activeGroup =
     sharedGroups.find((g) => g.id === activeGroupId) ??
@@ -382,26 +376,12 @@ function WorkspaceDocument({
   }, [accountId, documentId, effectiveGroupId, notesKey]);
 
   useEffect(() => {
-    if (!accountId) return;
-    let active = true;
-
-    const loadQuota = () => {
-      fetchAiQuota()
-        .then((data) => {
-          if (active) setAiQuota(data);
-        })
-        .catch(() => {
-          // Quota display is best-effort
-        });
-    };
-
-    loadQuota();
-    window.addEventListener(AI_USED_EVENT, loadQuota);
     return () => {
-      active = false;
-      window.removeEventListener(AI_USED_EVENT, loadQuota);
+      if (summaryCopyTimerRef.current !== null) {
+        window.clearTimeout(summaryCopyTimerRef.current);
+      }
     };
-  }, [accountId]);
+  }, []);
 
   useEffect(() => {
     if (!aiOpen || aiMode !== "floating" || workspaceMode !== "pdf") return;
@@ -700,7 +680,13 @@ function WorkspaceDocument({
     try {
       await navigator.clipboard.writeText(activeSummary);
       setSummaryCopied(true);
-      window.setTimeout(() => setSummaryCopied(false), 1800);
+      if (summaryCopyTimerRef.current !== null) {
+        window.clearTimeout(summaryCopyTimerRef.current);
+      }
+      summaryCopyTimerRef.current = window.setTimeout(() => {
+        summaryCopyTimerRef.current = null;
+        setSummaryCopied(false);
+      }, 1800);
     } catch {
       // ignore clipboard denial
     }
@@ -708,7 +694,7 @@ function WorkspaceDocument({
 
   if (error) {
     return (
-      <AppShell defaultCollapsed={true}>
+      <AppShell>
         <main className="mx-auto max-w-md px-6 pt-16 text-center">
           <div className="rounded-2xl border border-line bg-surface p-6 shadow-xs">
             <p role="alert" className="text-sm font-medium text-danger">
@@ -728,7 +714,7 @@ function WorkspaceDocument({
 
   if (!doc) {
     return (
-      <AppShell defaultCollapsed={true}>
+      <AppShell>
         <div className="flex min-h-[60vh] items-center justify-center text-sm text-subtle">
           <p role="status">{t.workspaceLoading}</p>
         </div>
@@ -737,11 +723,6 @@ function WorkspaceDocument({
   }
 
   const isSharedReadOnly = doc.is_owner === false;
-  const quotaRatio =
-    aiQuota && aiQuota.rpd_limit > 0 ? aiQuota.rpd_used / aiQuota.rpd_limit : 0;
-  const quotaPercent = Math.min(100, Math.max(0, Math.round(quotaRatio * 100)));
-  const quotaTone =
-    quotaRatio > 0.9 ? "danger" : quotaRatio >= 0.7 ? "warning" : "mint";
 
   const aiPanelContainerClass =
     aiMode === "docked"
@@ -1150,70 +1131,7 @@ function WorkspaceDocument({
                 </div>
               </div>
 
-              {/* Compact AI Quota Footer Strip */}
-              {aiQuota && (
-                <div
-                  aria-label={t.aiQuotaAriaLabel}
-                  className="border-t border-dashed border-line bg-paper-alt/90 px-3.5 py-2"
-                >
-                  {aiQuota.is_byok ? (
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="inline-flex shrink-0 items-center rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 font-mono text-[10px] font-bold tracking-wide text-hl-mint-ink">
-                          {t.aiQuotaByokBadge}
-                        </span>
-                        <span className="truncate font-medium text-ink">
-                          {formatAiModelName(aiQuota.model)}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-subtle">{t.aiQuotaByokHint}</span>
-                    </div>
-                  ) : (
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]">
-                        <span className="min-w-0 truncate font-medium text-muted">
-                          <span className="text-ink">{formatAiModelName(aiQuota.model)}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span
-                            className={`font-mono tabular-nums ${
-                              quotaTone === "danger"
-                                ? "font-semibold text-danger"
-                                : quotaTone === "warning"
-                                  ? "font-semibold text-warning"
-                                  : "text-muted"
-                            }`}
-                          >
-                            {t.aiQuotaToday(aiQuota.rpd_used, aiQuota.rpd_limit)}
-                          </span>
-                        </span>
-
-                        {quotaTone === "danger" && (
-                          <Link
-                            href="/settings"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-danger-line bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger transition hover:opacity-90"
-                          >
-                            <KeyRound aria-hidden="true" className="h-2.5 w-2.5" />
-                            <span>{t.aiQuotaAddKey}</span>
-                          </Link>
-                        )}
-                      </div>
-
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            quotaTone === "danger"
-                              ? "bg-danger"
-                              : quotaTone === "warning"
-                                ? "bg-warning"
-                                : "bg-success"
-                          }`}
-                          style={{ width: `${quotaPercent}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <AiQuotaStrip enabled={Boolean(accountId)} />
             </aside>
         </div>
 

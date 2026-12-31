@@ -298,7 +298,7 @@ export function SettingsScreen() {
 
   return (
     <AppShell mobileTitle={copy.settings}>
-      <main className="mx-auto max-w-3xl px-5 py-8 sm:px-8">
+      <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
         <div className="mb-6">
           <h1 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">
             {copy.settings}
@@ -306,44 +306,46 @@ export function SettingsScreen() {
           <p className="mt-1.5 text-sm text-muted">{copy.settingsSubtitle}</p>
         </div>
 
-        {/* 4 Paper-Cut Index Tabs (horizontally scrollable on 390px mobile) */}
-        <div
-          role="tablist"
-          aria-label={copy.settingsTabsNav}
-          className="no-print -mb-px flex gap-1.5 overflow-x-auto px-1 pb-0 pt-1"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                id={`settings-tab-${tab.id}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls={`settings-panel-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`index-tab-top inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-xl border border-b-0 px-3.5 py-2 text-xs font-semibold sm:px-4 sm:text-sm ${
-                  active
-                    ? `${tab.activeClass} relative z-10 shadow-[1px_-2px_6px_rgba(43,43,43,0.06)]`
-                    : `border-line bg-paper-alt/80 text-muted ${tab.hoverClass}`
-                }`}
-              >
-                <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* 2-Column Layout on Desktop (240px Sticky Tab Nav + Spacious Content Card) */}
+        <div className="grid grid-cols-1 gap-0 lg:grid-cols-[240px_1fr] lg:items-start lg:gap-6">
+          {/* 4 Paper-Cut Index Tabs (horizontal scroll on < lg, vertical sticky nav on >= lg) */}
+          <div
+            role="tablist"
+            aria-label={copy.settingsTabsNav}
+            className="no-print -mb-px flex gap-1.5 overflow-x-auto px-1 pb-0 pt-1 lg:sticky lg:top-20 lg:mb-0 lg:flex-col lg:gap-2 lg:overflow-visible lg:px-0 lg:pt-0"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  id={`settings-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls={`settings-panel-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`index-tab-top inline-flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl border border-b-0 px-3.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm lg:min-h-11 lg:w-full lg:justify-start lg:rounded-xl lg:border-b ${
+                    active
+                      ? `${tab.activeClass} relative z-10 shadow-[1px_-2px_6px_rgba(43,43,43,0.06)] lg:border-l-4 lg:shadow-[var(--sk-paper-shadow)]`
+                      : `border-line bg-paper-alt/80 text-muted lg:border-transparent lg:bg-paper-alt/65 ${tab.hoverClass}`
+                  }`}
+                >
+                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Active Tab Paper Sheet */}
-        <div
-          id={`settings-panel-${activeTab}`}
-          role="tabpanel"
-          aria-labelledby={`settings-tab-${activeTab}`}
-          className="paper-card relative rounded-tl-none p-6 sm:p-8"
-        >
+          {/* Active Tab Paper Sheet */}
+          <div
+            id={`settings-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`settings-tab-${activeTab}`}
+            className="paper-card relative min-w-0 rounded-tl-none p-6 sm:p-8 lg:rounded-2xl"
+          >
           <WashiTape
             variant={currentTabMeta.tape}
             className="-top-2.5 right-8 rotate-2"
@@ -385,7 +387,7 @@ export function SettingsScreen() {
                   </div>
                 </div>
 
-                <div className="max-w-md">
+                <div className="max-w-lg">
                   <label
                     htmlFor="settings-display-name"
                     className="block text-xs font-medium text-muted"
@@ -455,8 +457,11 @@ export function SettingsScreen() {
                   <TopPreferencesBar />
                 </div>
 
-                {/* Study Timer & Pomodoro Alerts */}
-                <div className="max-w-lg space-y-4 border-t border-dashed border-line pt-6">
+                <div className="grid grid-cols-1 gap-6 border-t border-dashed border-line pt-6 xl:grid-cols-2 xl:items-start">
+                  {/* Left Column: Study Timer + BYOK Form */}
+                  <div className="min-w-0 space-y-6">
+                    {/* Study Timer & Pomodoro Alerts */}
+                    <div className="space-y-4">
                   <div className="flex items-center gap-2">
                     <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-hl-yellow text-hl-yellow-ink">
                       <Timer aria-hidden="true" className="h-3.5 w-3.5" />
@@ -599,9 +604,72 @@ export function SettingsScreen() {
                   </div>
                 </div>
 
-                {/* AI Model & Daily Quota Card */}
-                <div className="max-w-lg border-t border-dashed border-line pt-6">
-                  <div className="rounded-2xl border border-line bg-paper-alt/75 p-4">
+                    <form
+                      onSubmit={handleSaveByok}
+                      className="max-w-lg space-y-3 border-t border-dashed border-line pt-6"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="settings-byok" className="text-xs font-medium text-muted">
+                          {t.apiKeyLabel}
+                        </label>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            byokSaved
+                              ? "border border-hl-mint-line bg-hl-mint text-hl-mint-ink"
+                              : "bg-inset text-subtle"
+                          }`}
+                        >
+                          {byokSaved ? copy.byokActive : copy.byokEmpty}
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="settings-byok"
+                          type={showByok ? "text" : "password"}
+                          value={byokInput}
+                          onChange={(e) => setByokInput(e.target.value)}
+                          placeholder="AIza..."
+                          className={passwordFieldClass}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowByok((prev) => !prev)}
+                          aria-label={showByok ? copy.hidePassword : copy.showPassword}
+                          className="absolute right-2 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
+                        >
+                          {showByok ? (
+                            <EyeOff aria-hidden="true" className="h-4 w-4" />
+                          ) : (
+                            <Eye aria-hidden="true" className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                      <div className="flex items-start gap-2 rounded-xl border border-hl-mint-line/70 bg-hl-mint/60 px-3 py-2 text-xs text-hl-mint-ink">
+                        <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>{t.apiKeyStorage}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          className="min-h-9 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+                        >
+                          {byokFlash ? t.saved : t.saveKey}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearByok}
+                          className="min-h-9 rounded-xl border border-line px-3 py-2 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                        >
+                          {t.clearKey}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {/* Right Column: AI Model Quota + Usage Transparency */}
+                  <div className="min-w-0 space-y-6">
+                    {/* AI Model & Daily Quota Card */}
+                    <div className="rounded-2xl border border-line bg-paper-alt/75 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-hl-sky text-hl-sky-ink">
@@ -747,71 +815,9 @@ export function SettingsScreen() {
                       })()
                     )}
                   </div>
-                </div>
-
-                <form
-                  onSubmit={handleSaveByok}
-                  className="max-w-md space-y-3 border-t border-dashed border-line pt-6"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="settings-byok" className="text-xs font-medium text-muted">
-                      {t.apiKeyLabel}
-                    </label>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        byokSaved
-                          ? "border border-hl-mint-line bg-hl-mint text-hl-mint-ink"
-                          : "bg-inset text-subtle"
-                      }`}
-                    >
-                      {byokSaved ? copy.byokActive : copy.byokEmpty}
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      id="settings-byok"
-                      type={showByok ? "text" : "password"}
-                      value={byokInput}
-                      onChange={(e) => setByokInput(e.target.value)}
-                      placeholder="AIza..."
-                      className={passwordFieldClass}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowByok((prev) => !prev)}
-                      aria-label={showByok ? copy.hidePassword : copy.showPassword}
-                      className="absolute right-2 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
-                    >
-                      {showByok ? (
-                        <EyeOff aria-hidden="true" className="h-4 w-4" />
-                      ) : (
-                        <Eye aria-hidden="true" className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                  <div className="flex items-start gap-2 rounded-xl border border-hl-mint-line/70 bg-hl-mint/60 px-3 py-2 text-xs text-hl-mint-ink">
-                    <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{t.apiKeyStorage}</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="submit"
-                      className="min-h-9 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
-                    >
-                      {byokFlash ? t.saved : t.saveKey}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleClearByok}
-                      className="min-h-9 rounded-xl border border-line px-3 py-2 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                    >
-                      {t.clearKey}
-                    </button>
-                  </div>
-                </form>
 
                 {/* Gemini API Usage Transparency Card */}
-                <div className="max-w-lg rounded-2xl border border-line bg-paper-alt/75 p-4">
+                <div className="rounded-2xl border border-line bg-paper-alt/75 p-4">
                   <div className="flex items-start gap-2.5">
                     <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-hl-yellow text-hl-yellow-ink">
                       <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
@@ -857,6 +863,8 @@ export function SettingsScreen() {
                     </div>
                   </div>
                 </div>
+                  </div>
+                </div>
               </div>
             </section>
           )}
@@ -885,8 +893,8 @@ export function SettingsScreen() {
                 </p>
               )}
 
-              <div className="mt-6 grid gap-6 sm:grid-cols-2">
-                <form onSubmit={handleUpdateEmail} className="space-y-3">
+              <div className="mt-6 grid gap-6 xl:grid-cols-2">
+                <form onSubmit={handleUpdateEmail} className="max-w-lg space-y-3">
                   <label className="block text-xs font-medium text-muted">
                     {copy.newEmail}
                     <input
@@ -920,7 +928,7 @@ export function SettingsScreen() {
                   )}
                 </form>
 
-                <form onSubmit={handleUpdatePassword} className="space-y-3">
+                <form onSubmit={handleUpdatePassword} className="max-w-lg space-y-3">
                   <div className="block text-xs font-medium text-muted">
                     <label htmlFor="settings-new-password" className="block">
                       {copy.newPassword}
@@ -1047,7 +1055,7 @@ export function SettingsScreen() {
                 </p>
               )}
 
-              <form onSubmit={handleDeleteAccount} className="mt-5 max-w-md space-y-3">
+              <form onSubmit={handleDeleteAccount} className="mt-5 max-w-lg space-y-3">
                 <label className="block text-xs font-medium text-muted">
                   {copy.deleteConfirmLabel}
                   <input
@@ -1082,6 +1090,7 @@ export function SettingsScreen() {
               </form>
             </section>
           )}
+          </div>
         </div>
       </main>
     </AppShell>

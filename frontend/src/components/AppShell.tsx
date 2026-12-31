@@ -68,8 +68,6 @@ const binderIconTone: Record<TabTone, string> = {
 
 export interface AppShellProps {
   children: ReactNode;
-  /** Retained optional for compatibility with existing pages */
-  defaultCollapsed?: boolean;
   fullBleed?: boolean;
   mobileTitle?: string;
   /** Contextual left header slot (e.g., Workspace back button + document title) */
@@ -145,6 +143,7 @@ export function AppShell({
   const displayName = getDisplayName(profile);
   const initial = getInitial(displayName, locale);
   const hasCustomWorkspaceHeader = Boolean(headerLeft || headerCenter);
+  const isConstrainedHeader = !hasCustomWorkspaceHeader && !fullBleed;
 
   const navItems: Array<{
     href: string;
@@ -187,10 +186,17 @@ export function AppShell({
     >
       {/* Desktop Top Binder-Tab Bar (~52px) */}
       <header
-        className={`binder-bar no-print hidden h-[52px] shrink-0 items-stretch justify-between gap-3 px-4 lg:flex xl:px-5 ${
+        className={`binder-bar no-print hidden h-[52px] shrink-0 lg:block ${
           fullBleed ? "relative z-40" : "sticky top-0 z-40"
         }`}
       >
+        <div
+          className={`flex h-full w-full items-stretch justify-between gap-3 ${
+            isConstrainedHeader
+              ? "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8"
+              : "px-4 xl:px-5"
+          }`}
+        >
         {/* Left: Workspace Context OR Brand + 4 Top Binder-Tabs */}
         {hasCustomWorkspaceHeader ? (
           <div className="flex min-w-0 flex-1 items-center gap-2 lg:max-w-[34%]">
@@ -360,11 +366,14 @@ export function AppShell({
             </div>
           )}
         </div>
+        </div>
       </header>
 
       {/* Mobile Compact Top Bar (< 1024px) */}
       <header
-        className={`binder-bar no-print flex h-[52px] shrink-0 items-center justify-between gap-2 px-3 lg:hidden ${
+        className={`binder-bar no-print flex h-[52px] shrink-0 items-center justify-between gap-2 lg:hidden ${
+          isConstrainedHeader ? "px-4 sm:px-6" : "px-3"
+        } ${
           fullBleed ? "relative z-40" : "sticky top-0 z-40"
         }`}
       >

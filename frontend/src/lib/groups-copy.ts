@@ -17,9 +17,7 @@ const en = {
   openingGroup: "Opening group…",
   roleOwner: "Owner",
   roleMember: "Member",
-  membersCountLabel: (count: number, max: number) => `${count}/${max} members`,
   documentsCountLabel: (count: number) => `${count} ${count === 1 ? "PDF" : "PDFs"}`,
-  inviteCodeShortLabel: "Code",
   noSubject: "General study",
 
   // Create group modal
@@ -193,9 +191,7 @@ const vi: typeof en = {
   openingGroup: "Đang mở nhóm…",
   roleOwner: "Trưởng nhóm",
   roleMember: "Thành viên",
-  membersCountLabel: (count: number, max: number) => `${count}/${max} thành viên`,
   documentsCountLabel: (count: number) => `${count} tài liệu PDF`,
-  inviteCodeShortLabel: "Mã mời",
   noSubject: "Học tập chung",
 
   // Create group modal

@@ -371,7 +371,7 @@ export default function StudyGroupDetailPage() {
 
   return (
     <AppShell mobileTitle={group?.name || copy.pageTitle}>
-      <main className="mx-auto max-w-5xl px-4 py-7 sm:px-8 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
         {/* Back Link */}
         <div className="mb-5">
           <Link

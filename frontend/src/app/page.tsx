@@ -17,6 +17,7 @@ import {
   MessageSquareQuote,
   Settings,
   TrendingUp,
+  Users,
 } from "lucide-react";
 import { getDisplayName, useAccountId, useAccountProfile } from "@/components/AccountNav";
 import { AppShell } from "@/components/AppShell";
@@ -177,6 +178,15 @@ function HomeContent({
         badgeClass: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
       },
       {
+        href: "/groups",
+        title: t.shortcutGroupsTitle,
+        description: t.shortcutGroupsDesc,
+        action: t.shortcutGroupsAction,
+        icon: Users,
+        tape: "pink" as const,
+        badgeClass: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
+      },
+      {
         href: "/history",
         title: t.shortcutProgressTitle,
         description: t.shortcutProgressDesc,
@@ -191,15 +201,15 @@ function HomeContent({
         description: t.shortcutSettingsDesc,
         action: t.shortcutSettingsAction,
         icon: Settings,
-        tape: "pink" as const,
-        badgeClass: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
+        tape: "yellow" as const,
+        badgeClass: "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink",
       },
     ];
 
     return (
       <AppShell>
-        <div className="flex min-h-[calc(100vh-3.5rem)] flex-col lg:min-h-screen">
-          <main className="mx-auto w-full max-w-5xl flex-1 px-5 pb-16 pt-10 sm:px-8 lg:pt-12">
+        <div className="flex min-h-[calc(100vh-52px)] flex-col">
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-16 pt-8 sm:px-6 lg:px-8 lg:pt-10">
             {/* Personal Study-Journal Greeting */}
             <header>
               <h1 className="font-display text-4xl leading-[1.1] tracking-normal text-ink sm:text-5xl">
@@ -216,12 +226,12 @@ function HomeContent({
                   t.welcomeBackFallback
                 )}
               </h1>
-              <p className="mt-3 max-w-[58ch] text-sm leading-relaxed text-muted sm:text-base">
+              <p className="mt-2.5 max-w-[64ch] text-sm leading-relaxed text-muted sm:text-base">
                 {t.homeSignedInSubtitle}
               </p>
             </header>
 
-            {/* Primary Shortcut Card 1: Upload New PDF (Inline Dropzone) */}
+            {/* Primary Shortcut Card: Upload New PDF (Inline Dropzone) */}
             <section
               aria-label={t.shortcutUploadTitle}
               onDragOver={(e) => {
@@ -235,7 +245,7 @@ function HomeContent({
                 const f = e.dataTransfer.files?.[0];
                 if (f) void handleFile(f);
               }}
-              className={`paper-card relative mt-9 p-6 transition sm:p-7 ${
+              className={`paper-card relative mt-7 p-6 transition sm:p-7 ${
                 dragActive ? "border-accent bg-hl-sky/35" : ""
               }`}
             >
@@ -311,15 +321,18 @@ function HomeContent({
               )}
             </section>
 
-            {/* Feature Shortcut Cards 2–4: Library, Study Progress, Account Settings */}
-            <section aria-label={t.shortcutsHeading} className="mt-7 grid gap-5 md:grid-cols-3">
+            {/* Feature Shortcut Cards: Library, Study Groups, Study Progress, Account Settings */}
+            <section
+              aria-label={t.shortcutsHeading}
+              className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4"
+            >
               {shortcutLinks.map((card) => {
                 const Icon = card.icon;
                 return (
                   <Link
                     key={card.href}
                     href={card.href}
-                    className="paper-card group relative flex flex-col justify-between p-6 transition hover:-translate-y-0.5 hover:border-line-strong"
+                    className="paper-card group relative flex flex-col justify-between p-5 transition hover:-translate-y-0.5 hover:border-line-strong sm:p-6"
                   >
                     <WashiTape variant={card.tape} className="-top-2.5 right-7 rotate-2" />
 
@@ -351,7 +364,7 @@ function HomeContent({
           </main>
 
           <footer className="border-t border-line bg-paper-alt/70">
-            <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-4 text-xs text-subtle sm:px-8">
+            <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-subtle sm:px-6 lg:px-8">
               <span>{t.footerNote}</span>
             </div>
           </footer>

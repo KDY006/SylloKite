@@ -30,12 +30,9 @@ export const groupNotesCopy = {
       groupName ? `“${docTitle}” is now shared in ${groupName}.` : `“${docTitle}” has been shared to the group.`,
 
     // Workspace Group Context & Tab
-    groupBadgePrefix: "Group:",
     switchGroupLabel: "Switch study group",
     openGroupTitle: "Open study group",
     sharedReadOnlyBadge: "Shared PDF",
-    openNotesQuickBtn: "Group notes",
-    openNotesPersonalBtn: "Notes",
     notesTabPersonal: "Notes",
     groupNotesTab: "Group notes",
     sharedNoPackTitle: "No Study Pack from the owner yet",
@@ -81,7 +78,6 @@ export const groupNotesCopy = {
     sourceGroupBadge: "Group",
     highlightQuoteLabel: "Highlighted passage",
     deleteNote: "Delete note",
-    deletingNote: "Deleting…",
     loadNotesError: "Could not load notes. Click Refresh to try again.",
     createNoteError: "Could not save your note. Please try again.",
     deleteNoteError: "Could not delete this note. Please try again.",
@@ -116,12 +112,9 @@ export const groupNotesCopy = {
       groupName ? `“${docTitle}” đã được chia sẻ vào nhóm ${groupName}.` : `“${docTitle}” đã được chia sẻ vào nhóm học.`,
 
     // Workspace Group Context & Tab
-    groupBadgePrefix: "Nhóm:",
     switchGroupLabel: "Chọn nhóm học",
     openGroupTitle: "Mở trang nhóm học",
     sharedReadOnlyBadge: "Tài liệu nhóm",
-    openNotesQuickBtn: "Ghi chú nhóm",
-    openNotesPersonalBtn: "Ghi chú",
     notesTabPersonal: "Ghi chú",
     groupNotesTab: "Ghi chú nhóm",
     sharedNoPackTitle: "Chủ tài liệu chưa tạo Bộ ôn tập",
@@ -167,7 +160,6 @@ export const groupNotesCopy = {
     sourceGroupBadge: "Nhóm",
     highlightQuoteLabel: "Đoạn được tô sáng",
     deleteNote: "Xóa ghi chú",
-    deletingNote: "Đang xóa…",
     loadNotesError: "Không thể tải ghi chú. Nhấn Làm mới để thử lại.",
     createNoteError: "Không thể gửi ghi chú. Vui lòng thử lại.",
     deleteNoteError: "Không thể xóa ghi chú này. Vui lòng thử lại.",

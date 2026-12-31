@@ -875,7 +875,7 @@ export function SubjectLibrary() {
   const dropTargetName = currentFolder ? currentFolder.name : ui.rootCrumb;
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-7 sm:px-8 sm:py-8">
+    <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">{pageTitle}</h1>
         {documents && (
@@ -1187,9 +1187,11 @@ export function SubjectLibrary() {
 
           {isLoading && (
             <div className="space-y-3" role="status" aria-label={copy.loading}>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 <div className="h-16 rounded-xl bg-inset motion-safe:animate-pulse" />
                 <div className="h-16 rounded-xl bg-inset motion-safe:animate-pulse" />
+                <div className="hidden h-16 rounded-xl bg-inset motion-safe:animate-pulse lg:block" />
+                <div className="hidden h-16 rounded-xl bg-inset motion-safe:animate-pulse xl:block" />
               </div>
               <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
               <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
@@ -1208,7 +1210,7 @@ export function SubjectLibrary() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {visibleFolders.map((folder) => {
                   const tone = FOLDER_TONE[folder.color] ?? FOLDER_TONE.yellow;
                   const counts = folderCounts.get(folder.id) ?? { docs: 0, subfolders: 0 };

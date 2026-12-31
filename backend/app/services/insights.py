@@ -86,29 +86,14 @@ def build_toc_excerpt(doc: StoredDocument) -> str:
 
 
 def build_document_excerpt(doc: StoredDocument) -> str:
-    """
-    Build a Free-Tier-TPM-safe excerpt evenly distributed across pages, capped at <= 32,000 chars.
-    """
-    pages = _page_texts(doc)
-    if not pages:
-        return ""
-    per_page_budget = max(120, (MAX_DOC_TOTAL_CHARS // max(1, len(pages))) - 18)
-    blocks: list[str] = []
-    total_len = 0
-    for page_num, text in pages:
-        snippet = text[:per_page_budget].strip()
-        if not snippet:
-            continue
-        block = f"[Page {page_num}]\n{snippet}"
-        added_len = len(block) + (2 if blocks else 0)
-        if total_len + added_len > MAX_DOC_TOTAL_CHARS:
-            remaining = MAX_DOC_TOTAL_CHARS - total_len - (2 if blocks else 0)
-            if remaining > 32:
-                blocks.append(block[:remaining])
-            break
-        blocks.append(block)
-        total_len += added_len
-    return "\n\n".join(blocks)[:MAX_DOC_TOTAL_CHARS]
+    """Build a Free-Tier-TPM-safe excerpt evenly distributed across pages, capped at <= 32,000 chars."""
+    return build_range_excerpt(
+        doc,
+        1,
+        max(1, int(doc.page_count or 1)),
+        max_chars=MAX_DOC_TOTAL_CHARS,
+        min_per_page=120,
+    )
 
 
 def build_page_excerpt(doc: StoredDocument, page: int) -> str:
@@ -119,12 +104,19 @@ def build_page_excerpt(doc: StoredDocument, page: int) -> str:
     return ""
 
 
-def build_range_excerpt(doc: StoredDocument, start_page: int, end_page: int) -> str:
-    """Return text for pages in [start_page, end_page], capped safely at <= 32,000 chars."""
+def build_range_excerpt(
+    doc: StoredDocument,
+    start_page: int,
+    end_page: int,
+    *,
+    max_chars: int = MAX_DOC_TOTAL_CHARS,
+    min_per_page: int = 160,
+) -> str:
+    """Return text for pages in [start_page, end_page], capped safely at <= max_chars."""
     pages = [(p, txt) for p, txt in _page_texts(doc) if start_page <= p <= end_page]
     if not pages:
         return ""
-    per_page_budget = max(160, (MAX_DOC_TOTAL_CHARS // max(1, len(pages))) - 18)
+    per_page_budget = max(min_per_page, (max_chars // max(1, len(pages))) - 18)
     blocks: list[str] = []
     total_len = 0
     for page_num, text in pages:
@@ -133,14 +125,14 @@ def build_range_excerpt(doc: StoredDocument, start_page: int, end_page: int) -> 
             continue
         block = f"[Page {page_num}]\n{snippet}"
         added_len = len(block) + (2 if blocks else 0)
-        if total_len + added_len > MAX_DOC_TOTAL_CHARS:
-            remaining = MAX_DOC_TOTAL_CHARS - total_len - (2 if blocks else 0)
+        if total_len + added_len > max_chars:
+            remaining = max_chars - total_len - (2 if blocks else 0)
             if remaining > 32:
                 blocks.append(block[:remaining])
             break
         blocks.append(block)
         total_len += added_len
-    return "\n\n".join(blocks)[:MAX_DOC_TOTAL_CHARS]
+    return "\n\n".join(blocks)[:max_chars]
 
 
 def _parse_json_payload(raw_text: str | None) -> Any:
@@ -501,28 +493,6 @@ def call_gemini_text(
     return text, used_fallback
 
 
-def _call_gemini(
-    api_key: str,
-    model: str,
-    prompt: str,
-    *,
-    json_mode: bool = False,
-    system_instruction: str | None = None,
-    fallback_model: str = "",
-    on_api_call: Callable[[], None] | None = None,
-) -> str | None:
-    text, _ = call_gemini_text(
-        api_key,
-        model,
-        prompt,
-        json_mode=json_mode,
-        system_instruction=system_instruction,
-        fallback_model=fallback_model,
-        on_api_call=on_api_call,
-    )
-    return text
-
-
 def normalize_toc(raw: Any, page_count: int, *, _depth: int = 0) -> list[dict[str, Any]]:
     if _depth >= MAX_TREE_DEPTH:
         return []
@@ -681,6 +651,20 @@ def _extract_sentences(text: str, limit: int = 4) -> list[str]:
     return picked
 
 
+def _sample_page_bullets(pages: list[tuple[int, str]], locale: str) -> str:
+    step = max(1, len(pages) // 8)
+    sampled = pages[::step][:8]
+    cite_prefix = "tr." if locale == "vi" else "p."
+    bullets: list[str] = []
+    for p_num, text in sampled:
+        title_line = _page_heading(text, p_num, locale)
+        sentences = _extract_sentences(text, limit=2)
+        detail = sentences[0] if sentences else title_line
+        bullets.append(f"- **{title_line}** `[{cite_prefix} {p_num}]`: {detail}")
+    overview_label = "### Điểm chính theo trang" if locale == "vi" else "### Key Takeaways"
+    return f"{overview_label}\n\n" + "\n".join(bullets)
+
+
 def _fallback_summary(
     doc: StoredDocument,
     locale: str,
@@ -706,17 +690,7 @@ def _fallback_summary(
                 else f"Pages {start_page}–{end_page} have no extractable text."
             )
             return f"{heading}\n\n{empty_msg}"
-        step = max(1, len(scoped) // 8)
-        sampled = scoped[::step][:8]
-        cite_prefix = "tr." if locale == "vi" else "p."
-        bullets: list[str] = []
-        for p_num, text in sampled:
-            title_line = _page_heading(text, p_num, locale)
-            sentences = _extract_sentences(text, limit=2)
-            detail = sentences[0] if sentences else title_line
-            bullets.append(f"- **{title_line}** `[{cite_prefix} {p_num}]`: {detail}")
-        overview_label = "### Điểm chính theo trang" if locale == "vi" else "### Key Takeaways"
-        return f"{heading}\n\n{overview_label}\n\n" + "\n".join(bullets)
+        return f"{heading}\n\n{_sample_page_bullets(scoped, locale)}"
 
     if scope == "page" and page is not None:
         text = page_map.get(page, "")
@@ -749,18 +723,7 @@ def _fallback_summary(
         )
         return f"{heading}\n\n{empty_msg}"
 
-    # Sample up to 8 evenly spaced pages for concise document-level study notes.
-    step = max(1, len(pages) // 8)
-    sampled = pages[::step][:8]
-    cite_prefix = "tr." if locale == "vi" else "p."
-    bullets: list[str] = []
-    for p_num, text in sampled:
-        title_line = _page_heading(text, p_num, locale)
-        sentences = _extract_sentences(text, limit=2)
-        detail = sentences[0] if sentences else title_line
-        bullets.append(f"- **{title_line}** `[{cite_prefix} {p_num}]`: {detail}")
-    overview_label = "### Điểm chính theo trang" if locale == "vi" else "### Key Takeaways"
-    return f"{heading}\n\n{overview_label}\n\n" + "\n".join(bullets)
+    return f"{heading}\n\n{_sample_page_bullets(pages, locale)}"
 
 
 def _fallback_mindmap(doc: StoredDocument, locale: str) -> dict[str, Any]:
@@ -847,26 +810,6 @@ def generate_toc_with_status(
     return _fallback_toc(doc, locale), True
 
 
-def generate_toc(
-    doc: StoredDocument,
-    *,
-    locale: str,
-    api_key: str,
-    model: str,
-    fallback_model: str = "",
-    on_api_call: Callable[[], None] | None = None,
-) -> list[dict[str, Any]]:
-    toc, _ = generate_toc_with_status(
-        doc,
-        locale=locale,
-        api_key=api_key,
-        model=model,
-        fallback_model=fallback_model,
-        on_api_call=on_api_call,
-    )
-    return toc
-
-
 def generate_summary_with_status(
     doc: StoredDocument,
     *,
@@ -949,30 +892,6 @@ def generate_summary_with_status(
     return _fallback_summary(doc, locale, "document", None), True
 
 
-def generate_summary(
-    doc: StoredDocument,
-    *,
-    locale: str,
-    scope: str,
-    page: int | None,
-    api_key: str,
-    model: str,
-    fallback_model: str = "",
-    on_api_call: Callable[[], None] | None = None,
-) -> str:
-    summary, _ = generate_summary_with_status(
-        doc,
-        locale=locale,
-        scope=scope,
-        page=page,
-        api_key=api_key,
-        model=model,
-        fallback_model=fallback_model,
-        on_api_call=on_api_call,
-    )
-    return summary
-
-
 def generate_mindmap_with_status(
     doc: StoredDocument,
     *,
@@ -1015,23 +934,3 @@ def generate_mindmap_with_status(
                 model,
             )
     return _fallback_mindmap(doc, locale), True
-
-
-def generate_mindmap(
-    doc: StoredDocument,
-    *,
-    locale: str,
-    api_key: str,
-    model: str,
-    fallback_model: str = "",
-    on_api_call: Callable[[], None] | None = None,
-) -> dict[str, Any]:
-    mindmap, _ = generate_mindmap_with_status(
-        doc,
-        locale=locale,
-        api_key=api_key,
-        model=model,
-        fallback_model=fallback_model,
-        on_api_call=on_api_call,
-    )
-    return mindmap

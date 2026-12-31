@@ -1,34 +1,30 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
   ExternalLink,
   FileText,
-  KeyRound,
   RotateCcw,
   Send,
   Trash2,
   X,
 } from "lucide-react";
+import { AiQuotaStrip } from "@/components/AiQuotaStrip";
 import { BrandLogo } from "@/components/BrandLogo";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
+import { StudyMarkdown } from "@/components/StudyMarkdown";
 import {
-  AI_USED_EVENT,
-  fetchAiQuota,
   getApiError,
   getErrorText,
   sendFolderChat,
   type ErrorMessage,
 } from "@/lib/api";
-import { formatAiModelName } from "@/lib/messages";
 import type {
-  AiQuotaStatus,
   Folder,
-  FolderChatCitation,
   FolderChatMessage,
   FolderColor,
   LibraryDocument,
@@ -45,235 +41,10 @@ const FOLDER_DOT_TONE: Record<FolderColor, string> = {
   sky: "bg-hl-sky border-hl-sky-line",
 };
 
-// Always instantiate a fresh RegExp per call inside renderFolderInline — never reuse a shared /g RegExp.
-const INLINE_TOKEN_SOURCE =
-  "(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[(\\d{1,2})\\])";
-const MAX_INLINE_DEPTH = 4;
-
 function shortenTitle(title: string, maxLen = 24): string {
   const cleaned = title.replace(/\.pdf$/i, "").trim();
   if (cleaned.length <= maxLen) return cleaned;
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
-}
-
-function renderFolderInline(
-  text: string,
-  citations: FolderChatCitation[],
-  tooltipFor: (title: string, page: number) => string,
-  keyPrefix: string,
-  depth = 0,
-): ReactNode[] {
-  if (!text || depth > MAX_INLINE_DEPTH) {
-    return text ? [text] : [];
-  }
-  const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, "gi");
-  const nodes: ReactNode[] = [];
-  let lastIdx = 0;
-  let matchIdx = 0;
-
-  let match = tokenRe.exec(text);
-  while (match !== null) {
-    if (match[0].length === 0) {
-      tokenRe.lastIndex += 1;
-      match = tokenRe.exec(text);
-      continue;
-    }
-    if (match.index > lastIdx) {
-      nodes.push(text.slice(lastIdx, match.index));
-    }
-
-    const token = match[0];
-    const ieeeNumStr = match[2];
-    const key = `${keyPrefix}-${matchIdx++}`;
-
-    if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code
-          key={key}
-          className="rounded-md border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[12px] text-ink"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith("**") && token.endsWith("**")) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-ink">
-          {renderFolderInline(
-            token.slice(2, -2),
-            citations,
-            tooltipFor,
-            `${key}-b`,
-            depth + 1,
-          )}
-        </strong>,
-      );
-    } else if (token.startsWith("*") && token.endsWith("*")) {
-      nodes.push(
-        <em key={key} className="italic text-muted">
-          {renderFolderInline(
-            token.slice(1, -1),
-            citations,
-            tooltipFor,
-            `${key}-i`,
-            depth + 1,
-          )}
-        </em>,
-      );
-    } else if (ieeeNumStr) {
-      const idxNum = Number(ieeeNumStr);
-      const cit =
-        citations.find((c) => c.index === idxNum) ?? citations[idxNum - 1];
-      if (cit) {
-        const href = `/workspace/${cit.document_id}?page=${cit.page}`;
-        nodes.push(
-          <Link
-            key={key}
-            href={href}
-            title={
-              cit.quote
-                ? `${tooltipFor(cit.document_title, cit.page)} — “${cit.quote}”`
-                : tooltipFor(cit.document_title, cit.page)
-            }
-            className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-bold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-          >
-            [{ieeeNumStr}]
-          </Link>,
-        );
-      } else {
-        nodes.push(token);
-      }
-    } else {
-      nodes.push(token);
-    }
-
-    lastIdx = match.index + token.length;
-    match = tokenRe.exec(text);
-  }
-
-  if (lastIdx < text.length) {
-    nodes.push(text.slice(lastIdx));
-  }
-  return nodes;
-}
-
-function FolderChatMarkdown({
-  content,
-  citations,
-  tooltipFor,
-}: {
-  content: string;
-  citations: FolderChatCitation[];
-  tooltipFor: (title: string, page: number) => string;
-}) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const blocks: ReactNode[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const trimmed = lines[i].trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-
-    if (trimmed.startsWith("```")) {
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      i += 1;
-      blocks.push(
-        <pre
-          key={`code-${i}`}
-          className="overflow-x-auto rounded-xl border border-line bg-paper-alt px-3 py-2 font-mono text-xs leading-relaxed text-ink"
-        >
-          <code>{codeLines.join("\n")}</code>
-        </pre>,
-      );
-      continue;
-    }
-
-    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
-    if (headingMatch) {
-      blocks.push(
-        <p key={`h-${i}`} className="font-semibold text-ink">
-          {renderFolderInline(headingMatch[1], citations, tooltipFor, `h-${i}`)}
-        </p>,
-      );
-      i += 1;
-      continue;
-    }
-
-    if (/^[-*•]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      const start = i;
-      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
-        i += 1;
-      }
-      blocks.push(
-        <ul key={`ul-${start}`} className="list-disc space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              {renderFolderInline(item, citations, tooltipFor, `ul-${start}-${idx}`)}
-            </li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      const start = i;
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
-        i += 1;
-      }
-      blocks.push(
-        <ol key={`ol-${start}`} className="list-decimal space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              {renderFolderInline(item, citations, tooltipFor, `ol-${start}-${idx}`)}
-            </li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    const start = i;
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !lines[i].trim().startsWith("```") &&
-      !/^#{1,3}\s+/.test(lines[i].trim()) &&
-      !/^[-*•]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
-    ) {
-      paraLines.push(lines[i].trim());
-      i += 1;
-    }
-    if (i === start) {
-      paraLines.push(trimmed);
-      i += 1;
-    }
-    blocks.push(
-      <p key={`p-${start}`}>
-        {paraLines.map((line, idx) => (
-          <Fragment key={idx}>
-            {idx > 0 && <br />}
-            {renderFolderInline(line, citations, tooltipFor, `p-${start}-${idx}`)}
-          </Fragment>
-        ))}
-      </p>,
-    );
-  }
-
-  return <div className="space-y-2">{blocks}</div>;
 }
 
 export interface FolderChatDrawerProps {
@@ -308,12 +79,10 @@ export function FolderChatDrawer({
   const [lastQuestion, setLastQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ErrorMessage | "">("");
-  const [aiQuota, setAiQuota] = useState<AiQuotaStatus | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Filter selectedIds against current folder documents cleanly
   const validDocIds = useMemo(() => new Set(documents.map((d) => d.id)), [documents]);
   const effectiveSelectedIds = useMemo(() => {
     const filtered = selectedIds.filter((id) => validDocIds.has(id)).slice(0, MAX_SELECTED_DOCS);
@@ -346,26 +115,6 @@ export function FolderChatDrawer({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
-
-  // Fetch & refresh AI quota strip
-  useEffect(() => {
-    let active = true;
-    const loadQuota = () => {
-      fetchAiQuota()
-        .then((data) => {
-          if (active) setAiQuota(data);
-        })
-        .catch(() => {
-          // Quota display is best-effort
-        });
-    };
-    loadQuota();
-    window.addEventListener(AI_USED_EVENT, loadQuota);
-    return () => {
-      active = false;
-      window.removeEventListener(AI_USED_EVENT, loadQuota);
-    };
-  }, []);
 
   // Keep chat scrolled to the latest message
   useEffect(() => {
@@ -451,12 +200,6 @@ export function FolderChatDrawer({
     }
     inputRef.current?.focus();
   };
-
-  const quotaRatio =
-    aiQuota && aiQuota.rpd_limit > 0 ? aiQuota.rpd_used / aiQuota.rpd_limit : 0;
-  const quotaPercent = Math.min(100, Math.max(0, Math.round(quotaRatio * 100)));
-  const quotaTone =
-    quotaRatio > 0.9 ? "danger" : quotaRatio >= 0.7 ? "warning" : "mint";
 
   const atMaxDocs = effectiveSelectedIds.length >= MAX_SELECTED_DOCS;
 
@@ -624,10 +367,29 @@ export function FolderChatDrawer({
                   }`}
                 >
                   {msg.role === "assistant" ? (
-                    <FolderChatMarkdown
+                    <StudyMarkdown
                       content={msg.content}
-                      citations={msgCitations}
-                      tooltipFor={t.folderChatOpenTooltip}
+                      renderIeeeCitation={(ieeeIndex, _raw, key) => {
+                        const cit =
+                          msgCitations.find((c) => c.index === ieeeIndex) ??
+                          msgCitations[ieeeIndex - 1];
+                        if (!cit) return null;
+                        const href = `/workspace/${cit.document_id}?page=${cit.page}`;
+                        return (
+                          <Link
+                            key={key}
+                            href={href}
+                            title={
+                              cit.quote
+                                ? `${t.folderChatOpenTooltip(cit.document_title, cit.page)} — “${cit.quote}”`
+                                : t.folderChatOpenTooltip(cit.document_title, cit.page)
+                            }
+                            className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-bold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+                          >
+                            [{ieeeIndex}]
+                          </Link>
+                        );
+                      }}
                     />
                   ) : (
                     <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -737,70 +499,7 @@ export function FolderChatDrawer({
           </div>
         </form>
 
-        {/* Compact AI Quota Footer Strip */}
-        {aiQuota && (
-          <div
-            aria-label={t.aiQuotaAriaLabel}
-            className="border-t border-dashed border-line bg-paper-alt/90 px-4 py-2"
-          >
-            {aiQuota.is_byok ? (
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="inline-flex shrink-0 items-center rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 font-mono text-[10px] font-bold tracking-wide text-hl-mint-ink">
-                    {t.aiQuotaByokBadge}
-                  </span>
-                  <span className="truncate font-medium text-ink">
-                    {formatAiModelName(aiQuota.model)}
-                  </span>
-                </div>
-                <span className="shrink-0 text-subtle">{t.aiQuotaByokHint}</span>
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px]">
-                  <span className="min-w-0 truncate font-medium text-muted">
-                    <span className="text-ink">{formatAiModelName(aiQuota.model)}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span
-                      className={`font-mono tabular-nums ${
-                        quotaTone === "danger"
-                          ? "font-semibold text-danger"
-                          : quotaTone === "warning"
-                            ? "font-semibold text-warning"
-                            : "text-muted"
-                      }`}
-                    >
-                      {t.aiQuotaToday(aiQuota.rpd_used, aiQuota.rpd_limit)}
-                    </span>
-                  </span>
-
-                  {quotaTone === "danger" && (
-                    <Link
-                      href="/settings"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-danger-line bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger transition hover:opacity-90"
-                    >
-                      <KeyRound aria-hidden="true" className="h-2.5 w-2.5" />
-                      <span>{t.aiQuotaAddKey}</span>
-                    </Link>
-                  )}
-                </div>
-
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-inset">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      quotaTone === "danger"
-                        ? "bg-danger"
-                        : quotaTone === "warning"
-                          ? "bg-warning"
-                          : "bg-success"
-                    }`}
-                    style={{ width: `${quotaPercent}%` }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+        <AiQuotaStrip className="border-t border-dashed border-line bg-paper-alt/90 px-4 py-2" />
       </div>
     </div>
   );

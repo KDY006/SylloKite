@@ -224,9 +224,9 @@ export function StudyProgressCharts({ history }: { history: StudyHistory }) {
   return (
     <section aria-label={ui.analyticsLabel} className="mb-6 space-y-5">
       {/* Row 1: Quiz Score Trend + Flashcard Mastery */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Quiz Score Chart */}
-        <article className="paper-card relative p-5 lg:col-span-7">
+        <article className="paper-card relative p-5">
           <WashiTape variant="sky" className="-top-2.5 left-8 -rotate-1" />
 
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -384,7 +384,7 @@ export function StudyProgressCharts({ history }: { history: StudyHistory }) {
         </article>
 
         {/* Flashcard Mastery Donut + Segmented Bar */}
-        <article className="paper-card relative p-5 lg:col-span-5">
+        <article className="paper-card relative p-5">
           <WashiTape variant="mint" className="-top-2.5 right-8 rotate-1" />
 
           <div className="flex items-center justify-between gap-2">
@@ -407,7 +407,7 @@ export function StudyProgressCharts({ history }: { history: StudyHistory }) {
               <p className="mt-1 text-xs text-muted">{ui.cardsEmptyHint}</p>
             </div>
           ) : (
-            <div className="mt-4 flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row">
+            <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row">
               {/* SVG Donut */}
               <div className="relative flex h-32 w-32 shrink-0 items-center justify-center">
                 <svg
@@ -542,11 +542,11 @@ export function StudyProgressCharts({ history }: { history: StudyHistory }) {
             </Link>
           </div>
         ) : (
-          <ul className="mt-3 divide-y divide-dashed divide-line">
+          <ul className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             {continueItems.map((item) => (
               <li
                 key={item.document_id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-2 last:pb-0.5"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-paper-alt/65 p-4 transition hover:border-line-strong hover:bg-paper-alt"
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-ink">{item.title}</p>

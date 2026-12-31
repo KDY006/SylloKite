@@ -1,10 +1,11 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw, Send } from "lucide-react";
+import { useAccountId } from "@/components/AccountNav";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
-import { useAccountId } from "@/components/AccountNav";
+import { StudyMarkdown } from "@/components/StudyMarkdown";
 import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
 import type { ChatMessage, Citation } from "@/lib/types";
 
@@ -21,295 +22,6 @@ interface ChatPanelProps {
   pendingPrompt?: PendingChatPrompt | null;
   onPendingPromptHandled?: () => void;
   isVisible?: boolean;
-}
-
-// Pattern source for inline markdown: inline code, bold, italic, IEEE [1], or legacy [p. 3] / [tr. 3].
-// IMPORTANT: Always instantiate a fresh RegExp per call inside renderInlineContent — never share a
-// stateful `/g` RegExp across recursive calls (resetting `lastIndex = 0` causes an infinite loop).
-const INLINE_TOKEN_SOURCE =
-  "(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[(\\d{1,2})\\]|\\[(?:p|tr)\\.\\s*(\\d{1,3})\\])";
-const MAX_INLINE_DEPTH = 4;
-
-function renderInlineContent(
-  text: string,
-  citations: Citation[],
-  onSelectCitation: (citation: Citation) => void,
-  pageNumberLabel: (page: number) => string,
-  jumpLabel: string,
-  keyPrefix: string,
-  depth = 0,
-): ReactNode[] {
-  if (!text || depth > MAX_INLINE_DEPTH) {
-    return text ? [text] : [];
-  }
-  const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, "gi");
-  const nodes: ReactNode[] = [];
-  let lastIdx = 0;
-  let matchIdx = 0;
-
-  let match = tokenRe.exec(text);
-  while (match !== null) {
-    if (match[0].length === 0) {
-      tokenRe.lastIndex += 1;
-      match = tokenRe.exec(text);
-      continue;
-    }
-    if (match.index > lastIdx) {
-      nodes.push(text.slice(lastIdx, match.index));
-    }
-
-    const token = match[0];
-    const ieeeNumStr = match[2];
-    const legacyPageStr = match[3];
-    const key = `${keyPrefix}-${matchIdx++}`;
-
-    if (token.startsWith("`") && token.endsWith("`")) {
-      nodes.push(
-        <code
-          key={key}
-          className="rounded-md border border-line bg-paper-alt px-1.5 py-0.5 font-mono text-[12px] text-ink"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith("**") && token.endsWith("**")) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-ink">
-          {renderInlineContent(
-            token.slice(2, -2),
-            citations,
-            onSelectCitation,
-            pageNumberLabel,
-            jumpLabel,
-            `${key}-b`,
-            depth + 1,
-          )}
-        </strong>,
-      );
-    } else if (token.startsWith("*") && token.endsWith("*")) {
-      nodes.push(
-        <em key={key} className="italic text-muted">
-          {renderInlineContent(
-            token.slice(1, -1),
-            citations,
-            onSelectCitation,
-            pageNumberLabel,
-            jumpLabel,
-            `${key}-i`,
-            depth + 1,
-          )}
-        </em>,
-      );
-    } else if (ieeeNumStr) {
-      const idx = Number(ieeeNumStr) - 1;
-      const cit = citations[idx];
-      if (cit) {
-        nodes.push(
-          <button
-            key={key}
-            type="button"
-            onClick={() => onSelectCitation(cit)}
-            title={
-              cit.quote
-                ? `${pageNumberLabel(cit.page)} — “${cit.quote}”`
-                : `${pageNumberLabel(cit.page)} · ${jumpLabel}`
-            }
-            className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-bold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-          >
-            [{ieeeNumStr}]
-          </button>,
-        );
-      } else {
-        nodes.push(token);
-      }
-    } else if (legacyPageStr) {
-      const pageNum = Number(legacyPageStr);
-      const cit = citations.find((c) => c.page === pageNum);
-      if (cit) {
-        nodes.push(
-          <button
-            key={key}
-            type="button"
-            onClick={() => onSelectCitation(cit)}
-            title={cit.quote || jumpLabel}
-            className="mx-0.5 inline-flex items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-semibold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-          >
-            {token}
-          </button>,
-        );
-      } else {
-        nodes.push(token);
-      }
-    } else {
-      nodes.push(token);
-    }
-
-    lastIdx = match.index + token.length;
-    match = tokenRe.exec(text);
-  }
-
-  if (lastIdx < text.length) {
-    nodes.push(text.slice(lastIdx));
-  }
-  return nodes;
-}
-
-function ChatMarkdown({
-  content,
-  citations,
-  onSelectCitation,
-  pageNumberLabel,
-  jumpLabel,
-}: {
-  content: string;
-  citations: Citation[];
-  onSelectCitation: (citation: Citation) => void;
-  pageNumberLabel: (page: number) => string;
-  jumpLabel: string;
-}) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const blocks: ReactNode[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const rawLine = lines[i];
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-
-    // Fenced code block
-    if (trimmed.startsWith("```")) {
-      const codeLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      i += 1; // skip closing fence
-      blocks.push(
-        <pre
-          key={`code-${i}`}
-          className="overflow-x-auto rounded-xl border border-line bg-paper-alt px-3 py-2 font-mono text-xs leading-relaxed text-ink"
-        >
-          <code>{codeLines.join("\n")}</code>
-        </pre>,
-      );
-      continue;
-    }
-
-    // Heading (# / ## / ###)
-    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/);
-    if (headingMatch) {
-      blocks.push(
-        <p key={`h-${i}`} className="font-semibold text-ink">
-          {renderInlineContent(
-            headingMatch[1],
-            citations,
-            onSelectCitation,
-            pageNumberLabel,
-            jumpLabel,
-            `h-${i}`,
-          )}
-        </p>,
-      );
-      i += 1;
-      continue;
-    }
-
-    // Unordered list (- or *)
-    if (/^[-*•]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      const start = i;
-      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
-        i += 1;
-      }
-      blocks.push(
-        <ul key={`ul-${start}`} className="list-disc space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              {renderInlineContent(
-                item,
-                citations,
-                onSelectCitation,
-                pageNumberLabel,
-                jumpLabel,
-                `ul-${start}-${idx}`,
-              )}
-            </li>
-          ))}
-        </ul>,
-      );
-      continue;
-    }
-
-    // Ordered list (1. 2. ...)
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      const start = i;
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
-        i += 1;
-      }
-      blocks.push(
-        <ol key={`ol-${start}`} className="list-decimal space-y-1 pl-4">
-          {items.map((item, idx) => (
-            <li key={idx}>
-              {renderInlineContent(
-                item,
-                citations,
-                onSelectCitation,
-                pageNumberLabel,
-                jumpLabel,
-                `ol-${start}-${idx}`,
-              )}
-            </li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-
-    // Regular paragraph (group consecutive non-empty plain lines)
-    const paraLines: string[] = [];
-    const start = i;
-    while (
-      i < lines.length &&
-      lines[i].trim() !== "" &&
-      !lines[i].trim().startsWith("```") &&
-      !/^#{1,3}\s+/.test(lines[i].trim()) &&
-      !/^[-*•]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
-    ) {
-      paraLines.push(lines[i].trim());
-      i += 1;
-    }
-    if (i === start) {
-      paraLines.push(trimmed);
-      i += 1;
-    }
-    blocks.push(
-      <p key={`p-${start}`}>
-        {paraLines.map((line, idx) => (
-          <Fragment key={idx}>
-            {idx > 0 && <br />}
-            {renderInlineContent(
-              line,
-              citations,
-              onSelectCitation,
-              pageNumberLabel,
-              jumpLabel,
-              `p-${start}-${idx}`,
-            )}
-          </Fragment>
-        ))}
-      </p>,
-    );
-  }
-
-  return <div className="space-y-2">{blocks}</div>;
 }
 
 export function ChatPanel({
@@ -500,12 +212,42 @@ export function ChatPanel({
                 }`}
               >
                 {msg.role === "assistant" ? (
-                  <ChatMarkdown
+                  <StudyMarkdown
                     content={msg.content}
-                    citations={msgCitations}
-                    onSelectCitation={onSelectCitation}
-                    pageNumberLabel={t.pageNumber}
-                    jumpLabel={t.jumpToSource}
+                    renderIeeeCitation={(ieeeIndex, _raw, key) => {
+                      const cit = msgCitations[ieeeIndex - 1];
+                      if (!cit) return null;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => onSelectCitation(cit)}
+                          title={
+                            cit.quote
+                              ? `${t.pageNumber(cit.page)} — “${cit.quote}”`
+                              : `${t.pageNumber(cit.page)} · ${t.jumpToSource}`
+                          }
+                          className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-bold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+                        >
+                          [{ieeeIndex}]
+                        </button>
+                      );
+                    }}
+                    renderPageCitation={(pageNum, rawToken, key) => {
+                      const cit = msgCitations.find((c) => c.page === pageNum);
+                      if (!cit) return null;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => onSelectCitation(cit)}
+                          title={cit.quote || t.jumpToSource}
+                          className="mx-0.5 inline-flex items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1.5 py-0 font-mono text-[11px] font-semibold leading-5 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+                        >
+                          {rawToken}
+                        </button>
+                      );
+                    }}
                   />
                 ) : (
                   <p className="whitespace-pre-wrap">{msg.content}</p>

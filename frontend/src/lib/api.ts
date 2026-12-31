@@ -49,24 +49,22 @@ class ApiError extends Error {
   }
 }
 
-export function isFoldersNotMigratedError(error: unknown): boolean {
+function isMigrationError(error: unknown, expectedCode: string): boolean {
   if (error instanceof ApiError) {
-    return error.code === "folders_not_migrated" || error.status === 503;
+    return error.code === expectedCode || error.status === 503;
   }
   if (error && typeof error === "object" && "code" in error) {
-    return (error as { code?: unknown }).code === "folders_not_migrated";
+    return (error as { code?: unknown }).code === expectedCode;
   }
   return false;
 }
 
+export function isFoldersNotMigratedError(error: unknown): boolean {
+  return isMigrationError(error, "folders_not_migrated");
+}
+
 export function isGroupsNotMigratedError(error: unknown): boolean {
-  if (error instanceof ApiError) {
-    return error.code === "groups_not_migrated" || error.status === 503;
-  }
-  if (error && typeof error === "object" && "code" in error) {
-    return (error as { code?: unknown }).code === "groups_not_migrated";
-  }
-  return false;
+  return isMigrationError(error, "groups_not_migrated");
 }
 
 export function getApiErrorCode(error: unknown): string | undefined {
@@ -88,7 +86,7 @@ export function getErrorText(error: ErrorMessage, t: (typeof messages)[Locale]):
   return t[error.fallback];
 }
 
-export function getApiBaseUrl(): string {
+function getApiBaseUrl(): string {
   return API_BASE.replace(/\/+$/, "");
 }
 
@@ -174,19 +172,6 @@ async function handleJson<T>(res: Response): Promise<T> {
     throw new ApiError(message, code, res.status);
   }
   return res.json() as Promise<T>;
-}
-
-export async function checkHealth(): Promise<boolean> {
-  try {
-    await getJson("/health");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function getSampleIds(): Promise<{ document_id: string; pack_id: string }> {
-  return getJson("/api/sample");
 }
 
 export async function uploadPdf(
@@ -388,10 +373,6 @@ export async function fetchAiQuota(): Promise<AiQuotaStatus> {
   return handleJson<AiQuotaStatus>(res);
 }
 
-export async function fetchStudyPack(id: string): Promise<StudyPack> {
-  return getJson(`/api/study-packs/${id}`);
-}
-
 export async function deleteStudyPack(id: string): Promise<void> {
   await privateJson(`/api/study-packs/${id}`, { method: "DELETE" });
 }
@@ -517,24 +498,5 @@ export const createDocumentNote = (
 ) => privateJson<SlideNote>(`/api/documents/${documentId}/notes`, jsonBody("POST", values));
 export const deleteDocumentNote = (documentId: string, noteId: string) =>
   privateJson<{ deleted: boolean }>(`/api/documents/${documentId}/notes/${noteId}`, {
-    method: "DELETE",
-  });
-export const fetchSlideNotes = (groupId: string, documentId: string, page?: number) =>
-  privateJson<SlideNote[]>(
-    page
-      ? `/api/groups/${groupId}/documents/${documentId}/notes?page=${page}`
-      : `/api/groups/${groupId}/documents/${documentId}/notes`,
-  );
-export const createSlideNote = (
-  groupId: string,
-  documentId: string,
-  values: { page_number: number; content: string; color?: SlideNoteColor },
-) =>
-  privateJson<SlideNote>(
-    `/api/groups/${groupId}/documents/${documentId}/notes`,
-    jsonBody("POST", values),
-  );
-export const deleteSlideNote = (groupId: string, noteId: string) =>
-  privateJson<{ deleted: boolean }>(`/api/groups/${groupId}/notes/${noteId}`, {
     method: "DELETE",
   });

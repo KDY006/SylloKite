@@ -49,7 +49,7 @@ export function HistoryScreen() {
 
   return (
     <AppShell mobileTitle={copy.history}>
-      <main className="mx-auto max-w-5xl px-4 py-7 sm:px-8 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">
             {copy.history}
@@ -66,10 +66,10 @@ export function HistoryScreen() {
         )}
 
         {!history && !failed && (
-          <div className="space-y-5" role="status" aria-label={copy.loading}>
-            <div className="grid gap-5 lg:grid-cols-12">
-              <div className="h-56 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse lg:col-span-7" />
-              <div className="h-56 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse lg:col-span-5" />
+          <div className="space-y-6" role="status" aria-label={copy.loading}>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="h-56 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
+              <div className="h-56 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
             </div>
             <div className="h-40 rounded-2xl bg-surface ring-1 ring-line motion-safe:animate-pulse" />
             <div className="grid gap-5 sm:grid-cols-2">

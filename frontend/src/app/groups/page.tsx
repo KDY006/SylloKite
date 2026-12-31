@@ -177,9 +177,9 @@ export default function StudyGroupsPage() {
 
   return (
     <AppShell mobileTitle={copy.pageTitle}>
-      <main className="mx-auto max-w-5xl px-4 py-7 sm:px-8 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
         {/* Page Header */}
-        <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mb-7 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0">
             <h1 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">
               {copy.pageTitle}
@@ -189,12 +189,12 @@ export default function StudyGroupsPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
             <button
               type="button"
               disabled={notMigrated}
               onClick={openJoinModal}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-hl-yellow-line bg-hl-yellow px-4 py-2 text-sm font-semibold text-hl-yellow-ink shadow-[1px_2px_6px_rgba(43,43,43,0.08)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-hl-yellow-line bg-hl-yellow px-4 py-2 text-sm font-semibold text-hl-yellow-ink shadow-[1px_2px_6px_rgba(43,43,43,0.08)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span>{copy.joinGroupButton}</span>
@@ -204,7 +204,7 @@ export default function StudyGroupsPage() {
               type="button"
               disabled={notMigrated}
               onClick={openCreateModal}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-[1px_2px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-ink shadow-[1px_2px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus aria-hidden="true" className="h-4 w-4 shrink-0" />
               <span>{copy.createGroupButton}</span>
@@ -258,7 +258,7 @@ export default function StudyGroupsPage() {
           <div
             role="status"
             aria-label={copy.loadingGroups}
-            className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+            className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3"
           >
             {[0, 1, 2].map((idx) => (
               <div
@@ -271,7 +271,7 @@ export default function StudyGroupsPage() {
 
         {/* Empty State */}
         {!loading && !notMigrated && !loadError && groups.length === 0 && (
-          <section className="paper-card relative mx-auto max-w-xl px-6 py-10 text-center">
+          <section className="paper-card relative mx-auto max-w-2xl px-6 py-10 text-center">
             <WashiTape variant="pink" className="-top-2 left-1/2 -translate-x-1/2 -rotate-1" />
             <div className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-hl-pink-line bg-hl-pink text-hl-pink-ink">
               <Users aria-hidden="true" className="h-7 w-7" />
@@ -305,7 +305,7 @@ export default function StudyGroupsPage() {
 
         {/* Study Groups Grid */}
         {!loading && groups.length > 0 && (
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {groups.map((group, idx) => {
               const tapeVariant = TAPE_VARIANTS[idx % TAPE_VARIANTS.length];
               const isOwner = group.role === "owner";
