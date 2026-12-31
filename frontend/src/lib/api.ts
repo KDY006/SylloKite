@@ -8,6 +8,8 @@ import type {
   DocumentMeta,
   DocumentSummaryResponse,
   Folder,
+  FolderChatHistoryItem,
+  FolderChatResponse,
   FolderColor,
   LibraryDocument,
   MindmapNode,
@@ -235,6 +237,29 @@ export async function sendChat(
     body: JSON.stringify({ document_id: documentId, question }),
   }, false);
   const data = await handleJson<ChatResponse>(res);
+  notifyAiUsed();
+  return data;
+}
+
+export async function sendFolderChat(
+  folderId: string,
+  params: {
+    message: string;
+    document_ids?: string[];
+    history?: FolderChatHistoryItem[];
+  },
+  locale: Locale = "en",
+): Promise<FolderChatResponse> {
+  const res = await accountFetch(
+    `/api/folders/${encodeURIComponent(folderId)}/chat`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify(params),
+    },
+    true,
+  );
+  const data = await handleJson<FolderChatResponse>(res);
   notifyAiUsed();
   return data;
 }

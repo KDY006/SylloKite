@@ -261,3 +261,33 @@ export interface AiQuotaStatus {
   rpm_limit: number;
   is_byok: boolean;
 }
+
+export interface FolderChatCitation {
+  index: number;
+  document_id: string;
+  document_title: string;
+  page: number;
+  quote: string;
+}
+
+export interface FolderChatHistoryItem {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface FolderChatResponse {
+  answer: string;
+  citations: FolderChatCitation[];
+  used_document_ids: string[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+}
+
+export interface FolderChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations?: FolderChatCitation[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+}

@@ -21,7 +21,11 @@ from app.services.insights import (
 )
 from app.storage.repository import StoredDocument
 from app.study_tools.localization import StudyLanguage, VIETNAMESE_SAMPLE_QUERIES
-from app.study_tools.prompts import build_chat_system_prompt, build_study_pack_prompt
+from app.study_tools.prompts import (
+    build_chat_system_prompt,
+    build_folder_chat_system_prompt,
+    build_study_pack_prompt,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,9 @@ ADAPTIVE_FULL_CONTEXT_TOKENS = 30_000
 MAX_CHAT_FULL_CHARS = 96_000
 MAX_CHAT_FILTERED_CHARS = 32_000
 MAX_PACK_EXCERPT_CHARS = 36_000
+MAX_FOLDER_CHAT_DOCS = 8
+MAX_FOLDER_CHAT_CHARS = 32_000
+MAX_FOLDER_CHAT_HISTORY = 6
 
 _PAGE_REF_PATTERN = re.compile(
     r"(?:\b(?:page|trang|p|tr)\.?\s*(\d{1,3})\b|\[\s*(?:p|tr)\.?\s*(\d{1,3})\s*\])",
@@ -588,3 +595,337 @@ def generate_study_pack_content(
         pdf_path=pdf_path,
     )
     return summary_md, flashcards, quizzes, True
+
+
+def _chunk_body_text(chunk: dict[str, Any]) -> str:
+    body = " ".join(str(chunk.get("content") or "").split())
+    vision = " ".join(str(chunk.get("vision_summary") or "").split())
+    if body and vision:
+        return f"{body} {vision}"
+    if body:
+        return body
+    if vision:
+        return vision
+    if bool(chunk.get("has_visual")):
+        return "[Visual slide / diagram with minimal extractable text]"
+    return ""
+
+
+def _chunk_search_terms(chunk: dict[str, Any]) -> set[str]:
+    raw = str(chunk.get("search_text") or "")
+    if not raw.strip():
+        raw = normalize_search_text(_chunk_body_text(chunk))
+    return set(re.findall(r"\w{2,}", raw))
+
+
+def build_adaptive_folder_context(
+    docs: list[StoredDocument],
+    question: str,
+    *,
+    locale: str = "en",
+    api_key: str = "",
+    model: str = "",
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> str:
+    """
+    Adaptive Multi-Doc Context across up to 8 folder documents (strictly <= 32,000 chars, 0 PDF file opens).
+    Guarantees at least one representative chunk per selected document, then packs highest-relevance chunks.
+    """
+    if not docs:
+        return ""
+
+    page_prefix = "tr." if locale == "vi" else "p."
+    q_terms = set(re.findall(r"\w{2,}", normalize_search_text(question)))
+
+    # Collect per-document chunk candidates with search terms
+    doc_candidates: list[list[tuple[int, int, str, set[str]]]] = []
+    best_overlap = 0
+    total_raw_chars = 0
+    for doc in docs:
+        items: list[tuple[int, int, str, set[str]]] = []
+        for ch in doc.chunks or []:
+            body = _chunk_body_text(ch)
+            if not body:
+                continue
+            page_num = max(1, int(ch.get("page_number") or 1))
+            chunk_idx = int(ch.get("chunk_index") or 0)
+            terms = _chunk_search_terms(ch)
+            overlap = len(q_terms & terms)
+            if overlap > best_overlap:
+                best_overlap = overlap
+            total_raw_chars += len(body) + 64
+            items.append((page_num, chunk_idx, body, terms))
+        doc_candidates.append(items)
+
+    # Cross-lingual keyword expansion ONLY when total text exceeds the 32k char budget and overlap is weak
+    if total_raw_chars > (MAX_FOLDER_CHAT_CHARS - 1200) and best_overlap < 2 and api_key and model:
+        expanded = _expand_cross_lingual_terms(
+            question,
+            api_key=api_key,
+            model=model,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        if expanded:
+            q_terms = q_terms | expanded
+
+    # Build compact index header so Gemini knows all selected documents
+    index_lines = ["SELECTED DOCUMENTS:"]
+    for idx, doc in enumerate(docs, start=1):
+        title = " ".join(str(doc.title or f"Document {idx}").split())[:100]
+        index_lines.append(f"- [DOC_{idx}] {title} ({max(1, int(doc.page_count or 1))} pages)")
+    header_block = "\n".join(index_lines)
+
+    # Score every chunk; guarantee 1 best representative chunk per document first
+    representative: list[tuple[int, int, int, int, str]] = []  # (score, doc_idx, page, chunk_idx, body)
+    extras: list[tuple[int, int, int, int, str]] = []
+
+    for doc_idx, (doc, items) in enumerate(zip(docs, doc_candidates, strict=True), start=1):
+        if not items:
+            continue
+        scored_items = [
+            (len(q_terms & terms), page_num, chunk_idx, body)
+            for page_num, chunk_idx, body, terms in items
+        ]
+        # Higher score first; tie-break by earlier page/chunk
+        scored_items.sort(key=lambda item: (-item[0], item[1], item[2]))
+        top_score, top_page, top_cidx, top_body = scored_items[0]
+        representative.append((top_score, doc_idx, top_page, top_cidx, top_body))
+        for score, page_num, chunk_idx, body in scored_items[1:]:
+            extras.append((score, doc_idx, page_num, chunk_idx, body))
+
+    extras.sort(key=lambda item: (-item[0], item[1], item[2], item[3]))
+
+    # Fair per-chunk char cap so no single huge page starves other documents
+    doc_count = max(1, len(docs))
+    rep_budget_each = max(900, min(2800, (MAX_FOLDER_CHAT_CHARS - len(header_block) - 400) // doc_count))
+    extra_budget_each = 1800
+
+    chosen: list[tuple[int, int, int, str]] = []  # (doc_idx, page, chunk_idx, formatted_block)
+    used_chars = len(header_block)
+
+    def _try_add(doc_idx: int, page_num: int, chunk_idx: int, body: str, cap: int) -> bool:
+        nonlocal used_chars
+        doc_title = " ".join(str(docs[doc_idx - 1].title or f"Document {doc_idx}").split())[:80]
+        tag = f"[DOC_{doc_idx} | {doc_title} | {page_prefix} {page_num}]\n"
+        remaining = MAX_FOLDER_CHAT_CHARS - used_chars - 2 - len(tag)
+        if remaining < 80:
+            return False
+        snippet = body[: min(cap, remaining)].strip()
+        if not snippet:
+            return False
+        block = f"{tag}{snippet}"
+        chosen.append((doc_idx, page_num, chunk_idx, block))
+        used_chars += 2 + len(block)
+        return True
+
+    # Pass 1: 1 representative chunk from every selected document
+    for _score, doc_idx, page_num, chunk_idx, body in representative:
+        _try_add(doc_idx, page_num, chunk_idx, body, rep_budget_each)
+
+    # Pass 2: Pack top-relevance chunks across all documents until 32,000-char cap
+    for _score, doc_idx, page_num, chunk_idx, body in extras:
+        if used_chars >= MAX_FOLDER_CHAT_CHARS - 160:
+            break
+        _try_add(doc_idx, page_num, chunk_idx, body, extra_budget_each)
+
+    # Sort chosen blocks neatly by document order then page order for coherent reading by Gemini
+    chosen.sort(key=lambda item: (item[0], item[1], item[2]))
+    parts = [header_block] + [block for _, _, _, block in chosen]
+    return "\n\n".join(parts)[:MAX_FOLDER_CHAT_CHARS]
+
+
+def _fallback_folder_chat_reply(
+    docs: list[StoredDocument],
+    *,
+    question: str,
+    language: StudyLanguage,
+) -> tuple[str, list[dict[str, Any]]]:
+    q_terms = set(re.findall(r"\w{2,}", normalize_search_text(question)))
+    scored: list[tuple[int, int, StoredDocument, dict[str, Any]]] = []
+    for doc_idx, doc in enumerate(docs, start=1):
+        for ch in doc.chunks or []:
+            body = _chunk_body_text(ch)
+            if not body:
+                continue
+            terms = _chunk_search_terms(ch)
+            score = len(q_terms & terms)
+            scored.append((score, doc_idx, doc, ch))
+
+    scored.sort(key=lambda item: (-item[0], item[1], int(item[3].get("page_number") or 1)))
+    matches = [item for item in scored if item[0] > 0]
+    if not matches:
+        titles = ", ".join(doc.title for doc in docs[:3])
+        return language.no_match.format(title=titles or "folder"), []
+
+    # Pick up to 3 top matches preferring distinct documents first
+    picked: list[tuple[int, int, StoredDocument, dict[str, Any]]] = []
+    seen_docs: set[str] = set()
+    for item in matches:
+        if item[2].id not in seen_docs:
+            picked.append(item)
+            seen_docs.add(item[2].id)
+            if len(picked) >= 3:
+                break
+    if len(picked) < 3:
+        for item in matches:
+            if item not in picked:
+                picked.append(item)
+                if len(picked) >= 3:
+                    break
+
+    citations: list[dict[str, Any]] = []
+    lines: list[str] = []
+    for idx, (_score, _doc_idx, doc, ch) in enumerate(picked, start=1):
+        page_num = _clamp_page(ch.get("page_number"), max(1, int(doc.page_count or 1)))
+        words = _chunk_body_text(ch).split()
+        quote = " ".join(words[: min(12, len(words))])
+        excerpt = " ".join(words[:28]) + ("…" if len(words) > 28 else "")
+        citations.append(
+            {
+                "index": idx,
+                "document_id": doc.id,
+                "document_title": doc.title,
+                "page": page_num,
+                "quote": quote,
+            }
+        )
+        lines.append(f"- **{doc.title}**: {excerpt} [{idx}]")
+
+    header = (
+        "Các đoạn liên quan từ tài liệu trong thư mục:"
+        if language.locale == "vi"
+        else "Relevant passages found across your folder documents:"
+    )
+    return f"{header}\n\n" + "\n".join(lines), citations
+
+
+def generate_folder_chat_reply(
+    *,
+    folder_name: str,
+    docs: list[StoredDocument],
+    question: str,
+    history: list[dict[str, str]] | None,
+    language: StudyLanguage,
+    api_key: str,
+    model: str,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[str, list[dict[str, Any]], bool, str | None]:
+    """
+    Generate a multi-document Q&A reply across selected PDFs in a subject folder.
+    Never opens PDF files on disk — relies exclusively on pre-extracted document_chunks.
+    Returns (answer, citations, ai_fallback, fallback_reason).
+    """
+    error_code: str | None = "missing_api_key" if not api_key else None
+
+    if api_key:
+        context = build_adaptive_folder_context(
+            docs,
+            question,
+            locale=language.locale,
+            api_key=api_key,
+            model=model,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        system_prompt = build_folder_chat_system_prompt(locale=language.locale)
+        history_block = ""
+        trimmed_history = (history or [])[-MAX_FOLDER_CHAT_HISTORY:]
+        if trimmed_history:
+            hist_lines = []
+            for turn in trimmed_history:
+                role = "Student" if turn.get("role") == "user" else "SylloKite"
+                content = " ".join(str(turn.get("content") or "").split())[:500]
+                if content:
+                    hist_lines.append(f"{role}: {content}")
+            if hist_lines:
+                history_block = "RECENT CONVERSATION:\n" + "\n".join(hist_lines) + "\n\n"
+
+        excerpt_section = (
+            context
+            if context.strip()
+            else "[No extractable text available in the selected PDFs; answer from general knowledge if possible.]"
+        )
+        user_prompt = (
+            f"SUBJECT FOLDER: {folder_name} ({len(docs)} selected documents)\n\n"
+            f"DOCUMENT EXCERPTS:\n{excerpt_section}\n\n"
+            f"{history_block}"
+            f"STUDENT QUESTION:\n{question.strip()}"
+        )
+        raw, used_fallback, call_error_code = call_gemini_text_with_reason(
+            api_key,
+            model,
+            user_prompt,
+            json_mode=True,
+            system_instruction=system_prompt,
+            temperature=0.25,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        error_code = call_error_code
+        if not used_fallback and raw:
+            parsed = _parse_json_payload(raw)
+            answer_text = ""
+            raw_cits: list[Any] = []
+            if isinstance(parsed, dict) and isinstance(parsed.get("answer"), str):
+                answer_text = parsed["answer"].strip()
+                if isinstance(parsed.get("citations"), list):
+                    raw_cits = parsed["citations"]
+            elif not raw.lstrip().startswith("{"):
+                answer_text = raw.strip()
+
+            if answer_text:
+                doc_by_id = {doc.id: doc for doc in docs}
+                citations: list[dict[str, Any]] = []
+                seen_keys: set[tuple[str, int, str]] = set()
+                for item in raw_cits[:6]:
+                    if not isinstance(item, dict):
+                        continue
+                    target_doc: StoredDocument | None = None
+                    raw_idx = item.get("doc_index")
+                    if raw_idx is not None:
+                        try:
+                            idx_int = int(raw_idx)
+                            if 1 <= idx_int <= len(docs):
+                                target_doc = docs[idx_int - 1]
+                        except (TypeError, ValueError):
+                            target_doc = None
+                    if target_doc is None and item.get("document_id"):
+                        target_doc = doc_by_id.get(str(item["document_id"]))
+                    if target_doc is None:
+                        continue
+                    page_num = _clamp_page(
+                        item.get("page"),
+                        max(1, int(target_doc.page_count or 1)),
+                    )
+                    quote = " ".join(str(item.get("quote") or "").split())[:220]
+                    dedup_key = (target_doc.id, page_num, quote.lower())
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+                    citations.append(
+                        {
+                            "index": len(citations) + 1,
+                            "document_id": target_doc.id,
+                            "document_title": target_doc.title,
+                            "page": page_num,
+                            "quote": quote,
+                        }
+                    )
+                return answer_text, citations, False, None
+
+            error_code = "invalid_json"
+            logger.warning(
+                "Gemini model '%s' returned unusable folder chat JSON; using deterministic fallback.",
+                model,
+            )
+
+    answer, citations = _fallback_folder_chat_reply(
+        docs,
+        question=question,
+        language=language,
+    )
+    fallback_reason = format_fallback_reason(error_code, language.locale)
+    return answer, citations, True, fallback_reason

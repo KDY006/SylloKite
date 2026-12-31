@@ -8,6 +8,7 @@
   --color-surface: var(--sk-surface);
   --color-paper-alt: var(--sk-paper-alt);
   --color-canvas: var(--sk-canvas);
+  --color-binder: var(--sk-binder-bg);
   --color-sidebar: var(--sk-sidebar);
   --color-inset: var(--sk-inset);
   --color-ink: var(--sk-ink);
@@ -58,6 +59,7 @@
     --sk-canvas: #faf7f0;
     --sk-surface: #ffffff;
     --sk-paper-alt: #f4efe6;
+    --sk-binder-bg: #efe9dc;
     --sk-sidebar: #f4efe6;
     --sk-inset: #ede6d8;
     --sk-ink: #2b2b2b;
@@ -107,6 +109,12 @@
     --sk-hl-sky-ink: #143f69;
     --sk-hl-sky-line: #7eb8e6;
 
+    /* Top Binder-Tab 3px pastel accents */
+    --sk-tab-accent-yellow: #dfc042;
+    --sk-tab-accent-sky: #6daee0;
+    --sk-tab-accent-pink: #e28ca1;
+    --sk-tab-accent-mint: #5eb994;
+
     /* Paper elevation & sticky note */
     --sk-paper-shadow: 2px 4px 12px rgba(43, 43, 43, 0.08), 0 1px 2px rgba(43, 43, 43, 0.04);
     --sk-paper-shadow-lift: 3px 8px 18px rgba(43, 43, 43, 0.11), 0 2px 4px rgba(43, 43, 43, 0.06);
@@ -122,6 +130,7 @@
     --sk-canvas: #1c1a17;
     --sk-surface: #26231f;
     --sk-paper-alt: #211e1a;
+    --sk-binder-bg: #151310;
     --sk-sidebar: #211e1a;
     --sk-inset: #2f2b25;
     --sk-ink: #f2ede2;
@@ -170,6 +179,12 @@
     --sk-hl-sky: #1e354a;
     --sk-hl-sky-ink: #c9e6ff;
     --sk-hl-sky-line: #44729c;
+
+    /* Top Binder-Tab 3px pastel accents (luminous on dark spine) */
+    --sk-tab-accent-yellow: #d6b647;
+    --sk-tab-accent-sky: #6ba5dc;
+    --sk-tab-accent-pink: #d97e98;
+    --sk-tab-accent-mint: #55b892;
 
     --sk-paper-shadow: 2px 5px 16px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
     --sk-paper-shadow-lift: 3px 9px 22px rgba(0, 0, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.28);
@@ -383,6 +398,62 @@
 
 .index-tab-top:hover {
   transform: translateY(-2px);
+}
+
+/* Top Binder-Tab Navigation Spine (tactile notebook tabs distinct from browser tabs) */
+.binder-bar {
+  background-color: var(--sk-binder-bg);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+.binder-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  border-top: 3px solid transparent;
+  border-left: 1px solid transparent;
+  border-right: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  border-radius: 12px 12px 0 0;
+  color: var(--sk-muted);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.binder-tab:hover:not(.binder-tab-active) {
+  background-color: color-mix(in srgb, var(--sk-canvas) 55%, transparent);
+  color: var(--sk-ink);
+}
+
+.binder-tab-active {
+  background-color: var(--sk-canvas);
+  border-left-color: var(--sk-line);
+  border-right-color: var(--sk-line);
+  border-bottom-color: var(--sk-canvas);
+  margin-bottom: -1px;
+  color: var(--sk-ink);
+  font-weight: 600;
+  box-shadow: 0 -1px 6px rgba(43, 43, 43, 0.04);
+}
+
+:root[data-theme="dark"] .binder-tab-active {
+  box-shadow: 0 -1px 8px rgba(0, 0, 0, 0.25);
+}
+
+.binder-tab-yellow.binder-tab-active {
+  border-top-color: var(--sk-tab-accent-yellow);
+}
+
+.binder-tab-sky.binder-tab-active {
+  border-top-color: var(--sk-tab-accent-sky);
+}
+
+.binder-tab-pink.binder-tab-active {
+  border-top-color: var(--sk-tab-accent-pink);
+}
+
+.binder-tab-mint.binder-tab-active {
+  border-top-color: var(--sk-tab-accent-mint);
 }
 
 /* Hand-stamped "Mastered" micro-interaction */

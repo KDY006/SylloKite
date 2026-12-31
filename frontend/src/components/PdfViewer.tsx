@@ -1399,13 +1399,14 @@ export function PdfViewer({
     };
   }, [visibleCitation, numPages, onPageChange]);
 
-  // Jump ONLY once per unique external targetPage.seq (TOC / Mindmap / explicit jump)
+  // Jump ONLY once per unique external targetPage.seq (TOC / Mindmap / ?page= deep-link / explicit jump)
   const targetPageNum = targetPage?.page ?? null;
   const targetPageSeq = targetPage?.seq ?? null;
   useEffect(() => {
     if (
       targetPageNum === null ||
       targetPageSeq === null ||
+      (!singlePageOnly && numPages === 0) ||
       lastHandledTargetSeqRef.current === targetPageSeq
     ) {
       return;
@@ -1414,10 +1415,10 @@ export function PdfViewer({
 
     const timer = window.setTimeout(() => {
       jumpToPage(targetPageNum);
-    }, 0);
+    }, 60);
 
     return () => window.clearTimeout(timer);
-  }, [targetPageNum, targetPageSeq, jumpToPage]);
+  }, [targetPageNum, targetPageSeq, numPages, singlePageOnly, jumpToPage]);
 
   // Jump, pulse, and pin popover when highlightedNoteId + highlightedNoteSeq changes
   useEffect(() => {

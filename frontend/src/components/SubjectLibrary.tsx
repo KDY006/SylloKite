@@ -28,12 +28,14 @@ import {
   Pencil,
   Search,
   Share2,
+  Sparkles,
   Trash2,
   Upload,
   Users,
   X,
 } from "lucide-react";
 import { NavigationHint, useAccountProfile } from "./AccountNav";
+import { FolderChatDrawer } from "./FolderChatDrawer";
 import { HandCheckIcon, PaperclipIcon, WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
 import { useStudyTools } from "./StudyToolsProvider";
@@ -260,6 +262,7 @@ export function SubjectLibrary() {
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [folderChatOpen, setFolderChatOpen] = useState(false);
   const [search, setSearch] = useState("");
 
   const [showNewFolder, setShowNewFolder] = useState(false);
@@ -501,9 +504,15 @@ export function SubjectLibrary() {
     });
   }, [documents, isSearching, locale, normalizedSearch, folderMap, effectiveFolderId]);
 
+  const currentFolderDocuments = useMemo(() => {
+    if (!currentFolder || !documents) return [];
+    return documents.filter((doc) => doc.folder_id === currentFolder.id);
+  }, [currentFolder, documents]);
+
   const openFolder = useCallback((folderId: string | null) => {
     setActiveFolderId(folderId);
     setSelectedFolderId(null);
+    setFolderChatOpen(false);
     setMenu(null);
   }, []);
 
@@ -1014,6 +1023,18 @@ export function SubjectLibrary() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!foldersNotMigrated && currentFolder && currentFolderDocuments.length >= 2 && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setFolderChatOpen(true)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-hl-sky-line bg-hl-sky px-3.5 py-1.5 text-xs font-semibold text-hl-sky-ink shadow-2xs transition hover:brightness-95 disabled:opacity-60"
+                >
+                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.askThisSubject}</span>
+                </button>
+              )}
+
               {!foldersNotMigrated && (
                 <button
                   type="button"
@@ -2035,6 +2056,14 @@ export function SubjectLibrary() {
             )}
           </div>
         </div>
+      )}
+      {folderChatOpen && currentFolder && currentFolderDocuments.length >= 1 && (
+        <FolderChatDrawer
+          key={currentFolder.id}
+          folder={currentFolder}
+          documents={currentFolderDocuments}
+          onClose={() => setFolderChatOpen(false)}
+        />
       )}
     </main>
   );

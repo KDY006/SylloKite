@@ -14,6 +14,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  ArrowLeft,
   BookOpen,
   Check,
   Copy,
@@ -109,6 +110,9 @@ function WorkspacePageContent() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const groupId = searchParams.get("groupId")?.trim() || null;
+  const rawPageParam = searchParams.get("page")?.trim() || "";
+  const parsedPage = /^\d+$/.test(rawPageParam) ? Number.parseInt(rawPageParam, 10) : null;
+  const initialPage = parsedPage !== null && parsedPage >= 1 ? parsedPage : null;
   const accountId = useAccountId();
   return (
     <WorkspaceDocument
@@ -116,6 +120,7 @@ function WorkspacePageContent() {
       documentId={id}
       accountId={accountId}
       groupId={groupId}
+      initialPage={initialPage}
     />
   );
 }
@@ -132,10 +137,12 @@ function WorkspaceDocument({
   documentId,
   accountId,
   groupId,
+  initialPage,
 }: {
   documentId: string;
   accountId?: string;
   groupId: string | null;
+  initialPage: number | null;
 }) {
   const { locale, t } = usePreferences();
   const gn = groupNotesCopy[locale];
@@ -164,6 +171,7 @@ function WorkspaceDocument({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [targetPage, setTargetPage] = useState<{ page: number; seq: number } | null>(null);
   const pageSeqRef = useRef(0);
+  const didApplyInitialPageRef = useRef(false);
 
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfFailed, setPdfFailed] = useState(false);
@@ -252,12 +260,24 @@ function WorkspaceDocument({
           }
         }
         setSummaryEndPage(Math.min(Math.max(1, data.page_count), 10));
+        const query = new URLSearchParams(window.location.search);
+        const packId = query.get("pack");
+        if (
+          !didApplyInitialPageRef.current &&
+          initialPage !== null &&
+          initialPage >= 1 &&
+          initialPage <= data.page_count &&
+          !packId
+        ) {
+          didApplyInitialPageRef.current = true;
+          pageSeqRef.current += 1;
+          setCurrentPage(initialPage);
+          setTargetPage({ page: initialPage, seq: pageSeqRef.current });
+        }
         if (data.is_sample) setPdfUrl(getDocumentPdfUrl(data.id));
         else void loadTicket();
 
         if (accountId) {
-          const query = new URLSearchParams(window.location.search);
-          const packId = query.get("pack");
           (packId ? fetchOwnedPack(packId) : fetchLatestPack(documentId))
             .then((pack) => {
               if (active && pack?.document_id === documentId) {
@@ -321,7 +341,7 @@ function WorkspaceDocument({
       active = false;
       clearTimeout(renewal);
     };
-  }, [accountId, documentId, groupId]);
+  }, [accountId, documentId, groupId, initialPage]);
 
   useEffect(() => {
     if (!accountId) return;
@@ -733,167 +753,177 @@ function WorkspaceDocument({
       ? ({ "--ai-dock-w": `${aiPanelWidth}px` } as CSSProperties)
       : undefined;
 
-  const modePills: Array<{
+  const backHref = groupId ? `/groups/${groupId}` : "/dashboard";
+  const backLabel = groupId ? accountCopy[locale].backToGroup : accountCopy[locale].backToLibrary;
+
+  const modeTabs: Array<{
     id: WorkspaceMode;
     label: string;
     icon: typeof BookOpen;
-    activeClass: string;
+    tone: "sky" | "yellow" | "pink" | "mint";
+    iconTone: string;
   }> = [
     {
       id: "pdf",
       label: t.workspaceModePdf,
       icon: BookOpen,
-      activeClass: "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-2xs",
+      tone: "sky",
+      iconTone: "text-hl-sky-ink",
     },
     {
       id: "summary",
       label: t.aiTabSummary,
       icon: FileText,
-      activeClass: "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink shadow-2xs",
+      tone: "yellow",
+      iconTone: "text-hl-yellow-ink",
     },
     {
       id: "mindmap",
       label: t.aiTabMindmap,
       icon: Network,
-      activeClass: "border-hl-pink-line bg-hl-pink text-hl-pink-ink shadow-2xs",
+      tone: "pink",
+      iconTone: "text-hl-pink-ink",
     },
     {
       id: "study",
       label: t.aiTabStudyPack,
       icon: Layers,
-      activeClass: "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-2xs",
+      tone: "mint",
+      iconTone: "text-hl-mint-ink",
     },
   ];
 
+  const workspaceHeaderLeft = (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <Link
+        href={backHref}
+        aria-label={backLabel}
+        title={backLabel}
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-line-strong hover:bg-canvas hover:text-ink"
+      >
+        <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+      </Link>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h1
+            title={`${doc.title} · ${t.pages(doc.page_count)} · ${t.tokenCount(doc.token_estimate)}`}
+            className="truncate font-display text-lg leading-tight tracking-wide text-ink lg:text-xl"
+          >
+            {doc.title}
+          </h1>
+          <span className="hidden shrink-0 rounded-full border border-line bg-surface/80 px-2 py-0.5 font-mono text-[11px] tabular-nums text-subtle xl:inline-flex">
+            {t.pages(doc.page_count)}
+          </span>
+        </div>
+      </div>
+
+      {isSharedReadOnly && (
+        <span className="hidden shrink-0 items-center rounded-full border border-hl-sky-line bg-hl-sky/80 px-2 py-0.5 text-[11px] font-semibold text-hl-sky-ink xl:inline-flex">
+          {gn.sharedReadOnlyBadge}
+        </span>
+      )}
+
+      {activeGroup && (
+        <div className="hidden shrink-0 items-center xl:flex">
+          {sharedGroups.length > 1 ? (
+            <div className="inline-flex h-7 items-center gap-1 rounded-full border border-hl-pink-line bg-hl-pink px-2 text-[11px] font-semibold text-hl-pink-ink shadow-2xs">
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <select
+                aria-label={gn.switchGroupLabel}
+                value={activeGroup.id}
+                onChange={(e) => setActiveGroupId(e.target.value)}
+                className="max-w-[110px] cursor-pointer truncate bg-transparent pr-1 text-[11px] font-semibold text-hl-pink-ink focus:outline-none"
+              >
+                {sharedGroups.map((g) => (
+                  <option key={g.id} value={g.id} className="bg-surface text-ink">
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <Link
+              href={`/groups/${activeGroup.id}`}
+              title={gn.openGroupTitle}
+              className="inline-flex h-7 max-w-[140px] items-center gap-1 rounded-full border border-hl-pink-line bg-hl-pink px-2.5 text-[11px] font-semibold text-hl-pink-ink shadow-2xs transition hover:brightness-95"
+            >
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span className="truncate">{activeGroup.name}</span>
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderModeTabList = (compactMobile = false) => (
+    <div
+      role="tablist"
+      aria-label={t.workspaceModeNav}
+      className={
+        compactMobile
+          ? "binder-bar flex items-end gap-1 overflow-x-auto px-3 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          : "flex h-full items-end gap-1"
+      }
+    >
+      {modeTabs.map((tab) => {
+        const Icon = tab.icon;
+        const active = workspaceMode === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => setWorkspaceMode(tab.id)}
+            className={`binder-tab binder-tab-${tab.tone} shrink-0 whitespace-nowrap text-xs font-medium ${
+              compactMobile ? "h-9 px-3" : "h-[42px] px-3.5 xl:px-4"
+            } ${active ? "binder-tab-active" : ""}`}
+          >
+            <Icon
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 shrink-0 ${active ? tab.iconTone : "opacity-80"}`}
+            />
+            <span>{tab.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const workspaceHeaderRight = (
+    <button
+      type="button"
+      onClick={handleToggleAiButton}
+      title={t.askSylloKiteAi}
+      aria-label={t.askSylloKiteAi}
+      aria-expanded={workspaceMode === "pdf" && aiOpen}
+      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 sm:px-3 text-xs font-semibold shadow-2xs transition hover:brightness-95 ${
+        workspaceMode === "pdf" && aiOpen
+          ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
+          : "border-hl-sky-line/85 bg-surface text-hl-sky-ink hover:bg-hl-sky/60"
+      }`}
+    >
+      <BrandLogo size={17} />
+      <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
+    </button>
+  );
+
   return (
-    <AppShell defaultCollapsed={true} fullBleed={true} mobileTitle={doc.title}>
+    <AppShell
+      fullBleed={true}
+      mobileTitle={doc.title}
+      headerLeft={workspaceHeaderLeft}
+      headerCenter={renderModeTabList(false)}
+      headerRight={workspaceHeaderRight}
+      mobileSubHeader={renderModeTabList(true)}
+    >
       <div
-        className={`flex h-full flex-col overflow-hidden bg-paper-alt ${
+        className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas ${
           isResizing ? "select-none" : ""
         }`}
       >
-        {/* Document Header + 4-Mode Workspace Switcher */}
-        <header className="no-print flex flex-col gap-2 border-b border-line bg-surface px-4 py-2 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
-          {/* Title & Meta */}
-          <div className="flex min-w-0 items-center justify-between gap-2 lg:max-w-[34%] lg:flex-1">
-            <div className="min-w-0 flex-1 truncate">
-              <h1 className="truncate font-display text-xl leading-tight tracking-wide text-ink">
-                {doc.title}
-              </h1>
-              <p className="tabular-nums text-xs text-subtle">
-                {t.pages(doc.page_count)} · {t.tokenCount(doc.token_estimate)}
-              </p>
-            </div>
-
-            {/* Compact mobile AI button (always visible across all 4 modes) */}
-            <button
-              type="button"
-              onClick={handleToggleAiButton}
-              title={t.askSylloKiteAi}
-              aria-label={t.askSylloKiteAi}
-              aria-expanded={workspaceMode === "pdf" && aiOpen}
-              className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 lg:hidden ${
-                workspaceMode === "pdf" && aiOpen
-                  ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
-                  : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
-              }`}
-            >
-              <BrandLogo size={18} />
-              <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
-            </button>
-          </div>
-
-          {/* 4-Pill Mode Switcher (horizontally scrollable on 390px mobile) */}
-          <nav
-            aria-label={t.workspaceModeNav}
-            className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:pb-0"
-          >
-            <div
-              role="tablist"
-              aria-label={t.workspaceModeNav}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-paper-alt p-0.5"
-            >
-              {modePills.map((pill) => {
-                const Icon = pill.icon;
-                const active = workspaceMode === pill.id;
-                return (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setWorkspaceMode(pill.id)}
-                    className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                      active
-                        ? pill.activeClass
-                        : "border-transparent text-muted hover:bg-surface/80 hover:text-ink"
-                    }`}
-                  >
-                    <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <span>{pill.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
-
-          {/* Right Context Badges & Desktop SylloKite AI Toggle */}
-          <div className="hidden shrink-0 items-center gap-1.5 lg:flex">
-            {isSharedReadOnly && (
-              <span className="inline-flex items-center rounded-full border border-hl-sky-line bg-hl-sky/80 px-2.5 py-1 text-[11px] font-semibold text-hl-sky-ink">
-                {gn.sharedReadOnlyBadge}
-              </span>
-            )}
-            {activeGroup && (
-              <>
-                {sharedGroups.length > 1 ? (
-                  <div className="inline-flex min-h-8 items-center gap-1 rounded-full border border-hl-pink-line bg-hl-pink px-2.5 py-0.5 text-xs font-semibold text-hl-pink-ink shadow-2xs">
-                    <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <select
-                      aria-label={gn.switchGroupLabel}
-                      value={activeGroup.id}
-                      onChange={(e) => setActiveGroupId(e.target.value)}
-                      className="max-w-[150px] cursor-pointer truncate bg-transparent pr-1 text-xs font-semibold text-hl-pink-ink focus:outline-none"
-                    >
-                      {sharedGroups.map((g) => (
-                        <option key={g.id} value={g.id} className="bg-surface text-ink">
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : (
-                  <Link
-                    href={`/groups/${activeGroup.id}`}
-                    title={gn.openGroupTitle}
-                    className="inline-flex min-h-8 max-w-[190px] items-center gap-1.5 rounded-full border border-hl-pink-line bg-hl-pink px-3 py-1 text-xs font-semibold text-hl-pink-ink shadow-2xs transition hover:brightness-95"
-                  >
-                    <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">
-                      {gn.groupBadgePrefix} {activeGroup.name}
-                    </span>
-                  </Link>
-                )}
-              </>
-            )}
-            <button
-              type="button"
-              onClick={handleToggleAiButton}
-              title={t.askSylloKiteAi}
-              aria-label={t.askSylloKiteAi}
-              aria-expanded={workspaceMode === "pdf" && aiOpen}
-              className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs transition hover:brightness-95 ${
-                workspaceMode === "pdf" && aiOpen
-                  ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
-                  : "border-hl-sky-line/85 bg-hl-sky/45 text-hl-sky-ink hover:bg-hl-sky/80"
-              }`}
-            >
-              <BrandLogo size={18} />
-              <span>{t.aiAssistantTitle}</span>
-            </button>
-          </div>
-        </header>
-
         {doc.is_scanned_like && (
           <div className="no-print border-b border-warning-line bg-warning-soft px-4 py-2 text-xs text-warning">
             {t.scannedNotice}

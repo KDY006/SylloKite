@@ -141,7 +141,7 @@ export function TopUtilityBar({ compact = false }: { compact?: boolean }) {
   const iconBtnSize = compact ? "h-8 w-8" : "h-9 w-9";
 
   return (
-    <div ref={containerRef} className="no-print relative flex shrink-0 items-center gap-1.5 sm:gap-2">
+    <div ref={containerRef} className="no-print relative flex shrink-0 items-center gap-1 sm:gap-1.5">
       {/* 1. Clock / Pomodoro Pill */}
       <div className="relative">
         <button
@@ -151,7 +151,7 @@ export function TopUtilityBar({ compact = false }: { compact?: boolean }) {
           aria-haspopup="dialog"
           aria-label={copy.timerTitle}
           className={`inline-flex items-center gap-1.5 rounded-full border font-mono text-xs font-semibold tabular-nums shadow-[1px_2px_6px_rgba(43,43,43,0.06)] transition ${
-            compact ? "h-8 px-2.5" : "h-9 px-3"
+            compact ? "h-8 px-2 sm:px-2.5" : "h-9 px-3"
           } ${pillClasses}`}
         >
           {isTimerActive ? (

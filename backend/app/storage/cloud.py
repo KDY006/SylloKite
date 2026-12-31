@@ -442,6 +442,67 @@ class CloudRepository:
                 break
         return chunks
 
+    def folder_documents(
+        self,
+        folder_id: str,
+        user_id: str,
+        document_ids: list[str] | None = None,
+    ) -> list[StoredDocument]:
+        try:
+            query = (
+                self.client.table("documents")
+                .select("*")
+                .eq("user_id", user_id)
+                .eq("folder_id", folder_id)
+                .eq("status", "ready")
+                .order("created_at", desc=False)
+            )
+            if document_ids is not None:
+                if not document_ids:
+                    return []
+                query = query.in_("id", document_ids)
+            rows = query.execute().data
+        except APIError as exc:
+            if is_folder_column_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+        docs = [StoredDocument(**row, chunks=[]) for row in rows]
+        if document_ids is not None:
+            order_map = {doc_id: idx for idx, doc_id in enumerate(document_ids)}
+            docs.sort(key=lambda d: order_map.get(d.id, len(order_map)))
+        return docs
+
+    def load_chunks_for_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
+        """Batch-load document_chunks for multiple documents without opening any PDF files."""
+        unique_ids = list(dict.fromkeys(document_ids))
+        if not unique_ids:
+            return {}
+        by_doc: dict[str, list[dict]] = {doc_id: [] for doc_id in unique_ids}
+        for offset in range(0, 12000, 1000):
+            batch = (
+                self.client.table("document_chunks")
+                .select(
+                    "document_id,page_number,chunk_index,content,vision_summary,vision_status,search_text,token_count,has_visual"
+                )
+                .in_("document_id", unique_ids)
+                .order("page_number")
+                .order("chunk_index")
+                .range(offset, offset + 999)
+                .execute()
+                .data
+            )
+            for row in batch:
+                did = str(row.get("document_id") or "")
+                if did in by_doc:
+                    by_doc[did].append(row)
+            if len(batch) < 1000:
+                break
+        for doc_chunks in by_doc.values():
+            doc_chunks.sort(
+                key=lambda c: (int(c.get("page_number") or 0), int(c.get("chunk_index") or 0))
+            )
+        return by_doc
+
     def get_document_insights(self, document_id: str, user_id: str | None = None) -> tuple[dict | None, bool]:
         try:
             query = (
