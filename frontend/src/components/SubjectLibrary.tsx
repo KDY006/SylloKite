@@ -14,59 +14,54 @@ import {
 } from "react";
 import {
   AlertTriangle,
-  ArrowUp,
-  BookOpen,
+  ArrowRight,
+  ChevronDown,
   ChevronRight,
   FileText,
   Folder as FolderIcon,
   FolderInput,
   FolderOpen,
   FolderPlus,
-  Home,
   LoaderCircle,
   MoreVertical,
   Pencil,
+  Plus,
   Search,
-  Share2,
-  Sparkles,
   Trash2,
   Upload,
-  Users,
   X,
 } from "lucide-react";
 import { NavigationHint, useAccountProfile } from "./AccountNav";
-import { FolderChatDrawer } from "./FolderChatDrawer";
 import { HandCheckIcon, PaperclipIcon, WashiTape } from "./JournalDecor";
 import { usePreferences } from "./Preferences";
 import { useStudyTools } from "./StudyToolsProvider";
 import { accountCopy } from "@/lib/account-copy";
-import { groupNotesCopy } from "@/lib/group-notes-copy";
 import {
   createFolder,
   deleteDocument,
   deleteFolder,
   fetchFolders,
-  fetchGroups,
   fetchHistory,
   fetchLibrary,
   isFoldersNotMigratedError,
-  isGroupsNotMigratedError,
-  shareDocumentToGroup,
   updateDocument,
   updateFolder,
-  uploadPdf,
 } from "@/lib/api";
+import { removeRecentWorkspace } from "@/lib/recent-workspaces";
+import {
+  pickWorkspaceColor,
+  uploadPdfIntoNewWorkspace,
+} from "@/lib/workspace-helpers";
 import type {
   Folder,
   FolderColor,
   LibraryDocument,
-  StudyGroupSummary,
   StudyHistory,
 } from "@/lib/types";
 
-const FOLDER_COLORS: FolderColor[] = ["yellow", "mint", "pink", "sky"];
+const WORKSPACE_COLORS: FolderColor[] = ["yellow", "mint", "pink", "sky"];
 
-const FOLDER_TONE: Record<
+const WORKSPACE_TONE: Record<
   FolderColor,
   { bg: string; ink: string; line: string; swatch: string; labelEn: string; labelVi: string }
 > = {
@@ -104,140 +99,113 @@ const FOLDER_TONE: Record<
   },
 };
 
-const libraryCopy = {
+const shelfCopy = {
   en: {
-    breadcrumbLabel: "Folder path",
-    rootCrumb: "Library",
-    upOneLevel: "Up one level",
-    searchPlaceholder: "Search folders & documents…",
-    searchingAll: "Showing matches across all folders",
-    newFolder: "New folder",
-    createFolderTitle: "Create subject folder",
-    creatingIn: (name: string) => `Inside “${name}”`,
-    folderNameLabel: "Folder name",
-    folderNamePlaceholder: "e.g. Calculus II, Macroeconomics…",
-    folderColorLabel: "Highlighter color",
-    create: "Create",
+    shelfBadge: (n: number) => `${n} ${n === 1 ? "workspace" : "workspaces"}`,
+    searchPlaceholder: "Search workspaces & legacy PDFs…",
+    newWorkspace: "New workspace",
+    uploadNewWorkspace: "Upload PDF (new workspace)",
+    createWorkspaceTitle: "Create a new workspace",
+    workspaceNameLabel: "Workspace name",
+    workspaceNamePlaceholder: "e.g. Calculus II, Machine Learning, Midterm Prep…",
+    workspaceColorLabel: "Washi tape color",
+    createAndOpen: "Create & open",
     creating: "Creating…",
     save: "Save",
     saving: "Saving…",
-    foldersSection: "Folders",
-    documentsSection: "Documents",
+    workspacesSection: "Your Workspaces",
     docsBadge: (n: number) => `${n} PDF${n === 1 ? "" : "s"}`,
-    subfoldersBadge: (n: number) => `${n} ${n === 1 ? "folder" : "folders"}`,
-    openFolderHint: "Double-click to open",
-    moreActions: "More actions",
-    open: "Open",
+    updatedLabel: (date: string) => `Updated ${date}`,
     openWorkspace: "Open workspace",
-    rename: "Rename",
+    moreActions: "More actions",
     renameAndColor: "Rename & color",
-    moveToFolder: "Move to folder",
     delete: "Delete",
-    emptyFolderTitle: "This folder is empty",
-    emptyFolderHint: "Create a subfolder or upload a PDF right into this folder.",
-    dropToUpload: (name: string) => `Drop PDF here to upload to ${name}`,
-    dropHint: "Release your .pdf file to add it straight into this folder.",
-    clickOrDropHint: "Click here or drag & drop a PDF file to upload.",
+    emptyShelfTitle: "No workspaces yet",
+    emptyShelfHint: "Drop a lecture PDF here to auto-create your first Workspace, or click New workspace above.",
+    dropToCreate: "Drop PDF here to create a new Workspace",
+    dropHint: "Release your .pdf file — SylloKite will wrap it in a new Workspace and open it right away.",
+    clickOrDropHint: "Click here or drag & drop a PDF file to start studying.",
     onlyPdfError: "Only PDF files (.pdf) can be uploaded. Please drop a valid PDF.",
-    emptySearchTitle: "No matching folders or documents",
+    emptySearchTitle: "No matching workspaces",
     emptySearchHint: "Try a different keyword or clear the search filter.",
-    uploadToFolder: (name: string) => `Upload PDF to ${name}`,
-    migrationTitle: "Subject folders need a quick database migration",
+    migrationTitle: "Workspaces need a quick database migration",
     migrationBody:
-      "Run supabase/migrations/003_folders.sql on your Supabase Cloud SQL editor to enable subject folders. Your PDF documents still work normally below.",
-    renameFolderTitle: "Edit folder",
-    renameDocTitle: "Rename document",
-    docTitleLabel: "Document title",
-    moveDocTitle: "Move document",
-    moveDocHint: (title: string) => `Choose a destination for “${title}”.`,
-    rootDestination: "Library (Root)",
-    currentBadge: "Current",
-    deleteFolderTitle: "Delete folder?",
-    deleteFolderNote: (name: string) =>
-      `“${name}” will be removed. Any PDFs inside will stay safe and move back to Library root.`,
+      "Run supabase/migrations/003_folders.sql on your Supabase Cloud SQL editor to enable Workspaces. Your PDF documents still work below.",
+    renameWorkspaceTitle: "Edit workspace",
+    deleteWorkspaceTitle: "Delete workspace?",
+    deleteWorkspaceNote: (name: string) =>
+      `“${name}” will be removed from your shelf. Any PDFs inside stay safe under Legacy documents.`,
+    workspaceActionFailed: "Could not complete that workspace action. Please try again.",
+    docActionFailed: "Could not update that document. Please try again.",
+    legacySectionTitle: "Legacy documents not in a Workspace",
+    legacySectionHint: "Older PDFs uploaded outside a Workspace. Open them directly or move them into a Workspace.",
+    moveToWorkspace: "Move to Workspace",
+    moveDocTitle: "Move into a Workspace",
+    moveDocHint: (title: string) => `Choose an existing Workspace for “${title}”, or wrap it into a brand-new one.`,
+    createWorkspaceForDoc: "Create new Workspace for this PDF",
     deleteDocTitle: "Delete document?",
     deleteDocNote: (title: string) =>
       `Permanently remove “${title}” and its associated study packs?`,
-    protectedRenameHint: "System sample documents cannot be renamed or deleted.",
-    folderActionFailed: "Could not complete that folder action. Please try again.",
-    docActionFailed: "Could not update that document. Please try again.",
-    inFolderTag: (name: string) => `In ${name}`,
   },
   vi: {
-    breadcrumbLabel: "Đường dẫn thư mục",
-    rootCrumb: "Thư viện",
-    upOneLevel: "Lên một cấp",
-    searchPlaceholder: "Tìm thư mục & tài liệu…",
-    searchingAll: "Đang hiển thị kết quả trên toàn bộ thư viện",
-    newFolder: "Thư mục mới",
-    createFolderTitle: "Tạo thư mục môn học",
-    creatingIn: (name: string) => `Trong “${name}”`,
-    folderNameLabel: "Tên thư mục",
-    folderNamePlaceholder: "VD: Giải tích II, Kinh tế vĩ mô…",
-    folderColorLabel: "Màu bút nhớ",
-    create: "Tạo",
+    shelfBadge: (n: number) => `${n} Workspace`,
+    searchPlaceholder: "Tìm Workspace & tài liệu cũ…",
+    newWorkspace: "Workspace mới",
+    uploadNewWorkspace: "Tải PDF (tạo Workspace mới)",
+    createWorkspaceTitle: "Tạo Workspace học tập mới",
+    workspaceNameLabel: "Tên Workspace",
+    workspaceNamePlaceholder: "VD: Giải tích II, Nhập môn AI, Ôn thi cuối kỳ…",
+    workspaceColorLabel: "Màu băng keo washi",
+    createAndOpen: "Tạo & mở ngay",
     creating: "Đang tạo…",
     save: "Lưu",
     saving: "Đang lưu…",
-    foldersSection: "Thư mục",
-    documentsSection: "Tài liệu PDF",
+    workspacesSection: "Kệ sổ Workspace của bạn",
     docsBadge: (n: number) => `${n} PDF`,
-    subfoldersBadge: (n: number) => `${n} thư mục`,
-    openFolderHint: "Nhấn đúp để mở",
+    updatedLabel: (date: string) => `Cập nhật ${date}`,
+    openWorkspace: "Mở Workspace",
     moreActions: "Tùy chọn khác",
-    open: "Mở",
-    openWorkspace: "Mở không gian học",
-    rename: "Đổi tên",
     renameAndColor: "Đổi tên & màu",
-    moveToFolder: "Chuyển vào thư mục",
     delete: "Xóa",
-    emptyFolderTitle: "Thư mục này đang trống",
-    emptyFolderHint: "Hãy tạo thư mục con hoặc tải tệp PDF trực tiếp vào đây.",
-    dropToUpload: (name: string) => `Thả tệp PDF vào đây để tải lên ${name}`,
-    dropHint: "Thả tệp .pdf để tải trực tiếp vào thư mục này.",
-    clickOrDropHint: "Nhấp vào đây hoặc kéo thả tệp PDF để tải lên ngay.",
+    emptyShelfTitle: "Chưa có Workspace nào",
+    emptyShelfHint: "Kéo thả tệp PDF bài giảng vào đây để tự động tạo Workspace đầu tiên, hoặc bấm Workspace mới.",
+    dropToCreate: "Thả tệp PDF vào đây để tạo Workspace mới",
+    dropHint: "Thả tệp .pdf — SylloKite sẽ tự gói vào Workspace mới và mở ngay không gian học.",
+    clickOrDropHint: "Nhấp vào đây hoặc kéo thả tệp PDF để bắt đầu học ngay.",
     onlyPdfError: "Chỉ hỗ trợ tải lên tệp PDF (.pdf). Vui lòng thả tệp PDF hợp lệ.",
-    emptySearchTitle: "Không tìm thấy thư mục hay tài liệu phù hợp",
+    emptySearchTitle: "Không tìm thấy Workspace phù hợp",
     emptySearchHint: "Thử từ khóa khác hoặc xóa bộ lọc tìm kiếm.",
-    uploadToFolder: (name: string) => `Tải PDF vào ${name}`,
-    migrationTitle: "Cần chạy migration cơ sở dữ liệu cho Thư mục môn học",
+    migrationTitle: "Cần chạy migration cơ sở dữ liệu cho Workspace",
     migrationBody:
-      "Hãy chạy tệp supabase/migrations/003_folders.sql trên Supabase Cloud SQL Editor để bật tính năng thư mục. Tài liệu PDF của bạn vẫn hoạt động bình thường bên dưới.",
-    renameFolderTitle: "Chỉnh sửa thư mục",
-    renameDocTitle: "Đổi tên tài liệu",
-    docTitleLabel: "Tiêu đề tài liệu",
-    moveDocTitle: "Di chuyển tài liệu",
-    moveDocHint: (title: string) => `Chọn thư mục đích cho “${title}”.`,
-    rootDestination: "Thư viện (Gốc)",
-    currentBadge: "Hiện tại",
-    deleteFolderTitle: "Xóa thư mục?",
-    deleteFolderNote: (name: string) =>
-      `Thư mục “${name}” sẽ bị xóa. Các tệp PDF bên trong vẫn được giữ nguyên và chuyển về thư mục gốc.`,
+      "Hãy chạy tệp supabase/migrations/003_folders.sql trên Supabase Cloud SQL Editor để bật kệ Workspace. Tài liệu PDF của bạn vẫn hoạt động bên dưới.",
+    renameWorkspaceTitle: "Chỉnh sửa Workspace",
+    deleteWorkspaceTitle: "Xóa Workspace?",
+    deleteWorkspaceNote: (name: string) =>
+      `Workspace “${name}” sẽ bị xóa khỏi kệ. Các tệp PDF bên trong vẫn được giữ an toàn ở mục Tài liệu cũ.`,
+    workspaceActionFailed: "Không thể hoàn tất thao tác Workspace. Vui lòng thử lại.",
+    docActionFailed: "Không thể cập nhật tài liệu. Vui lòng thử lại.",
+    legacySectionTitle: "Tài liệu cũ chưa thuộc Workspace",
+    legacySectionHint: "Các tệp PDF cũ chưa nằm trong Workspace nào. Bạn có thể mở trực tiếp hoặc chuyển vào Workspace.",
+    moveToWorkspace: "Chuyển vào Workspace",
+    moveDocTitle: "Chuyển vào Workspace",
+    moveDocHint: (title: string) => `Chọn một Workspace có sẵn cho “${title}”, hoặc tạo Workspace mới cho tệp này.`,
+    createWorkspaceForDoc: "Tạo Workspace mới cho tài liệu này",
     deleteDocTitle: "Xóa tài liệu?",
     deleteDocNote: (title: string) =>
       `Xóa vĩnh viễn “${title}” cùng các bộ ôn tập liên quan?`,
-    protectedRenameHint: "Tài liệu mẫu hệ thống không thể đổi tên hoặc xóa.",
-    folderActionFailed: "Không thể hoàn tất thao tác thư mục. Vui lòng thử lại.",
-    docActionFailed: "Không thể cập nhật tài liệu. Vui lòng thử lại.",
-    inFolderTag: (name: string) => `Trong ${name}`,
   },
 } as const;
 
-type ContextMenuState =
-  | { kind: "folder"; item: Folder; x: number; y: number }
-  | { kind: "doc"; item: LibraryDocument; x: number; y: number }
-  | null;
+type ContextMenuState = { folder: Folder; x: number; y: number } | null;
 
 type DialogState =
-  | { kind: "editFolder"; folder: Folder }
-  | { kind: "deleteFolder"; folder: Folder }
-  | { kind: "renameDoc"; doc: LibraryDocument }
+  | { kind: "editWorkspace"; folder: Folder }
+  | { kind: "deleteWorkspace"; folder: Folder }
   | { kind: "moveDoc"; doc: LibraryDocument }
-  | { kind: "shareToGroup"; doc: LibraryDocument }
   | { kind: "deleteDoc"; doc: LibraryDocument }
   | null;
 
-function clampMenuPosition(rawX: number, rawY: number, menuHeight = 200): { x: number; y: number } {
+function clampMenuPosition(rawX: number, rawY: number, menuHeight = 168): { x: number; y: number } {
   if (typeof window === "undefined") return { x: rawX, y: rawY };
   const menuWidth = 216;
   const pad = 12;
@@ -251,8 +219,7 @@ export function SubjectLibrary() {
   const { addNotification } = useStudyTools();
   const profile = useAccountProfile();
   const copy = accountCopy[locale];
-  const ui = libraryCopy[locale];
-  const gn = groupNotesCopy[locale];
+  const ui = shelfCopy[locale];
   const router = useRouter();
 
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
@@ -260,14 +227,12 @@ export function SubjectLibrary() {
   const [foldersNotMigrated, setFoldersNotMigrated] = useState(false);
   const [history, setHistory] = useState<StudyHistory | null>(null);
 
-  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
-  const [folderChatOpen, setFolderChatOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [legacyExpanded, setLegacyExpanded] = useState(false);
 
-  const [showNewFolder, setShowNewFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
-  const [newFolderColor, setNewFolderColor] = useState<FolderColor>("yellow");
+  const [showNewWorkspace, setShowNewWorkspace] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
+  const [newWorkspaceColor, setNewWorkspaceColor] = useState<FolderColor>("yellow");
 
   const [menu, setMenu] = useState<ContextMenuState>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -275,36 +240,28 @@ export function SubjectLibrary() {
   const [dialogColor, setDialogColor] = useState<FolderColor>("yellow");
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
 
-  const [shareGroups, setShareGroups] = useState<StudyGroupSummary[] | null>(null);
-  const [shareGroupsLoading, setShareGroupsLoading] = useState(false);
-  const [shareGroupsNotMigrated, setShareGroupsNotMigrated] = useState(false);
-  const [shareGroupsError, setShareGroupsError] = useState<string | null>(null);
-  const [selectedShareGroupId, setSelectedShareGroupId] = useState<string | null>(null);
-  const [shareOwnerNotes, setShareOwnerNotes] = useState(false);
-
   const [busyAction, setBusyAction] = useState<
     | "upload"
-    | "createFolder"
-    | "editFolder"
-    | "deleteFolder"
-    | "renameDoc"
+    | "createWorkspace"
+    | "editWorkspace"
+    | "deleteWorkspace"
     | "moveDoc"
-    | "shareToGroup"
+    | "wrapDoc"
     | "deleteDoc"
     | null
   >(null);
-  const [openingDocument, startOpeningDocument] = useTransition();
+  const [openingWorkspace, startOpeningWorkspace] = useTransition();
   const [libraryFailed, setLibraryFailed] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const newFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const newWorkspaceInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
-  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
-  const uploading = busyAction === "upload" || openingDocument;
-  const busy = busyAction !== null || openingDocument;
+  const uploading = busyAction === "upload" || openingWorkspace;
+  const busy = busyAction !== null || openingWorkspace;
 
   useEffect(() => {
     let active = true;
@@ -329,7 +286,6 @@ export function SubjectLibrary() {
           setFoldersNotMigrated(true);
           setFolders([]);
         } else {
-          // Graceful fallback: keep documents usable even if folders endpoint fails.
           setFolders([]);
         }
       });
@@ -339,7 +295,7 @@ export function SubjectLibrary() {
         if (active) setHistory(data);
       })
       .catch(() => {
-        // Keep library usable if study stats cannot be fetched.
+        // Keep shelf usable if study stats cannot be fetched
       });
 
     return () => {
@@ -348,12 +304,12 @@ export function SubjectLibrary() {
   }, []);
 
   useEffect(() => {
-    if (showNewFolder) {
-      newFolderInputRef.current?.focus();
+    if (showNewWorkspace) {
+      newWorkspaceInputRef.current?.focus();
     }
-  }, [showNewFolder]);
+  }, [showNewWorkspace]);
 
-  // Close floating context menu on outside click, Escape, scroll, or resize
+  // Close context menu on outside click, Escape, scroll, or resize
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -377,7 +333,6 @@ export function SubjectLibrary() {
     };
   }, [menu]);
 
-  // Close modal dialog on Escape
   useEffect(() => {
     if (!dialog) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -394,169 +349,69 @@ export function SubjectLibrary() {
     return map;
   }, [folderList]);
 
-  // Ensure activeFolderId stays valid if a folder was removed
-  const currentFolder = activeFolderId ? folderMap.get(activeFolderId) ?? null : null;
-  const effectiveFolderId = currentFolder ? currentFolder.id : null;
-
-  // Breadcrumb chain from root to active folder (cycle-safe)
-  const breadcrumbs = useMemo(() => {
-    const trail: Folder[] = [];
-    const seen = new Set<string>();
-    let cursor = currentFolder;
-    while (cursor && !seen.has(cursor.id)) {
-      seen.add(cursor.id);
-      trail.unshift(cursor);
-      cursor = cursor.parent_id ? folderMap.get(cursor.parent_id) ?? null : null;
-    }
-    return trail;
-  }, [currentFolder, folderMap]);
-
-  // Recursive document count + direct subfolder count for each folder
-  const folderCounts = useMemo(() => {
-    const childrenByParent = new Map<string, string[]>();
-    for (const f of folderList) {
-      if (f.parent_id && folderMap.has(f.parent_id)) {
-        const list = childrenByParent.get(f.parent_id) ?? [];
-        list.push(f.id);
-        childrenByParent.set(f.parent_id, list);
-      }
-    }
-
-    const directDocs = new Map<string, number>();
+  // Direct PDF count per Workspace
+  const docCountByFolder = useMemo(() => {
+    const counts = new Map<string, number>();
     for (const doc of documents ?? []) {
-      const fid = doc.folder_id && folderMap.has(doc.folder_id) ? doc.folder_id : null;
-      if (fid) {
-        directDocs.set(fid, (directDocs.get(fid) ?? 0) + 1);
+      if (doc.folder_id && folderMap.has(doc.folder_id)) {
+        counts.set(doc.folder_id, (counts.get(doc.folder_id) ?? 0) + 1);
       }
-    }
-
-    const counts = new Map<string, { docs: number; subfolders: number }>();
-    const countDocsRecursive = (id: string, visited: Set<string>): number => {
-      if (visited.has(id)) return 0;
-      visited.add(id);
-      let total = directDocs.get(id) ?? 0;
-      for (const childId of childrenByParent.get(id) ?? []) {
-        total += countDocsRecursive(childId, visited);
-      }
-      return total;
-    };
-
-    for (const f of folderList) {
-      counts.set(f.id, {
-        docs: countDocsRecursive(f.id, new Set()),
-        subfolders: (childrenByParent.get(f.id) ?? []).length,
-      });
     }
     return counts;
-  }, [folderList, folderMap, documents]);
-
-  // Flattened folder options with nesting depth for the "Move to folder" picker
-  const flatFolderOptions = useMemo(() => {
-    const byParent = new Map<string | null, Folder[]>();
-    for (const f of folderList) {
-      const parent = f.parent_id && folderMap.has(f.parent_id) ? f.parent_id : null;
-      const list = byParent.get(parent) ?? [];
-      list.push(f);
-      byParent.set(parent, list);
-    }
-    for (const list of byParent.values()) {
-      list.sort((a, b) => a.name.localeCompare(b.name, locale));
-    }
-
-    const result: { folder: Folder; depth: number }[] = [];
-    const visited = new Set<string>();
-    const visit = (parentId: string | null, depth: number) => {
-      for (const item of byParent.get(parentId) ?? []) {
-        if (visited.has(item.id)) continue;
-        visited.add(item.id);
-        result.push({ folder: item, depth });
-        visit(item.id, depth + 1);
-      }
-    };
-    visit(null, 0);
-    return result;
-  }, [folderList, folderMap, locale]);
+  }, [documents, folderMap]);
 
   const normalizedSearch = search.toLocaleLowerCase(locale).trim();
   const isSearching = normalizedSearch.length > 0;
 
-  const visibleFolders = useMemo(() => {
+  const visibleWorkspaces = useMemo(() => {
     if (foldersNotMigrated) return [];
     const list = isSearching
       ? folderList.filter((f) => f.name.toLocaleLowerCase(locale).includes(normalizedSearch))
-      : folderList.filter((f) => {
-          const parent = f.parent_id && folderMap.has(f.parent_id) ? f.parent_id : null;
-          return parent === effectiveFolderId;
-        });
-    return [...list].sort((a, b) => a.name.localeCompare(b.name, locale));
-  }, [foldersNotMigrated, isSearching, folderList, folderMap, effectiveFolderId, locale, normalizedSearch]);
+      : folderList;
+    return [...list].sort(
+      (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+    );
+  }, [foldersNotMigrated, isSearching, folderList, locale, normalizedSearch]);
 
-  const visibleDocuments = useMemo(() => {
-    if (!documents) return null;
-    if (isSearching) {
-      return documents.filter((doc) =>
-        doc.title.toLocaleLowerCase(locale).includes(normalizedSearch),
-      );
-    }
-    return documents.filter((doc) => {
-      const docFolder = doc.folder_id && folderMap.has(doc.folder_id) ? doc.folder_id : null;
-      return docFolder === effectiveFolderId;
-    });
-  }, [documents, isSearching, locale, normalizedSearch, folderMap, effectiveFolderId]);
+  // Legacy PDFs with folder_id = null (or dangling folder_id)
+  const legacyDocuments = useMemo(() => {
+    if (!documents) return [];
+    const unassigned = documents.filter(
+      (doc) => !doc.folder_id || !folderMap.has(doc.folder_id),
+    );
+    if (!isSearching) return unassigned;
+    return unassigned.filter((doc) =>
+      doc.title.toLocaleLowerCase(locale).includes(normalizedSearch),
+    );
+  }, [documents, folderMap, isSearching, locale, normalizedSearch]);
 
-  const currentFolderDocuments = useMemo(() => {
-    if (!currentFolder || !documents) return [];
-    return documents.filter((doc) => doc.folder_id === currentFolder.id);
-  }, [currentFolder, documents]);
-
-  const openFolder = useCallback((folderId: string | null) => {
-    setActiveFolderId(folderId);
-    setSelectedFolderId(null);
-    setFolderChatOpen(false);
-    setMenu(null);
+  const openMenuAt = useCallback((folder: Folder, x: number, y: number) => {
+    const pos = clampMenuPosition(x, y, 168);
+    setMenu({ folder, ...pos });
   }, []);
-
-  const openContextMenuAt = useCallback(
-    (kind: "folder", item: Folder, x: number, y: number): void => {
-      const pos = clampMenuPosition(x, y, 168);
-      setMenu({ kind, item, ...pos });
-    },
-    [],
-  );
-
-  const openDocContextMenuAt = useCallback(
-    (item: LibraryDocument, x: number, y: number): void => {
-      const pos = clampMenuPosition(x, y, 248);
-      setMenu({ kind: "doc", item, ...pos });
-    },
-    [],
-  );
 
   const openMenuFromButton = (
     event: ReactMouseEvent<HTMLButtonElement>,
-    target: { kind: "folder"; item: Folder } | { kind: "doc"; item: LibraryDocument },
+    folder: Folder,
   ) => {
+    event.preventDefault();
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    if (target.kind === "folder") {
-      openContextMenuAt("folder", target.item, rect.right - 208, rect.bottom + 6);
-    } else {
-      openDocContextMenuAt(target.item, rect.right - 208, rect.bottom + 6);
-    }
+    openMenuAt(folder, rect.right - 208, rect.bottom + 6);
   };
 
-  async function handleUpload(file: File) {
+  async function handleQuickUpload(file: File) {
     setBusyAction("upload");
     setErrorBanner(null);
     try {
-      const result = await uploadPdf(file, foldersNotMigrated ? null : effectiveFolderId);
+      const result = await uploadPdfIntoNewWorkspace(file);
       addNotification({
         type: "document",
         title: copy.notifDocUploadedTitle,
-        message: copy.notifDocUploadedBody(file.name),
-        href: `/workspace/${result.document_id}`,
+        message: copy.notifDocUploadedBody(result.workspaceTitle),
+        href: result.href,
       });
-      startOpeningDocument(() => router.push(`/workspace/${result.document_id}`));
+      startOpeningWorkspace(() => router.push(result.href));
     } catch {
       setErrorBanner(t.uploadFailed);
     } finally {
@@ -564,37 +419,38 @@ export function SubjectLibrary() {
     }
   }
 
-  async function handleCreateFolder() {
-    const trimmed = newFolderName.trim();
+  async function handleCreateWorkspace() {
+    const trimmed = newWorkspaceName.trim();
     if (!trimmed) return;
-    setBusyAction("createFolder");
+    setBusyAction("createWorkspace");
     setErrorBanner(null);
     try {
       const created = await createFolder({
         name: trimmed,
-        color: newFolderColor,
-        parent_id: effectiveFolderId,
+        color: newWorkspaceColor,
+        parent_id: null,
       });
-      setFolders((prev) => [...(prev ?? []), created]);
-      setNewFolderName("");
-      setShowNewFolder(false);
+      setFolders((prev) => [created, ...(prev ?? [])]);
+      setNewWorkspaceName("");
+      setShowNewWorkspace(false);
+      startOpeningWorkspace(() => router.push(`/workspace/folder/${created.id}`));
     } catch (err) {
       if (isFoldersNotMigratedError(err)) {
         setFoldersNotMigrated(true);
-        setShowNewFolder(false);
+        setShowNewWorkspace(false);
       } else {
-        setErrorBanner(ui.folderActionFailed);
+        setErrorBanner(ui.workspaceActionFailed);
       }
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function handleSaveFolderEdit() {
-    if (dialog?.kind !== "editFolder") return;
+  async function handleSaveWorkspaceEdit() {
+    if (dialog?.kind !== "editWorkspace") return;
     const trimmed = dialogName.trim();
     if (!trimmed) return;
-    setBusyAction("editFolder");
+    setBusyAction("editWorkspace");
     setErrorBanner(null);
     try {
       const updated = await updateFolder(dialog.folder.id, {
@@ -604,22 +460,20 @@ export function SubjectLibrary() {
       setFolders((prev) => (prev ?? []).map((f) => (f.id === updated.id ? updated : f)));
       setDialog(null);
     } catch {
-      setErrorBanner(ui.folderActionFailed);
+      setErrorBanner(ui.workspaceActionFailed);
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function handleConfirmDeleteFolder() {
-    if (dialog?.kind !== "deleteFolder") return;
+  async function handleConfirmDeleteWorkspace() {
+    if (dialog?.kind !== "deleteWorkspace") return;
     const target = dialog.folder;
-    setBusyAction("deleteFolder");
+    setBusyAction("deleteWorkspace");
     setErrorBanner(null);
     try {
       await deleteFolder(target.id);
-      if (effectiveFolderId === target.id) {
-        setActiveFolderId(target.parent_id ?? null);
-      }
+      removeRecentWorkspace(target.id);
       setDialog(null);
       const [freshFolders, freshDocs] = await Promise.all([
         fetchFolders().catch(() => null),
@@ -633,27 +487,29 @@ export function SubjectLibrary() {
       if (freshDocs) {
         setDocuments(freshDocs);
       } else {
-        setDocuments((prev) =>
-          prev?.map((d) => (d.folder_id === target.id ? { ...d, folder_id: null } : d)) ?? null,
+        setDocuments(
+          (prev) =>
+            prev?.map((d) => (d.folder_id === target.id ? { ...d, folder_id: null } : d)) ?? null,
         );
       }
     } catch {
-      setErrorBanner(ui.folderActionFailed);
+      setErrorBanner(ui.workspaceActionFailed);
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function handleSaveDocRename() {
-    if (dialog?.kind !== "renameDoc") return;
-    const trimmed = dialogName.trim();
-    if (!trimmed) return;
-    setBusyAction("renameDoc");
+  async function handleMoveLegacyDoc() {
+    if (dialog?.kind !== "moveDoc" || !moveTargetId) return;
+    const docId = dialog.doc.id;
+    setBusyAction("moveDoc");
     setErrorBanner(null);
     try {
-      const updated = await updateDocument(dialog.doc.id, { title: trimmed });
+      const updated = await updateDocument(docId, { folder_id: moveTargetId });
       setDocuments(
-        (prev) => prev?.map((d) => (d.id === updated.id ? { ...d, title: updated.title } : d)) ?? null,
+        (prev) =>
+          prev?.map((d) => (d.id === updated.id ? { ...d, folder_id: updated.folder_id } : d)) ??
+          null,
       );
       setDialog(null);
     } catch {
@@ -663,18 +519,21 @@ export function SubjectLibrary() {
     }
   }
 
-  async function handleSaveDocMove() {
-    if (dialog?.kind !== "moveDoc") return;
-    setBusyAction("moveDoc");
+  async function handleWrapLegacyDocIntoNewWorkspace(doc: LibraryDocument) {
+    setBusyAction("wrapDoc");
     setErrorBanner(null);
     try {
-      const updated = await updateDocument(dialog.doc.id, { folder_id: moveTargetId });
-      setDocuments(
-        (prev) =>
-          prev?.map((d) => (d.id === updated.id ? { ...d, folder_id: updated.folder_id } : d)) ??
-          null,
-      );
+      const cleanName = doc.title.replace(/\.pdf$/i, "").trim().slice(0, 80) || "Workspace";
+      const created = await createFolder({
+        name: cleanName,
+        color: pickWorkspaceColor(cleanName),
+        parent_id: null,
+      });
+      await updateDocument(doc.id, { folder_id: created.id });
       setDialog(null);
+      startOpeningWorkspace(() =>
+        router.push(`/workspace/folder/${created.id}?doc=${encodeURIComponent(doc.id)}`),
+      );
     } catch {
       setErrorBanner(ui.docActionFailed);
     } finally {
@@ -693,62 +552,6 @@ export function SubjectLibrary() {
       setDialog(null);
     } catch {
       setErrorBanner(copy.deleteFailed);
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  function openShareToGroupDialog(doc: LibraryDocument) {
-    setMenu(null);
-    setErrorBanner(null);
-    setShareGroups(null);
-    setShareGroupsNotMigrated(false);
-    setShareGroupsError(null);
-    setSelectedShareGroupId(null);
-    setShareOwnerNotes(false);
-    setShareGroupsLoading(true);
-    setDialog({ kind: "shareToGroup", doc });
-
-    fetchGroups()
-      .then((rows) => {
-        setShareGroups(rows);
-        if (rows.length > 0) {
-          setSelectedShareGroupId(rows[0].id);
-        }
-      })
-      .catch((err) => {
-        if (isGroupsNotMigratedError(err)) {
-          setShareGroupsNotMigrated(true);
-        } else {
-          setShareGroupsError(gn.shareLoadFailed);
-        }
-      })
-      .finally(() => {
-        setShareGroupsLoading(false);
-      });
-  }
-
-  async function handleConfirmShareToGroup() {
-    if (dialog?.kind !== "shareToGroup" || !selectedShareGroupId) return;
-    const targetDoc = dialog.doc;
-    const targetGroup = shareGroups?.find((g) => g.id === selectedShareGroupId) ?? null;
-    setBusyAction("shareToGroup");
-    setShareGroupsError(null);
-    try {
-      await shareDocumentToGroup(selectedShareGroupId, targetDoc.id, shareOwnerNotes);
-      setDialog(null);
-      addNotification({
-        type: "document",
-        title: gn.sharedToastTitle,
-        message: gn.sharedToastBody(targetDoc.title, targetGroup?.name ?? ""),
-        href: `/groups/${selectedShareGroupId}`,
-      });
-    } catch (err) {
-      if (isGroupsNotMigratedError(err)) {
-        setShareGroupsNotMigrated(true);
-      } else {
-        setShareGroupsError(gn.shareFailed);
-      }
     } finally {
       setBusyAction(null);
     }
@@ -800,39 +603,29 @@ export function SubjectLibrary() {
     },
   ];
 
-  const isLoading = documents === null && !libraryFailed;
-  const isEmptyView =
-    !isLoading && visibleFolders.length === 0 && (visibleDocuments?.length ?? 0) === 0;
-  const dragTargetKey = `${effectiveFolderId ?? "root"}:${isSearching ? "s" : "b"}:${isEmptyView ? "e" : "f"}`;
-  const isDragging = draggingKey === dragTargetKey;
+  const isLoading = (documents === null || folders === null) && !libraryFailed;
+  const showLegacyOpen =
+    legacyExpanded || isSearching || (folderList.length === 0 && legacyDocuments.length > 0);
 
   const resetDragState = () => {
     dragCounterRef.current = 0;
-    setDraggingKey(null);
+    setIsDragging(false);
   };
 
   const handleEmptyDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
     if (busy || isSearching) return;
     event.preventDefault();
     event.stopPropagation();
-    if (draggingKey !== dragTargetKey) {
-      dragCounterRef.current = 0;
-    }
     dragCounterRef.current += 1;
-    setDraggingKey(dragTargetKey);
+    setIsDragging(true);
   };
 
   const handleEmptyDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
     if (busy || isSearching) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = "copy";
-    }
-    if (!isDragging) {
-      dragCounterRef.current = Math.max(1, dragCounterRef.current);
-      setDraggingKey(dragTargetKey);
-    }
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (!isDragging) setIsDragging(true);
   };
 
   const handleEmptyDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -864,23 +657,19 @@ export function SubjectLibrary() {
       });
       return;
     }
-    void handleUpload(file);
+    void handleQuickUpload(file);
   };
 
-  const triggerFilePicker = () => {
-    if (busy) return;
-    fileInputRef.current?.click();
-  };
-
-  const dropTargetName = currentFolder ? currentFolder.name : ui.rootCrumb;
+  const formatShortDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(locale, { month: "short", day: "numeric" });
 
   return (
     <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="font-display text-3xl tracking-wide text-ink sm:text-4xl">{pageTitle}</h1>
-        {documents && (
+        {!foldersNotMigrated && folders && (
           <span className="rounded-full border border-hl-yellow-line bg-hl-yellow px-3 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink">
-            {copy.documentsCount(documents.length)}
+            {ui.shelfBadge(folders.length)}
           </span>
         )}
       </div>
@@ -929,74 +718,13 @@ export function SubjectLibrary() {
         </div>
       )}
 
-      {/* Main Explorer Sheet — single paper-card surface, no nested bordered cards */}
+      {/* Main Workspace Shelf ("Kệ sổ Workspace") */}
       <section className="paper-card relative">
-        <WashiTape
-          variant={currentFolder ? currentFolder.color : "sky"}
-          className="-top-2.5 left-10 -rotate-1"
-        />
+        <WashiTape variant="sky" className="-top-2.5 left-10 -rotate-1" />
         <PaperclipIcon className="pointer-events-none absolute right-4 top-3.5 h-5 w-5 rotate-12 text-subtle/70" />
 
-        {/* Explorer Header: Breadcrumbs + Toolbar */}
+        {/* Shelf Toolbar: Search + New Workspace + Quick Upload PDF */}
         <div className="border-b border-line px-4 pb-4 pt-5 sm:px-5">
-          {/* Breadcrumb Trail */}
-          {!foldersNotMigrated && (
-            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 pr-6">
-              <nav aria-label={ui.breadcrumbLabel} className="flex flex-wrap items-center gap-1 text-sm">
-                <button
-                  type="button"
-                  onClick={() => openFolder(null)}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold transition sm:text-sm ${
-                    effectiveFolderId === null
-                      ? "bg-inset text-ink"
-                      : "text-muted hover:bg-inset/70 hover:text-ink"
-                  }`}
-                >
-                  <Home aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{ui.rootCrumb}</span>
-                </button>
-
-                {breadcrumbs.map((crumb, idx) => {
-                  const isLast = idx === breadcrumbs.length - 1;
-                  const tone = FOLDER_TONE[crumb.color] ?? FOLDER_TONE.yellow;
-                  return (
-                    <span key={crumb.id} className="inline-flex items-center gap-1">
-                      <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-subtle" />
-                      <button
-                        type="button"
-                        onClick={() => openFolder(crumb.id)}
-                        aria-current={isLast ? "page" : undefined}
-                        className={`inline-flex min-h-8 max-w-[180px] items-center gap-1.5 truncate rounded-lg px-2 py-1 text-xs font-semibold transition sm:text-sm ${
-                          isLast
-                            ? `${tone.bg} ${tone.ink}`
-                            : "text-muted hover:bg-inset/70 hover:text-ink"
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`h-2 w-2 shrink-0 rounded-full border ${tone.swatch}`}
-                        />
-                        <span className="truncate">{crumb.name}</span>
-                      </button>
-                    </span>
-                  );
-                })}
-              </nav>
-
-              {currentFolder && (
-                <button
-                  type="button"
-                  onClick={() => openFolder(currentFolder.parent_id ?? null)}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <ArrowUp aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{ui.upOneLevel}</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Toolbar: Search + New Folder + Upload PDF */}
           <div className="flex flex-wrap items-center gap-2.5 pr-5">
             <div className="relative min-w-[200px] flex-1">
               <Search
@@ -1023,45 +751,34 @@ export function SubjectLibrary() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!foldersNotMigrated && currentFolder && currentFolderDocuments.length >= 2 && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setFolderChatOpen(true)}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-hl-sky-line bg-hl-sky px-3.5 py-1.5 text-xs font-semibold text-hl-sky-ink shadow-2xs transition hover:brightness-95 disabled:opacity-60"
-                >
-                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.askThisSubject}</span>
-                </button>
-              )}
-
               {!foldersNotMigrated && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => {
-                    setShowNewFolder((open) => !open);
+                    setShowNewWorkspace((open) => !open);
                     setErrorBanner(null);
                   }}
-                  aria-expanded={showNewFolder}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-line-strong bg-paper-alt px-3.5 py-2 text-xs font-semibold text-ink transition hover:bg-inset disabled:opacity-60"
+                  aria-expanded={showNewWorkspace}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-hl-yellow-line bg-hl-yellow px-3.5 py-2 text-xs font-semibold text-hl-yellow-ink shadow-2xs transition hover:brightness-95 disabled:opacity-60"
                 >
-                  <FolderPlus aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{ui.newFolder}</span>
+                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                  <span>{ui.newWorkspace}</span>
                 </button>
               )}
 
-              <label
-                title={currentFolder ? ui.uploadToFolder(currentFolder.name) : t.upload}
-                className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover focus-within:ring-2 focus-within:ring-accent has-disabled:cursor-default has-disabled:opacity-75"
-              >
+              <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink shadow-[1px_3px_8px_rgba(43,43,43,0.14)] transition hover:bg-primary-hover focus-within:ring-2 focus-within:ring-accent has-disabled:cursor-default has-disabled:opacity-75">
                 {uploading ? (
                   <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                 ) : (
                   <Upload aria-hidden="true" className="size-3.5" />
                 )}
                 <span aria-live="polite">
-                  {openingDocument ? copy.openingWorkspace : uploading ? t.uploading : t.upload}
+                  {openingWorkspace
+                    ? copy.openingWorkspace
+                    : uploading
+                      ? t.uploading
+                      : ui.uploadNewWorkspace}
                 </span>
                 <input
                   ref={fileInputRef}
@@ -1072,62 +789,57 @@ export function SubjectLibrary() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
-                    if (file) void handleUpload(file);
+                    if (file) void handleQuickUpload(file);
                   }}
                 />
               </label>
             </div>
           </div>
-
-          {isSearching && !foldersNotMigrated && (
-            <p className="mt-2.5 text-xs text-subtle">{ui.searchingAll}</p>
-          )}
         </div>
 
-        {/* Inline + New Folder Panel */}
-        {showNewFolder && !foldersNotMigrated && (
+        {/* Inline + New Workspace Creator */}
+        {showNewWorkspace && !foldersNotMigrated && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void handleCreateFolder();
+              void handleCreateWorkspace();
             }}
             className="border-b border-line bg-paper-alt/80 px-4 py-4 sm:px-5"
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-lg tracking-wide text-ink">
-                {ui.createFolderTitle}
-              </h2>
-              {currentFolder && (
-                <span className="text-xs font-medium text-muted">
-                  {ui.creatingIn(currentFolder.name)}
-                </span>
-              )}
-            </div>
+            <h2 className="font-display text-lg tracking-wide text-ink">
+              {ui.createWorkspaceTitle}
+            </h2>
 
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1">
-                <label htmlFor="new-folder-name" className="block text-xs font-semibold text-muted">
-                  {ui.folderNameLabel}
+                <label htmlFor="new-workspace-name" className="block text-xs font-semibold text-muted">
+                  {ui.workspaceNameLabel}
                 </label>
                 <input
-                  ref={newFolderInputRef}
-                  id="new-folder-name"
+                  ref={newWorkspaceInputRef}
+                  id="new-workspace-name"
                   type="text"
                   maxLength={80}
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder={ui.folderNamePlaceholder}
+                  value={newWorkspaceName}
+                  onChange={(e) => setNewWorkspaceName(e.target.value)}
+                  placeholder={ui.workspaceNamePlaceholder}
                   disabled={busy}
                   className="mt-1 w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent"
                 />
               </div>
 
               <div>
-                <span className="block text-xs font-semibold text-muted">{ui.folderColorLabel}</span>
-                <div className="mt-1 flex items-center gap-2" role="radiogroup" aria-label={ui.folderColorLabel}>
-                  {FOLDER_COLORS.map((color) => {
-                    const tone = FOLDER_TONE[color];
-                    const selected = newFolderColor === color;
+                <span className="block text-xs font-semibold text-muted">
+                  {ui.workspaceColorLabel}
+                </span>
+                <div
+                  className="mt-1 flex items-center gap-2"
+                  role="radiogroup"
+                  aria-label={ui.workspaceColorLabel}
+                >
+                  {WORKSPACE_COLORS.map((color) => {
+                    const tone = WORKSPACE_TONE[color];
+                    const selected = newWorkspaceColor === color;
                     return (
                       <button
                         key={color}
@@ -1135,9 +847,11 @@ export function SubjectLibrary() {
                         role="radio"
                         aria-checked={selected}
                         aria-label={locale === "vi" ? tone.labelVi : tone.labelEn}
-                        onClick={() => setNewFolderColor(color)}
+                        onClick={() => setNewWorkspaceColor(color)}
                         className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${tone.swatch} ${
-                          selected ? "ring-2 ring-accent ring-offset-2 ring-offset-paper-alt" : "opacity-85 hover:opacity-100"
+                          selected
+                            ? "ring-2 ring-accent ring-offset-2 ring-offset-paper-alt"
+                            : "opacity-85 hover:opacity-100"
                         }`}
                       >
                         {selected && <HandCheckIcon className="h-4 w-4" />}
@@ -1150,20 +864,20 @@ export function SubjectLibrary() {
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  disabled={busy || !newFolderName.trim()}
+                  disabled={busy || !newWorkspaceName.trim()}
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-60"
                 >
-                  {busyAction === "createFolder" && (
+                  {busyAction === "createWorkspace" && (
                     <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                   )}
-                  {busyAction === "createFolder" ? ui.creating : ui.create}
+                  {busyAction === "createWorkspace" ? ui.creating : ui.createAndOpen}
                 </button>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => {
-                    setShowNewFolder(false);
-                    setNewFolderName("");
+                    setShowNewWorkspace(false);
+                    setNewWorkspaceName("");
                   }}
                   className="min-h-9 rounded-xl border border-line-strong px-3 py-2 text-xs font-medium text-muted hover:bg-inset hover:text-ink"
                 >
@@ -1174,8 +888,8 @@ export function SubjectLibrary() {
           </form>
         )}
 
-        {/* Body Area */}
-        <div className="px-4 py-4 sm:px-5 sm:py-5">
+        {/* Shelf Body */}
+        <div className="px-4 py-5 sm:px-5 sm:py-6">
           {(errorBanner || libraryFailed) && (
             <p
               role="alert"
@@ -1186,107 +900,90 @@ export function SubjectLibrary() {
           )}
 
           {isLoading && (
-            <div className="space-y-3" role="status" aria-label={copy.loading}>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                <div className="h-16 rounded-xl bg-inset motion-safe:animate-pulse" />
-                <div className="h-16 rounded-xl bg-inset motion-safe:animate-pulse" />
-                <div className="hidden h-16 rounded-xl bg-inset motion-safe:animate-pulse lg:block" />
-                <div className="hidden h-16 rounded-xl bg-inset motion-safe:animate-pulse xl:block" />
-              </div>
-              <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
-              <div className="h-14 rounded-xl bg-inset motion-safe:animate-pulse" />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" role="status" aria-label={copy.loading}>
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-36 rounded-2xl bg-inset motion-safe:animate-pulse" />
+              ))}
             </div>
           )}
 
-          {/* Subfolders Grid */}
-          {!isLoading && visibleFolders.length > 0 && (
-            <div className={visibleDocuments && visibleDocuments.length > 0 ? "mb-6" : ""}>
-              <div className="mb-2.5 flex items-center justify-between gap-2">
+          {/* Workspaces Shelf Grid */}
+          {!isLoading && visibleWorkspaces.length > 0 && (
+            <div>
+              <div className="mb-3.5 flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                  {ui.foldersSection}
+                  {ui.workspacesSection}
                 </h2>
                 <span className="font-mono text-xs tabular-nums text-subtle">
-                  {visibleFolders.length}
+                  {visibleWorkspaces.length}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {visibleFolders.map((folder) => {
-                  const tone = FOLDER_TONE[folder.color] ?? FOLDER_TONE.yellow;
-                  const counts = folderCounts.get(folder.id) ?? { docs: 0, subfolders: 0 };
-                  const isSelected = selectedFolderId === folder.id;
-                  const parentName =
-                    isSearching && folder.parent_id ? folderMap.get(folder.parent_id)?.name : null;
+                {visibleWorkspaces.map((workspace) => {
+                  const tone = WORKSPACE_TONE[workspace.color] ?? WORKSPACE_TONE.yellow;
+                  const docCount = docCountByFolder.get(workspace.id) ?? 0;
 
                   return (
                     <div
-                      key={folder.id}
-                      role="button"
-                      tabIndex={0}
-                      title={ui.openFolderHint}
-                      onClick={() => setSelectedFolderId(folder.id)}
-                      onDoubleClick={() => openFolder(folder.id)}
-                      onPointerUp={(e) => {
-                        if (
-                          e.pointerType === "touch" &&
-                          !(e.target as HTMLElement).closest("[data-menu-trigger]")
-                        ) {
-                          openFolder(folder.id);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          openFolder(folder.id);
-                        }
-                      }}
+                      key={workspace.id}
                       onContextMenu={(e) => {
                         e.preventDefault();
-                        setSelectedFolderId(folder.id);
-                        openContextMenuAt("folder", folder, e.clientX, e.clientY);
+                        openMenuAt(workspace, e.clientX, e.clientY);
                       }}
-                      className={`group relative flex cursor-pointer select-none items-center gap-3 rounded-xl bg-paper-alt/85 px-3.5 py-3 text-left transition hover:bg-inset/80 ${
-                        isSelected ? "ring-2 ring-accent" : ""
-                      }`}
+                      className="group relative flex flex-col justify-between rounded-2xl border border-line bg-paper-alt/75 p-4 pt-5 shadow-[1px_3px_10px_rgba(43,43,43,0.05)] transition duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:bg-surface hover:shadow-[var(--sk-paper-shadow-lift)]"
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${tone.swatch}`}
-                      >
-                        <FolderIcon className="h-5 w-5" />
-                      </span>
+                      <WashiTape variant={workspace.color} className="-top-2 left-5 -rotate-1" />
 
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-ink">{folder.name}</p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link
+                          href={`/workspace/folder/${workspace.id}`}
+                          className="flex min-w-0 flex-1 items-start gap-3"
+                        >
                           <span
-                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${tone.bg} ${tone.ink}`}
+                            aria-hidden="true"
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${tone.swatch}`}
                           >
-                            {ui.docsBadge(counts.docs)}
+                            <FolderIcon className="h-5 w-5" />
                           </span>
-                          {counts.subfolders > 0 && (
-                            <span className="font-mono text-[11px] tabular-nums">
-                              · {ui.subfoldersBadge(counts.subfolders)}
-                            </span>
-                          )}
-                          {parentName && (
-                            <span className="truncate text-[11px] text-muted">
-                              · {ui.inFolderTag(parentName)}
-                            </span>
-                          )}
-                        </div>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="line-clamp-2 font-display text-xl leading-snug tracking-wide text-ink group-hover:text-accent">
+                              {workspace.name}
+                              <NavigationHint label={copy.openingWorkspace} />
+                            </h3>
+                          </div>
+                        </Link>
+
+                        <button
+                          type="button"
+                          aria-label={`${ui.moreActions}: ${workspace.name}`}
+                          aria-haspopup="menu"
+                          onClick={(e) => openMenuFromButton(e, workspace)}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        data-menu-trigger="true"
-                        aria-label={`${ui.moreActions}: ${folder.name}`}
-                        aria-haspopup="menu"
-                        onClick={(e) => openMenuFromButton(e, { kind: "folder", item: folder })}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-subtle transition hover:bg-surface hover:text-ink"
+                      <Link
+                        href={`/workspace/folder/${workspace.id}`}
+                        className="mt-4 flex items-center justify-between gap-2 border-t border-dashed border-line pt-3 text-xs"
                       >
-                        <MoreVertical className="h-4 w-4" />
-                      </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${tone.bg} ${tone.ink}`}
+                          >
+                            {ui.docsBadge(docCount)}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-subtle">
+                            {ui.updatedLabel(formatShortDate(workspace.updated_at))}
+                          </span>
+                        </div>
+                        <ArrowRight
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 shrink-0 text-accent transition-transform group-hover:translate-x-0.5"
+                        />
+                      </Link>
                     </div>
                   );
                 })}
@@ -1294,116 +991,10 @@ export function SubjectLibrary() {
             </div>
           )}
 
-          {/* Documents List */}
-          {!isLoading && visibleDocuments && visibleDocuments.length > 0 && (
-            <div>
-              {!foldersNotMigrated && (
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-subtle">
-                    {ui.documentsSection}
-                  </h2>
-                  <span className="font-mono text-xs tabular-nums text-subtle">
-                    {visibleDocuments.length}
-                  </span>
-                </div>
-              )}
-
-              <ul className="divide-y divide-dashed divide-line">
-                {visibleDocuments.map((doc) => {
-                  const docFolder =
-                    doc.folder_id && folderMap.has(doc.folder_id)
-                      ? folderMap.get(doc.folder_id) ?? null
-                      : null;
-                  const folderTone = docFolder ? FOLDER_TONE[docFolder.color] : null;
-
-                  return (
-                    <li
-                      key={doc.id}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        openDocContextMenuAt(doc, e.clientX, e.clientY);
-                      }}
-                      className="flex items-center justify-between gap-3 rounded-lg px-1.5 py-3 transition hover:bg-paper-alt/60 first:pt-2 last:pb-1"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-3">
-                        <span
-                          aria-hidden="true"
-                          className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"
-                        >
-                          <FileText className="h-4 w-4" />
-                        </span>
-
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Link
-                              className="break-words text-sm font-semibold text-accent hover:underline"
-                              href={`/workspace/${doc.id}`}
-                            >
-                              {doc.title}
-                              <NavigationHint label={copy.loading} />
-                            </Link>
-                            {doc.is_seed_protected && (
-                              <span className="rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 text-[11px] font-medium text-hl-mint-ink">
-                                {copy.protectedDocument}
-                              </span>
-                            )}
-                            {isSearching && docFolder && folderTone && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSearch("");
-                                  openFolder(docFolder.id);
-                                }}
-                                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${folderTone.bg} ${folderTone.ink}`}
-                              >
-                                <FolderIcon aria-hidden="true" className="h-3 w-3" />
-                                <span className="max-w-[120px] truncate">{docFolder.name}</span>
-                              </button>
-                            )}
-                          </div>
-                          <p className="mt-0.5 tabular-nums text-xs text-subtle">
-                            {t.pages(doc.page_count)} ·{" "}
-                            {new Date(doc.created_at).toLocaleDateString(locale)} · {t.studyPack} (
-                            {doc.study_packs[0]?.count ?? 0})
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          title={gn.shareToGroup}
-                          aria-label={`${gn.shareToGroup}: ${doc.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openShareToGroupDialog(doc);
-                          }}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-hl-pink/70 hover:text-hl-pink-ink"
-                        >
-                          <Share2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          data-menu-trigger="true"
-                          aria-label={`${ui.moreActions}: ${doc.title}`}
-                          aria-haspopup="menu"
-                          onClick={(e) => openMenuFromButton(e, { kind: "doc", item: doc })}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
-                        >
-                          <MoreVertical className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
-          {/* Empty State / Drag-and-Drop PDF Upload Zone */}
-          {isEmptyView &&
-            (isSearching ? (
-              <div className="sticky-note my-4 p-6 text-center">
+          {/* Empty Shelf / Drag-and-Drop Auto-Create Workspace Zone */}
+          {!isLoading && visibleWorkspaces.length === 0 && (
+            isSearching ? (
+              <div className="sticky-note my-2 p-6 text-center">
                 <p className="font-display text-lg text-ink">{ui.emptySearchTitle}</p>
                 <p className="mt-1 text-xs text-muted">{ui.emptySearchHint}</p>
               </div>
@@ -1412,79 +1003,170 @@ export function SubjectLibrary() {
                 role="button"
                 tabIndex={busy ? -1 : 0}
                 aria-disabled={busy}
-                aria-label={
-                  isDragging
-                    ? ui.dropToUpload(dropTargetName)
-                    : currentFolder
-                      ? ui.uploadToFolder(currentFolder.name)
-                      : t.upload
-                }
-                onClick={triggerFilePicker}
+                onClick={() => {
+                  if (!busy) fileInputRef.current?.click();
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
+                  if ((e.key === "Enter" || e.key === " ") && !busy) {
                     e.preventDefault();
-                    triggerFilePicker();
+                    fileInputRef.current?.click();
                   }
                 }}
                 onDragEnter={handleEmptyDragEnter}
                 onDragOver={handleEmptyDragOver}
                 onDragLeave={handleEmptyDragLeave}
                 onDrop={handleEmptyDrop}
-                className={`group my-4 flex w-full select-none flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:py-10 ${
+                className={`group my-2 flex w-full select-none flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-9 text-center transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:py-11 ${
                   busy
                     ? "cursor-default border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] opacity-80 shadow-[var(--sk-paper-shadow)]"
                     : isDragging
                       ? "-translate-y-0.5 rotate-0 cursor-copy border-accent bg-accent-soft shadow-[var(--sk-paper-shadow-lift)] ring-4 ring-accent/15"
-                      : "-rotate-[0.6deg] cursor-pointer border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] shadow-[var(--sk-paper-shadow)] hover:-translate-y-0.5 hover:rotate-0 hover:border-accent-line hover:bg-surface hover:shadow-[var(--sk-paper-shadow-lift)]"
+                      : "-rotate-[0.4deg] cursor-pointer border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] shadow-[var(--sk-paper-shadow)] hover:-translate-y-0.5 hover:rotate-0 hover:border-accent-line hover:bg-surface hover:shadow-[var(--sk-paper-shadow-lift)]"
                 }`}
               >
                 <div className="pointer-events-none flex flex-col items-center">
                   <span
                     aria-hidden="true"
-                    className={`mb-3 flex h-11 w-11 items-center justify-center rounded-xl border transition-transform duration-200 ${
+                    className={`mb-3 flex h-12 w-12 items-center justify-center rounded-xl border transition-transform ${
                       isDragging
                         ? "scale-110 border-accent-line bg-surface text-accent"
-                        : "border-[var(--sk-sticky-line)] bg-surface/80 text-accent group-hover:scale-105 group-hover:border-accent-line"
+                        : "border-[var(--sk-sticky-line)] bg-surface/85 text-accent group-hover:scale-105"
                     }`}
                   >
                     {uploading ? (
-                      <LoaderCircle className="h-5 w-5 motion-safe:animate-spin" />
+                      <LoaderCircle className="h-6 w-6 motion-safe:animate-spin" />
                     ) : (
-                      <Upload className="h-5 w-5" />
+                      <Upload className="h-6 w-6" />
                     )}
                   </span>
 
-                  <p className="font-display text-xl text-ink">
+                  <p className="font-display text-2xl text-ink">
                     {isDragging
-                      ? ui.dropToUpload(dropTargetName)
+                      ? ui.dropToCreate
                       : uploading
-                        ? openingDocument
+                        ? openingWorkspace
                           ? copy.openingWorkspace
                           : t.uploading
-                        : currentFolder
-                          ? ui.emptyFolderTitle
-                          : copy.emptyLibrary}
+                        : ui.emptyShelfTitle}
                   </p>
                   <p className="mt-1 max-w-md text-xs text-muted">
-                    {isDragging
-                      ? ui.dropHint
-                      : currentFolder
-                        ? ui.emptyFolderHint
-                        : t.uploadLimits}
+                    {isDragging ? ui.dropHint : ui.emptyShelfHint}
                   </p>
                   {!isDragging && !uploading && (
-                    <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line-strong/60 bg-surface/85 px-3 py-1 text-[11px] font-semibold text-accent transition group-hover:border-accent-line group-hover:bg-accent-soft">
+                    <span className="mt-3.5 inline-flex items-center gap-1.5 rounded-full border border-line-strong/60 bg-surface/85 px-3 py-1 text-[11px] font-semibold text-accent">
                       <Upload aria-hidden="true" className="h-3 w-3" />
                       <span>{ui.clickOrDropHint}</span>
                     </span>
                   )}
                 </div>
               </div>
-            ))}
+            )
+          )}
         </div>
       </section>
 
-      {/* Floating Context Menu (shared by right-click & ⋮ button) */}
+      {/* Collapsible Backward-Compatibility Section: Legacy Unassigned PDFs (hidden when 0) */}
+      {!isLoading && legacyDocuments.length > 0 && (
+        <section className="paper-card mt-6 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setLegacyExpanded((open) => !open)}
+            aria-expanded={showLegacyOpen}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-paper-alt/60 sm:px-5"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {showLegacyOpen ? (
+                <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
+              ) : (
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-xl tracking-wide text-ink">
+                    {ui.legacySectionTitle}
+                  </h2>
+                  <span className="rounded-full bg-paper-alt px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-subtle">
+                    {legacyDocuments.length}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-muted">{ui.legacySectionHint}</p>
+              </div>
+            </div>
+          </button>
+
+          {showLegacyOpen && (
+            <div className="border-t border-line px-4 py-3 sm:px-5">
+              <ul className="divide-y divide-dashed divide-line">
+                {legacyDocuments.map((doc) => (
+                  <li
+                    key={doc.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-1"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span
+                        aria-hidden="true"
+                        className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
+                      >
+                        <FileText className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/workspace/${doc.id}`}
+                            className="break-words text-sm font-semibold text-accent hover:underline"
+                          >
+                            {doc.title}
+                            <NavigationHint label={copy.loading} />
+                          </Link>
+                          {doc.is_seed_protected && (
+                            <span className="rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 text-[11px] font-medium text-hl-mint-ink">
+                              {copy.protectedDocument}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 font-mono text-xs tabular-nums text-subtle">
+                          {t.pages(doc.page_count)} ·{" "}
+                          {new Date(doc.created_at).toLocaleDateString(locale)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!foldersNotMigrated && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setMoveTargetId(folderList[0]?.id ?? null);
+                            setDialog({ kind: "moveDoc", doc });
+                          }}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-sky-line bg-hl-sky px-3 py-1 text-xs font-semibold text-hl-sky-ink transition hover:brightness-95 disabled:opacity-50"
+                        >
+                          <FolderInput aria-hidden="true" className="h-3.5 w-3.5" />
+                          <span>{ui.moveToWorkspace}</span>
+                        </button>
+                      )}
+                      {!doc.is_seed_protected && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setDialog({ kind: "deleteDoc", doc })}
+                          aria-label={`${ui.delete}: ${doc.title}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-subtle transition hover:bg-danger-soft hover:text-danger"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Floating Context Menu for Workspace Cards */}
       {menu && (
         <div
           ref={menuRef}
@@ -1492,134 +1174,48 @@ export function SubjectLibrary() {
           style={{ left: menu.x, top: menu.y }}
           className="fixed z-50 w-52 rounded-xl border border-line-strong bg-surface p-1.5 shadow-[var(--sk-paper-shadow-lift)]"
         >
-          {menu.kind === "folder" ? (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openFolder(menu.item.id)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
-              >
-                <FolderOpen aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
-                <span>{ui.open}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const target = menu.item;
-                  setMenu(null);
-                  setDialogName(target.name);
-                  setDialogColor(target.color);
-                  setDialog({ kind: "editFolder", folder: target });
-                }}
-                className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
-              >
-                <Pencil aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
-                <span>{ui.renameAndColor}</span>
-              </button>
-              <div className="my-1 border-t border-line" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const target = menu.item;
-                  setMenu(null);
-                  setDialog({ kind: "deleteFolder", folder: target });
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-danger transition hover:bg-danger-soft"
-              >
-                <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                <span>{ui.delete}</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <Link
-                role="menuitem"
-                href={`/workspace/${menu.item.id}`}
-                onClick={() => setMenu(null)}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
-              >
-                <BookOpen aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
-                <span>{ui.openWorkspace}</span>
-              </Link>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openShareToGroupDialog(menu.item)}
-                className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-hl-pink/55 hover:text-hl-pink-ink"
-              >
-                <Users aria-hidden="true" className="h-3.5 w-3.5 text-hl-pink-ink" />
-                <span>{gn.shareToGroup}</span>
-              </button>
-
-              {!foldersNotMigrated && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const target = menu.item;
-                    setMenu(null);
-                    setMoveTargetId(
-                      target.folder_id && folderMap.has(target.folder_id)
-                        ? target.folder_id
-                        : null,
-                    );
-                    setDialog({ kind: "moveDoc", doc: target });
-                  }}
-                  className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
-                >
-                  <FolderInput aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
-                  <span>{ui.moveToFolder}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                role="menuitem"
-                disabled={menu.item.is_seed_protected}
-                title={menu.item.is_seed_protected ? ui.protectedRenameHint : undefined}
-                onClick={() => {
-                  const target = menu.item;
-                  setMenu(null);
-                  setDialogName(target.title);
-                  setDialog({ kind: "renameDoc", doc: target });
-                }}
-                className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Pencil aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
-                <span>{ui.rename}</span>
-              </button>
-
-              <div className="my-1 border-t border-line" />
-
-              {menu.item.is_seed_protected ? (
-                <div className="px-2.5 py-1.5 text-[11px] text-subtle">
-                  {copy.protectedDocument}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const target = menu.item;
-                    setMenu(null);
-                    setDialog({ kind: "deleteDoc", doc: target });
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-danger transition hover:bg-danger-soft"
-                >
-                  <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{ui.delete}</span>
-                </button>
-              )}
-            </>
-          )}
+          <Link
+            role="menuitem"
+            href={`/workspace/folder/${menu.folder.id}`}
+            onClick={() => setMenu(null)}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
+          >
+            <FolderOpen aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
+            <span>{ui.openWorkspace}</span>
+          </Link>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.folder;
+              setMenu(null);
+              setDialogName(target.name);
+              setDialogColor(target.color);
+              setDialog({ kind: "editWorkspace", folder: target });
+            }}
+            className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-inset"
+          >
+            <Pencil aria-hidden="true" className="h-3.5 w-3.5 text-muted" />
+            <span>{ui.renameAndColor}</span>
+          </button>
+          <div className="my-1 border-t border-line" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.folder;
+              setMenu(null);
+              setDialog({ kind: "deleteWorkspace", folder: target });
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-danger transition hover:bg-danger-soft"
+          >
+            <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>{ui.delete}</span>
+          </button>
         </div>
       )}
 
-      {/* Action Dialogs */}
+      {/* Action Modals */}
       {dialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/45 p-4 backdrop-blur-[1px]"
@@ -1633,22 +1229,22 @@ export function SubjectLibrary() {
             onClick={(e) => e.stopPropagation()}
             className="paper-card w-full max-w-md p-5"
           >
-            {dialog.kind === "editFolder" && (
+            {dialog.kind === "editWorkspace" && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void handleSaveFolderEdit();
+                  void handleSaveWorkspaceEdit();
                 }}
               >
                 <h2 className="font-display text-2xl tracking-wide text-ink">
-                  {ui.renameFolderTitle}
+                  {ui.renameWorkspaceTitle}
                 </h2>
                 <div className="mt-4">
-                  <label htmlFor="edit-folder-name" className="block text-xs font-semibold text-muted">
-                    {ui.folderNameLabel}
+                  <label htmlFor="edit-ws-name" className="block text-xs font-semibold text-muted">
+                    {ui.workspaceNameLabel}
                   </label>
                   <input
-                    id="edit-folder-name"
+                    id="edit-ws-name"
                     type="text"
                     autoFocus
                     maxLength={80}
@@ -1660,11 +1256,11 @@ export function SubjectLibrary() {
                 </div>
                 <div className="mt-4">
                   <span className="block text-xs font-semibold text-muted">
-                    {ui.folderColorLabel}
+                    {ui.workspaceColorLabel}
                   </span>
                   <div className="mt-1.5 flex items-center gap-2.5" role="radiogroup">
-                    {FOLDER_COLORS.map((color) => {
-                      const tone = FOLDER_TONE[color];
+                    {WORKSPACE_COLORS.map((color) => {
+                      const tone = WORKSPACE_TONE[color];
                       const selected = dialogColor === color;
                       return (
                         <button
@@ -1675,7 +1271,9 @@ export function SubjectLibrary() {
                           aria-label={locale === "vi" ? tone.labelVi : tone.labelEn}
                           onClick={() => setDialogColor(color)}
                           className={`flex h-9 w-9 items-center justify-center rounded-xl border transition ${tone.swatch} ${
-                            selected ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : "opacity-85 hover:opacity-100"
+                            selected
+                              ? "ring-2 ring-accent ring-offset-2 ring-offset-surface"
+                              : "opacity-85 hover:opacity-100"
                           }`}
                         >
                           {selected && <HandCheckIcon className="h-4 w-4" />}
@@ -1698,22 +1296,22 @@ export function SubjectLibrary() {
                     disabled={busy || !dialogName.trim()}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
                   >
-                    {busyAction === "editFolder" && (
+                    {busyAction === "editWorkspace" && (
                       <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                     )}
-                    {busyAction === "editFolder" ? ui.saving : ui.save}
+                    {busyAction === "editWorkspace" ? ui.saving : ui.save}
                   </button>
                 </div>
               </form>
             )}
 
-            {dialog.kind === "deleteFolder" && (
+            {dialog.kind === "deleteWorkspace" && (
               <div>
                 <h2 className="font-display text-2xl tracking-wide text-ink">
-                  {ui.deleteFolderTitle}
+                  {ui.deleteWorkspaceTitle}
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-muted">
-                  {ui.deleteFolderNote(dialog.folder.name)}
+                  {ui.deleteWorkspaceNote(dialog.folder.name)}
                 </p>
                 <div className="mt-6 flex justify-end gap-2">
                   <button
@@ -1727,273 +1325,66 @@ export function SubjectLibrary() {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleConfirmDeleteFolder()}
+                    onClick={() => void handleConfirmDeleteWorkspace()}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-danger-soft px-4 py-2 text-xs font-semibold text-danger ring-1 ring-danger-line hover:opacity-90 disabled:opacity-60"
                   >
-                    {busyAction === "deleteFolder" && (
+                    {busyAction === "deleteWorkspace" && (
                       <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                     )}
-                    {busyAction === "deleteFolder" ? copy.deleting : copy.confirmDelete}
+                    {busyAction === "deleteWorkspace" ? copy.deleting : copy.confirmDelete}
                   </button>
                 </div>
               </div>
-            )}
-
-            {dialog.kind === "renameDoc" && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSaveDocRename();
-                }}
-              >
-                <h2 className="font-display text-2xl tracking-wide text-ink">
-                  {ui.renameDocTitle}
-                </h2>
-                <div className="mt-4">
-                  <label htmlFor="rename-doc-title" className="block text-xs font-semibold text-muted">
-                    {ui.docTitleLabel}
-                  </label>
-                  <input
-                    id="rename-doc-title"
-                    type="text"
-                    autoFocus
-                    maxLength={160}
-                    value={dialogName}
-                    onChange={(e) => setDialogName(e.target.value)}
-                    disabled={busy}
-                    className="mt-1.5 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm text-ink focus:border-accent"
-                  />
-                </div>
-                <div className="mt-6 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setDialog(null)}
-                    className="min-h-9 rounded-xl border border-line-strong px-3.5 py-2 text-xs font-medium text-muted hover:bg-inset hover:text-ink"
-                  >
-                    {copy.cancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busy || !dialogName.trim()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
-                  >
-                    {busyAction === "renameDoc" && (
-                      <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
-                    )}
-                    {busyAction === "renameDoc" ? ui.saving : ui.save}
-                  </button>
-                </div>
-              </form>
             )}
 
             {dialog.kind === "moveDoc" && (
               <div>
-                <h2 className="font-display text-2xl tracking-wide text-ink">{ui.moveDocTitle}</h2>
-                <p className="mt-1 text-xs text-muted">{ui.moveDocHint(dialog.doc.title)}</p>
-
-                <div className="mt-4 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-canvas">
-                  <button
-                    type="button"
-                    onClick={() => setMoveTargetId(null)}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold transition ${
-                      moveTargetId === null ? "bg-accent-soft text-accent" : "text-ink hover:bg-inset/70"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Home aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>{ui.rootDestination}</span>
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      {(dialog.doc.folder_id ?? null) === null && (
-                        <span className="rounded-md bg-inset px-1.5 py-0.5 text-[10px] text-subtle">
-                          {ui.currentBadge}
-                        </span>
-                      )}
-                      {moveTargetId === null && <HandCheckIcon className="h-3.5 w-3.5" />}
-                    </span>
-                  </button>
-
-                  {flatFolderOptions.map(({ folder, depth }) => {
-                    const tone = FOLDER_TONE[folder.color] ?? FOLDER_TONE.yellow;
-                    const selected = moveTargetId === folder.id;
-                    const isCurrent = dialog.doc.folder_id === folder.id;
-                    return (
-                      <button
-                        key={folder.id}
-                        type="button"
-                        onClick={() => setMoveTargetId(folder.id)}
-                        style={{ paddingLeft: `${12 + Math.min(depth, 4) * 16}px` }}
-                        className={`flex w-full items-center justify-between gap-2 py-2.5 pr-3 text-left text-xs font-medium transition ${
-                          selected ? "bg-accent-soft text-accent" : "text-ink hover:bg-inset/70"
-                        }`}
-                      >
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <span
-                            aria-hidden="true"
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${tone.swatch}`}
-                          >
-                            <FolderIcon className="h-3 w-3" />
-                          </span>
-                          <span className="truncate">{folder.name}</span>
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          {isCurrent && (
-                            <span className="rounded-md bg-inset px-1.5 py-0.5 text-[10px] text-subtle">
-                              {ui.currentBadge}
-                            </span>
-                          )}
-                          {selected && <HandCheckIcon className="h-3.5 w-3.5" />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-5 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setDialog(null)}
-                    className="min-h-9 rounded-xl border border-line-strong px-3.5 py-2 text-xs font-medium text-muted hover:bg-inset hover:text-ink"
-                  >
-                    {copy.cancel}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleSaveDocMove()}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
-                  >
-                    {busyAction === "moveDoc" && (
-                      <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
-                    )}
-                    {busyAction === "moveDoc" ? ui.saving : ui.save}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {dialog.kind === "shareToGroup" && (
-              <div>
-                <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-hl-pink-line bg-hl-pink text-hl-pink-ink"
-                  >
-                    <Users className="h-4 w-4" />
-                  </span>
-                  <h2 className="font-display text-2xl tracking-wide text-ink">
-                    {gn.shareDialogTitle}
-                  </h2>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-muted">
-                  {gn.shareDialogHint(dialog.doc.title)}
+                <h2 className="font-display text-2xl tracking-wide text-ink">
+                  {ui.moveDocTitle}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  {ui.moveDocHint(dialog.doc.title)}
                 </p>
 
-                {shareGroupsError && (
-                  <p
-                    role="alert"
-                    className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs font-medium text-danger"
-                  >
-                    {shareGroupsError}
-                  </p>
-                )}
-
-                {shareGroupsLoading ? (
-                  <div
-                    role="status"
-                    className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-4 py-7 text-xs text-muted"
-                  >
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleWrapLegacyDocIntoNewWorkspace(dialog.doc)}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-hl-yellow-line bg-hl-yellow px-3.5 py-2.5 text-xs font-semibold text-hl-yellow-ink transition hover:brightness-95 disabled:opacity-60"
+                >
+                  {busyAction === "wrapDoc" ? (
                     <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
-                    <span>{gn.loadingGroups}</span>
-                  </div>
-                ) : shareGroupsNotMigrated ? (
-                  <div
-                    role="status"
-                    className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning-line bg-warning-soft px-3.5 py-3 text-xs text-warning"
-                  >
-                    <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
-                    <div className="min-w-0 leading-relaxed">
-                      <p className="font-semibold">{gn.migrationTitle}</p>
-                      <p className="mt-0.5 opacity-95">{gn.migrationBody}</p>
-                    </div>
-                  </div>
-                ) : shareGroups && shareGroups.length === 0 ? (
-                  <div className="sticky-note mt-4 p-4 text-center">
-                    <p className="font-display text-lg text-ink">{gn.noGroupsTitle}</p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">{gn.noGroupsBody}</p>
-                    <Link
-                      href="/groups"
-                      onClick={() => setDialog(null)}
-                      className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
-                    >
-                      <Users aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>{gn.goToGroupsCta}</span>
-                    </Link>
-                  </div>
-                ) : (
-                  shareGroups &&
-                  shareGroups.length > 0 && (
-                    <>
-                      <div className="mt-4 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-canvas">
-                        {shareGroups.map((group) => {
-                          const selected = selectedShareGroupId === group.id;
-                          return (
-                            <button
-                              key={group.id}
-                              type="button"
-                              onClick={() => setSelectedShareGroupId(group.id)}
-                              className={`flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition ${
-                                selected
-                                  ? "bg-hl-pink/55 text-ink"
-                                  : "text-ink hover:bg-inset/70"
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-xs font-semibold text-ink">
-                                  {group.name}
-                                </p>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-subtle">
-                                  {group.subject && (
-                                    <span className="max-w-[140px] truncate rounded-md bg-inset px-1.5 py-0.5 font-medium text-muted">
-                                      {group.subject}
-                                    </span>
-                                  )}
-                                  <span className="rounded-md border border-hl-mint-line bg-hl-mint/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-hl-mint-ink">
-                                    {gn.membersRatio(group.member_count, group.max_members)}
-                                  </span>
-                                  <span className="text-[10px] text-subtle">
-                                    {group.role === "owner" ? gn.roleOwner : gn.roleMember}
-                                  </span>
-                                </div>
-                              </div>
-                              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-hl-pink-ink">
-                                {selected && <HandCheckIcon className="h-4 w-4" />}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                  ) : (
+                    <FolderPlus aria-hidden="true" className="h-4 w-4" />
+                  )}
+                  <span>{ui.createWorkspaceForDoc}</span>
+                </button>
 
-                      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-hl-yellow-line/80 bg-hl-yellow/35 px-3 py-2.5 transition hover:bg-hl-yellow/50">
-                        <input
-                          type="checkbox"
-                          checked={shareOwnerNotes}
-                          onChange={(e) => setShareOwnerNotes(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-accent"
-                        />
-                        <span className="min-w-0 text-xs">
-                          <span className="block font-semibold text-ink">
-                            {gn.shareOwnerNotesLabel}
-                          </span>
-                          <span className="mt-0.5 block leading-relaxed text-muted">
-                            {gn.shareOwnerNotesHint}
-                          </span>
-                        </span>
-                      </label>
-                    </>
-                  )
+                {folderList.length > 0 && (
+                  <div className="mt-3 max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
+                    {folderList.map((ws) => {
+                      const tone = WORKSPACE_TONE[ws.color] ?? WORKSPACE_TONE.yellow;
+                      const selected = moveTargetId === ws.id;
+                      return (
+                        <button
+                          key={ws.id}
+                          type="button"
+                          onClick={() => setMoveTargetId(ws.id)}
+                          className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                            selected
+                              ? "border-accent bg-accent-soft font-semibold text-ink"
+                              : "border-line bg-paper-alt text-ink hover:border-line-strong"
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full border ${tone.swatch}`}
+                          />
+                          <span className="truncate">{ws.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
 
                 <div className="mt-5 flex justify-end gap-2">
@@ -2005,20 +1396,17 @@ export function SubjectLibrary() {
                   >
                     {copy.cancel}
                   </button>
-                  {shareGroups && shareGroups.length > 0 && !shareGroupsNotMigrated && (
+                  {folderList.length > 0 && (
                     <button
                       type="button"
-                      disabled={busy || !selectedShareGroupId}
-                      onClick={() => void handleConfirmShareToGroup()}
+                      disabled={busy || !moveTargetId}
+                      onClick={() => void handleMoveLegacyDoc()}
                       className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
                     >
-                      {busyAction === "shareToGroup" && (
-                        <LoaderCircle
-                          aria-hidden="true"
-                          className="size-3.5 motion-safe:animate-spin"
-                        />
+                      {busyAction === "moveDoc" && (
+                        <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
                       )}
-                      {busyAction === "shareToGroup" ? gn.sharingAction : gn.shareAction}
+                      <span>{busyAction === "moveDoc" ? ui.saving : ui.moveToWorkspace}</span>
                     </button>
                   )}
                 </div>
@@ -2058,14 +1446,6 @@ export function SubjectLibrary() {
             )}
           </div>
         </div>
-      )}
-      {folderChatOpen && currentFolder && currentFolderDocuments.length >= 1 && (
-        <FolderChatDrawer
-          key={currentFolder.id}
-          folder={currentFolder}
-          documents={currentFolderDocuments}
-          onClose={() => setFolderChatOpen(false)}
-        />
       )}
     </main>
   );

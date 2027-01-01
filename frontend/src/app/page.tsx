@@ -34,7 +34,8 @@ import { usePreferences } from "@/components/Preferences";
 import { useStudyTools } from "@/components/StudyToolsProvider";
 import { TopPreferencesBar } from "@/components/TopPreferencesBar";
 import { accountCopy } from "@/lib/account-copy";
-import { getApiError, getErrorText, uploadPdf, type ErrorMessage } from "@/lib/api";
+import { getApiError, getErrorText, type ErrorMessage } from "@/lib/api";
+import { uploadPdfIntoNewWorkspace } from "@/lib/workspace-helpers";
 
 type AuthMode = "login" | "signup";
 type PreviewTab = "qa" | "flashcards" | "quiz" | "progress";
@@ -142,15 +143,15 @@ function HomeContent({
     const t2 = window.setTimeout(() => setStepIdx(2), 750);
 
     try {
-      const result = await uploadPdf(file);
+      const result = await uploadPdfIntoNewWorkspace(file);
       setStepIdx(3);
       addNotification({
         type: "document",
         title: copy.notifDocUploadedTitle,
-        message: copy.notifDocUploadedBody(file.name),
-        href: `/workspace/${result.document_id}`,
+        message: copy.notifDocUploadedBody(result.workspaceTitle),
+        href: result.href,
       });
-      router.push(`/workspace/${result.document_id}`);
+      router.push(result.href);
     } catch (err) {
       setError(getApiError(err, "uploadFailed"));
       setStepIdx(-1);

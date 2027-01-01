@@ -30,6 +30,7 @@ export interface DocumentMeta {
   status: string;
   created_at: string;
   is_owner?: boolean;
+  folder_id?: string | null;
 }
 
 export interface Flashcard {

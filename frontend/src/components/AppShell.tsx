@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  BookOpen,
+  ChevronDown,
   History,
   Home,
   Languages,
@@ -25,6 +27,11 @@ import { usePreferences } from "./Preferences";
 import { TopUtilityBar } from "./TopUtilityBar";
 import { accountCopy } from "@/lib/account-copy";
 import { groupsCopy } from "@/lib/groups-copy";
+import {
+  getRecentWorkspaceHref,
+  removeRecentWorkspace,
+  useRecentWorkspaces,
+} from "@/lib/recent-workspaces";
 import { browserAuth, clearSessionOnlyMarkers } from "@/lib/supabase/browser";
 
 type TabTone = "yellow" | "sky" | "mint" | "pink";
@@ -99,7 +106,11 @@ export function AppShell({
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [resumeMenuOpen, setResumeMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const resumeMenuRef = useRef<HTMLDivElement | null>(null);
+  const recentWorkspaces = useRecentWorkspaces();
+  const latestWorkspace = recentWorkspaces[0] ?? null;
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -130,6 +141,27 @@ export function AppShell({
       window.removeEventListener("pointerdown", onPointerDown);
     };
   }, [accountMenuOpen]);
+
+  useEffect(() => {
+    if (!resumeMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setResumeMenuOpen(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        resumeMenuRef.current &&
+        !resumeMenuRef.current.contains(event.target as Node)
+      ) {
+        setResumeMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [resumeMenuOpen]);
 
   const signOut = async () => {
     setDrawerOpen(false);
@@ -226,7 +258,7 @@ export function AppShell({
                     key={item.href}
                     href={item.href}
                     aria-current={item.active ? "page" : undefined}
-                    className={`binder-tab binder-tab-${item.tone} h-[42px] shrink-0 whitespace-nowrap px-3.5 text-xs font-medium xl:px-4 xl:text-[13px] ${
+                    className={`binder-tab binder-tab-${item.tone} h-[42px] shrink-0 whitespace-nowrap px-3 text-xs font-medium xl:px-4 xl:text-[13px] ${
                       item.active ? "binder-tab-active" : ""
                     }`}
                   >
@@ -240,6 +272,96 @@ export function AppShell({
                   </Link>
                 );
               })}
+
+              {/* 5th Binder Tab: Quick Resume ("Đang học") — hidden if no recent workspaces */}
+              {accountId && latestWorkspace && (
+                <div ref={resumeMenuRef} className="relative flex h-[42px] shrink-0 items-stretch">
+                  <div
+                    className={`binder-tab h-full overflow-hidden border-t-[3px] border-t-[var(--sk-tab-accent-yellow)] px-0 text-xs font-semibold xl:text-[13px] ${
+                      resumeMenuOpen
+                        ? "border-x-line bg-canvas text-ink shadow-[0_-1px_6px_rgba(43,43,43,0.05)]"
+                        : "bg-hl-yellow/45 text-hl-yellow-ink hover:bg-hl-yellow/75"
+                    }`}
+                  >
+                    <Link
+                      href={getRecentWorkspaceHref(latestWorkspace)}
+                      title={copy.resumeJumpLatest(latestWorkspace.title)}
+                      className="inline-flex h-full items-center gap-1.5 whitespace-nowrap pl-3 pr-2 transition hover:opacity-90"
+                    >
+                      <BookOpen aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-hl-yellow-ink" />
+                      <span>{copy.resumeTab}</span>
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => setResumeMenuOpen((open) => !open)}
+                      aria-expanded={resumeMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label={copy.resumeMenuLabel}
+                      title={copy.resumeMenuLabel}
+                      className="inline-flex h-full items-center justify-center border-l border-hl-yellow-line/50 px-1.5 text-hl-yellow-ink transition hover:bg-hl-yellow/90"
+                    >
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`h-3.5 w-3.5 transition-transform ${resumeMenuOpen ? "rotate-180" : ""}`}
+                      />
+                    </button>
+                  </div>
+
+                  {resumeMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label={copy.resumeMenuLabel}
+                      className="absolute left-0 top-full z-50 mt-2 w-72 rounded-2xl border border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] p-2.5 text-ink shadow-[var(--sk-paper-shadow-lift)]"
+                    >
+                      <WashiTape variant="yellow" className="-top-2 left-8 -rotate-1" />
+                      <p className="px-2 pb-1.5 pt-0.5 font-display text-base tracking-wide text-ink">
+                        {copy.resumeMenuLabel}
+                      </p>
+
+                      <ul className="space-y-1">
+                        {recentWorkspaces.map((entry) => (
+                          <li
+                            key={entry.folderId}
+                            className="group flex items-center gap-1 rounded-xl border border-line/80 bg-surface/95 px-2.5 py-2 transition hover:border-line-strong hover:bg-surface"
+                          >
+                            <Link
+                              href={getRecentWorkspaceHref(entry)}
+                              role="menuitem"
+                              onClick={() => setResumeMenuOpen(false)}
+                              className="min-w-0 flex-1"
+                            >
+                              <p className="truncate text-xs font-semibold text-ink group-hover:text-accent">
+                                {entry.title}
+                              </p>
+                              <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-subtle">
+                                {entry.activeDocTitle
+                                  ? copy.resumePageMeta(entry.activeDocTitle, entry.page)
+                                  : copy.resumeEmptyDoc}
+                              </p>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeRecentWorkspace(entry.folderId);
+                                if (recentWorkspaces.length <= 1) {
+                                  setResumeMenuOpen(false);
+                                }
+                              }}
+                              aria-label={copy.resumeRemoveItem(entry.title)}
+                              title={copy.resumeRemoveItem(entry.title)}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-subtle transition hover:bg-danger-soft hover:text-danger"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </nav>
           </div>
         )}
@@ -489,6 +611,45 @@ export function AppShell({
                   );
                 })}
               </ul>
+
+              {accountId && recentWorkspaces.length > 0 && (
+                <div className="mt-5 border-t border-dashed border-line-strong/60 pt-4">
+                  <p className="mb-2 px-2 font-display text-base tracking-wide text-subtle">
+                    {copy.resumeTab}
+                  </p>
+                  <ul className="space-y-1.5">
+                    {recentWorkspaces.map((entry) => (
+                      <li
+                        key={entry.folderId}
+                        className="flex items-center gap-1 rounded-xl border border-hl-yellow-line/70 bg-hl-yellow/35 px-2.5 py-2"
+                      >
+                        <Link
+                          href={getRecentWorkspaceHref(entry)}
+                          onClick={() => setDrawerOpen(false)}
+                          className="min-w-0 flex-1"
+                        >
+                          <p className="truncate text-xs font-semibold text-ink">
+                            {entry.title}
+                          </p>
+                          <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-muted">
+                            {entry.activeDocTitle
+                              ? copy.resumePageMeta(entry.activeDocTitle, entry.page)
+                              : copy.resumeEmptyDoc}
+                          </p>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => removeRecentWorkspace(entry.folderId)}
+                          aria-label={copy.resumeRemoveItem(entry.title)}
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-danger-soft hover:text-danger"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {!accountId && (
                 <div className="mt-6 border-t border-dashed border-line-strong/60 pt-4">
