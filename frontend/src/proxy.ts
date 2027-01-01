@@ -49,6 +49,7 @@ export const config = {
     "/groups/:path*",
     "/history",
     "/settings",
+    "/guide",
     "/workspace/:path*",
     "/pack/:path*",
   ],

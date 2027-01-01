@@ -10,6 +10,7 @@ import {
   FileText,
   FileUp,
   FolderOpen,
+  HelpCircle,
   History,
   Languages,
   Library,
@@ -407,7 +408,17 @@ function HomeContent({
             </span>
           </Link>
 
-          <TopPreferencesBar />
+          <div className="flex items-center gap-2">
+            <Link
+              href="/guide"
+              aria-label={copy.userGuide}
+              title={copy.userGuide}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-muted shadow-[1px_2px_6px_rgba(43,43,43,0.06)] transition hover:border-hl-sky-line hover:bg-hl-sky/50 hover:text-hl-sky-ink"
+            >
+              <HelpCircle aria-hidden="true" className="h-4 w-4" />
+            </Link>
+            <TopPreferencesBar />
+          </div>
         </div>
       </header>
 

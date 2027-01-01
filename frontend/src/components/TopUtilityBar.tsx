@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   CheckCheck,
   Clock,
   Coffee,
+  HelpCircle,
   Moon,
   Pause,
   Play,
@@ -81,8 +83,11 @@ const notifRowTone: Record<
 };
 
 export function TopUtilityBar({ compact = false }: { compact?: boolean }) {
+  const pathname = usePathname();
   const { locale, theme, setTheme, t } = usePreferences();
   const copy = accountCopy[locale];
+  const isWorkspaceRoute = pathname?.startsWith("/workspace/") ?? false;
+  const isGuideRoute = pathname === "/guide";
   const {
     nowMs,
     timerMode,
@@ -466,6 +471,34 @@ export function TopUtilityBar({ compact = false }: { compact?: boolean }) {
           <Moon aria-hidden="true" className="h-4 w-4" />
         )}
       </button>
+
+      {/* 4. User Guide (?) Button — opens in new tab inside /workspace/* */}
+      {isWorkspaceRoute ? (
+        <a
+          href="/guide"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={copy.userGuideNewTab}
+          title={copy.userGuideNewTab}
+          className={`inline-flex ${iconBtnSize} items-center justify-center rounded-full border border-line bg-surface text-muted shadow-[1px_2px_6px_rgba(43,43,43,0.06)] transition hover:border-hl-sky-line hover:bg-hl-sky/50 hover:text-hl-sky-ink`}
+        >
+          <HelpCircle aria-hidden="true" className="h-4 w-4" />
+        </a>
+      ) : (
+        <Link
+          href="/guide"
+          aria-label={copy.userGuide}
+          aria-current={isGuideRoute ? "page" : undefined}
+          title={copy.userGuide}
+          className={`inline-flex ${iconBtnSize} items-center justify-center rounded-full border shadow-[1px_2px_6px_rgba(43,43,43,0.06)] transition ${
+            isGuideRoute
+              ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
+              : "border-line bg-surface text-muted hover:border-hl-sky-line hover:bg-hl-sky/50 hover:text-hl-sky-ink"
+          }`}
+        >
+          <HelpCircle aria-hidden="true" className="h-4 w-4" />
+        </Link>
+      )}
     </div>
   );
 }

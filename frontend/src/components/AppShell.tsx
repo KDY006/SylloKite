@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BookOpen,
   ChevronDown,
+  HelpCircle,
   History,
   Home,
   Languages,
@@ -478,6 +479,18 @@ export function AppShell({
                   <Moon aria-hidden="true" className="h-3.5 w-3.5" />
                 )}
               </button>
+              <Link
+                href="/guide"
+                aria-label={copy.userGuide}
+                title={copy.userGuide}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                  pathname === "/guide"
+                    ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink"
+                    : "border-line bg-surface text-muted hover:border-hl-sky-line hover:bg-hl-sky/50 hover:text-hl-sky-ink"
+                }`}
+              >
+                <HelpCircle aria-hidden="true" className="h-3.5 w-3.5" />
+              </Link>
               <Link
                 href="/?auth=login"
                 className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-semibold text-primary-ink shadow-2xs transition hover:bg-primary-hover"
