@@ -27,8 +27,10 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
   Trash2,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { NavigationHint, useAccountProfile } from "./AccountNav";
@@ -41,12 +43,18 @@ import {
   deleteDocument,
   deleteFolder,
   fetchFolders,
+  fetchGroups,
   fetchHistory,
   fetchLibrary,
   isFoldersNotMigratedError,
+  isGroupsNotMigratedError,
+  isSharedWorkspacesNotMigratedError,
+  shareFolderToGroup,
   updateDocument,
   updateFolder,
 } from "@/lib/api";
+import { groupNotesCopy } from "@/lib/group-notes-copy";
+import { groupsCopy } from "@/lib/groups-copy";
 import { removeRecentWorkspace } from "@/lib/recent-workspaces";
 import {
   pickWorkspaceColor,
@@ -56,6 +64,7 @@ import type {
   Folder,
   FolderColor,
   LibraryDocument,
+  StudyGroupSummary,
   StudyHistory,
 } from "@/lib/types";
 
@@ -118,6 +127,9 @@ const shelfCopy = {
     updatedLabel: (date: string) => `Updated ${date}`,
     openWorkspace: "Open workspace",
     moreActions: "More actions",
+    shareToGroup: "Share to group",
+    shareWorkspaceHint: (name: string) =>
+      `Choose a study group to link “${name}” read-only (0 PDF duplication).`,
     renameAndColor: "Rename & color",
     delete: "Delete",
     emptyShelfTitle: "No workspaces yet",
@@ -165,6 +177,9 @@ const shelfCopy = {
     updatedLabel: (date: string) => `Cập nhật ${date}`,
     openWorkspace: "Mở Workspace",
     moreActions: "Tùy chọn khác",
+    shareToGroup: "Chia sẻ vào nhóm",
+    shareWorkspaceHint: (name: string) =>
+      `Chọn nhóm học để chia sẻ trọn bộ “${name}” ở chế độ chỉ đọc (không nhân bản PDF).`,
     renameAndColor: "Đổi tên & màu",
     delete: "Xóa",
     emptyShelfTitle: "Chưa có Workspace nào",
@@ -200,6 +215,7 @@ type ContextMenuState = { folder: Folder; x: number; y: number } | null;
 
 type DialogState =
   | { kind: "editWorkspace"; folder: Folder }
+  | { kind: "shareWorkspace"; folder: Folder }
   | { kind: "deleteWorkspace"; folder: Folder }
   | { kind: "moveDoc"; doc: LibraryDocument }
   | { kind: "deleteDoc"; doc: LibraryDocument }
@@ -220,6 +236,8 @@ export function SubjectLibrary() {
   const profile = useAccountProfile();
   const copy = accountCopy[locale];
   const ui = shelfCopy[locale];
+  const gn = groupNotesCopy[locale];
+  const gCopy = groupsCopy[locale];
   const router = useRouter();
 
   const [documents, setDocuments] = useState<LibraryDocument[] | null>(null);
@@ -239,11 +257,19 @@ export function SubjectLibrary() {
   const [dialogName, setDialogName] = useState("");
   const [dialogColor, setDialogColor] = useState<FolderColor>("yellow");
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
+  const [shareGroups, setShareGroups] = useState<StudyGroupSummary[] | null>(null);
+  const [shareGroupsLoading, setShareGroupsLoading] = useState(false);
+  const [shareGroupsNotMigrated, setShareGroupsNotMigrated] = useState(false);
+  const [shareMigration007Missing, setShareMigration007Missing] = useState(false);
+  const [selectedShareGroupId, setSelectedShareGroupId] = useState<string | null>(null);
+  const [shareOwnerNotes, setShareOwnerNotes] = useState(false);
+  const [shareDialogError, setShareDialogError] = useState<string | null>(null);
 
   const [busyAction, setBusyAction] = useState<
     | "upload"
     | "createWorkspace"
     | "editWorkspace"
+    | "shareWorkspace"
     | "deleteWorkspace"
     | "moveDoc"
     | "wrapDoc"
@@ -461,6 +487,60 @@ export function SubjectLibrary() {
       setDialog(null);
     } catch {
       setErrorBanner(ui.workspaceActionFailed);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function openShareWorkspaceDialog(target: Folder) {
+    setMenu(null);
+    setShareDialogError(null);
+    setShareGroups(null);
+    setShareGroupsNotMigrated(false);
+    setShareMigration007Missing(false);
+    setSelectedShareGroupId(null);
+    setShareOwnerNotes(false);
+    setShareGroupsLoading(true);
+    setDialog({ kind: "shareWorkspace", folder: target });
+
+    fetchGroups()
+      .then((rows) => {
+        setShareGroups(rows);
+        if (rows.length > 0) setSelectedShareGroupId(rows[0].id);
+      })
+      .catch((err) => {
+        if (isGroupsNotMigratedError(err)) {
+          setShareGroupsNotMigrated(true);
+        } else {
+          setShareDialogError(gn.shareLoadFailed);
+        }
+      })
+      .finally(() => setShareGroupsLoading(false));
+  }
+
+  async function handleConfirmShareWorkspace() {
+    if (dialog?.kind !== "shareWorkspace" || !selectedShareGroupId) return;
+    const targetFolder = dialog.folder;
+    const targetGroup = shareGroups?.find((g) => g.id === selectedShareGroupId) ?? null;
+    setBusyAction("shareWorkspace");
+    setShareDialogError(null);
+    try {
+      await shareFolderToGroup(selectedShareGroupId, targetFolder.id, shareOwnerNotes);
+      setDialog(null);
+      addNotification({
+        type: "document",
+        title: gCopy.toastWorkspaceSharedTitle,
+        message: gCopy.toastWorkspaceSharedBody(targetFolder.name, targetGroup?.name ?? ""),
+        href: `/groups/${selectedShareGroupId}`,
+      });
+    } catch (err) {
+      if (isSharedWorkspacesNotMigratedError(err)) {
+        setShareMigration007Missing(true);
+      } else if (isGroupsNotMigratedError(err)) {
+        setShareGroupsNotMigrated(true);
+      } else {
+        setShareDialogError(gCopy.errors.shareFailed);
+      }
     } finally {
       setBusyAction(null);
     }
@@ -1186,6 +1266,15 @@ export function SubjectLibrary() {
           <button
             type="button"
             role="menuitem"
+            onClick={() => openShareWorkspaceDialog(menu.folder)}
+            className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-hl-pink/55 hover:text-hl-pink-ink"
+          >
+            <Share2 aria-hidden="true" className="h-3.5 w-3.5 text-hl-pink-ink" />
+            <span>{ui.shareToGroup}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             onClick={() => {
               const target = menu.folder;
               setMenu(null);
@@ -1303,6 +1392,130 @@ export function SubjectLibrary() {
                   </button>
                 </div>
               </form>
+            )}
+
+            {dialog.kind === "shareWorkspace" && (
+              <div>
+                <h2 className="font-display text-2xl tracking-wide text-ink">
+                  {ui.shareToGroup}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-muted">
+                  {ui.shareWorkspaceHint(dialog.folder.name)}
+                </p>
+
+                {shareGroupsLoading && (
+                  <p role="status" className="mt-4 text-xs text-subtle">
+                    {gn.loadingGroups}
+                  </p>
+                )}
+
+                {shareGroupsNotMigrated && (
+                  <p className="mt-4 rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-xs text-warning">
+                    {gn.migrationBody}
+                  </p>
+                )}
+
+                {shareMigration007Missing && (
+                  <p className="mt-4 rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-xs text-warning">
+                    {gCopy.sharedWorkspacesMigrationBody}
+                  </p>
+                )}
+
+                {shareDialogError && (
+                  <p role="alert" className="mt-3 text-xs font-medium text-danger">
+                    {shareDialogError}
+                  </p>
+                )}
+
+                {!shareGroupsLoading && !shareGroupsNotMigrated && shareGroups && (
+                  <>
+                    {shareGroups.length === 0 ? (
+                      <div className="mt-4 rounded-xl border border-dashed border-line bg-paper-alt px-3.5 py-3 text-xs text-muted">
+                        <p className="font-semibold text-ink">{gn.noGroupsTitle}</p>
+                        <p className="mt-1">{gn.noGroupsBody}</p>
+                        <Link
+                          href="/groups"
+                          className="mt-2.5 inline-flex items-center gap-1 font-semibold text-accent hover:underline"
+                        >
+                          <span>{gCopy.createGroupButton}</span>
+                          <ArrowRight aria-hidden="true" className="h-3 w-3" />
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="mt-4 space-y-2">
+                        <div className="max-h-48 space-y-1.5 overflow-y-auto pr-0.5">
+                          {shareGroups.map((g) => {
+                            const selected = selectedShareGroupId === g.id;
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onClick={() => setSelectedShareGroupId(g.id)}
+                                className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                                  selected
+                                    ? "border-hl-pink-line bg-hl-pink/70 font-semibold text-hl-pink-ink"
+                                    : "border-line bg-paper-alt text-ink hover:border-line-strong"
+                                }`}
+                              >
+                                <span className="inline-flex min-w-0 items-center gap-2">
+                                  <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">{g.name}</span>
+                                </span>
+                                <span className="shrink-0 font-mono text-[11px] opacity-80">
+                                  {g.member_count}/{g.max_members}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border border-dashed border-hl-yellow-line/80 bg-hl-yellow/25 p-3 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={shareOwnerNotes}
+                            onChange={(e) => setShareOwnerNotes(e.target.checked)}
+                            className="mt-0.5 h-4 w-4 rounded border-line-strong accent-accent"
+                          />
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-ink">
+                              {gCopy.shareWorkspaceNotesLabel}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-snug text-muted">
+                              {gCopy.shareWorkspaceNotesHint}
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setDialog(null)}
+                    className="min-h-9 rounded-xl border border-line-strong px-3.5 py-2 text-xs font-medium text-muted hover:bg-inset hover:text-ink"
+                  >
+                    {copy.cancel}
+                  </button>
+                  {shareGroups && shareGroups.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy || !selectedShareGroupId}
+                      onClick={() => void handleConfirmShareWorkspace()}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink hover:bg-primary-hover disabled:opacity-60"
+                    >
+                      {busyAction === "shareWorkspace" && (
+                        <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      <span>
+                        {busyAction === "shareWorkspace" ? gn.sharingAction : gn.shareAction}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
 
             {dialog.kind === "deleteWorkspace" && (

@@ -11,9 +11,11 @@ import type {
   FolderChatHistoryItem,
   FolderChatResponse,
   FolderColor,
+  FolderInsights,
   FolderMindmapResponse,
   FolderStudyPackResponse,
   FolderSummaryResponse,
+  FolderWorkspaceDetail,
   LibraryDocument,
   MindmapNode,
   NoteRect,
@@ -37,9 +39,14 @@ const BYOK_STORAGE_KEY = "syllokite_byok_gemini_key";
 const pendingGets = new Map<string, Promise<unknown>>();
 export const AI_USED_EVENT = "syllokite:ai-used";
 
-function notifyAiUsed(): void {
+export interface AiUsedEventDetail {
+  modelUsed?: string | null;
+  resetModel?: boolean;
+}
+
+function notifyAiUsed(detail?: AiUsedEventDetail): void {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(AI_USED_EVENT));
+    window.dispatchEvent(new CustomEvent<AiUsedEventDetail>(AI_USED_EVENT, { detail: detail ?? {} }));
   }
 }
 
@@ -70,6 +77,16 @@ export function isFoldersNotMigratedError(error: unknown): boolean {
 
 export function isGroupsNotMigratedError(error: unknown): boolean {
   return isMigrationError(error, "groups_not_migrated");
+}
+
+export function isSharedWorkspacesNotMigratedError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.code === "shared_workspaces_not_migrated";
+  }
+  if (error && typeof error === "object" && "code" in error) {
+    return (error as { code?: unknown }).code === "shared_workspaces_not_migrated";
+  }
+  return false;
 }
 
 export function getApiErrorCode(error: unknown): string | undefined {
@@ -108,6 +125,7 @@ export function setByokKey(key: string): void {
   } else {
     window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
   }
+  notifyAiUsed({ resetModel: true });
 }
 
 function buildHeaders(extra?: Record<string, string>): Record<string, string> {
@@ -174,6 +192,9 @@ async function handleJson<T>(res: Response): Promise<T> {
     } catch {
       // ignore non-json error body
     }
+    if (res.status === 429) {
+      notifyAiUsed();
+    }
     throw new ApiError(message, code, res.status);
   }
   return res.json() as Promise<T>;
@@ -227,7 +248,7 @@ export async function sendChat(
     body: JSON.stringify({ document_id: documentId, question }),
   }, false);
   const data = await handleJson<ChatResponse>(res);
-  notifyAiUsed();
+  notifyAiUsed({ modelUsed: data.model_used });
   return data;
 }
 
@@ -250,7 +271,7 @@ export async function sendFolderChat(
     true,
   );
   const data = await handleJson<FolderChatResponse>(res);
-  notifyAiUsed();
+  notifyAiUsed({ modelUsed: data.model_used });
   return data;
 }
 
@@ -272,7 +293,7 @@ export async function generateFolderSummary(
     true,
   );
   const data = await handleJson<FolderSummaryResponse>(res);
-  notifyAiUsed();
+  notifyAiUsed({ modelUsed: data.model_used });
   return data;
 }
 
@@ -294,7 +315,7 @@ export async function generateFolderMindmap(
     true,
   );
   const data = await handleJson<FolderMindmapResponse>(res);
-  notifyAiUsed();
+  notifyAiUsed({ modelUsed: data.model_used });
   return data;
 }
 
@@ -331,7 +352,7 @@ export async function generateFolderStudyPack(
     true,
   );
   const data = await handleJson<FolderStudyPackResponse>(res);
-  notifyAiUsed();
+  notifyAiUsed({ modelUsed: data.model_used });
   return data;
 }
 
@@ -373,7 +394,9 @@ export async function generateStudyPack(params: {
     body: JSON.stringify(params),
   }, false);
   const data = await handleJson<StudyPack>(res);
-  notifyAiUsed();
+  if (!data.cached) {
+    notifyAiUsed({ modelUsed: data.model_used });
+  }
   return data;
 }
 
@@ -431,7 +454,9 @@ export async function generateDocumentSummary(
     false,
   );
   const data = await handleJson<DocumentSummaryResponse>(res);
-  notifyAiUsed();
+  if (!data.cached) {
+    notifyAiUsed({ modelUsed: data.model_used });
+  }
   return data;
 }
 
@@ -439,7 +464,7 @@ export async function generateDocumentMindmap(
   id: string,
   options: { force?: boolean } = {},
   locale: Locale = "en",
-): Promise<{ mindmap: MindmapNode; cached: boolean }> {
+): Promise<{ mindmap: MindmapNode; cached: boolean; model_used?: string | null }> {
   const res = await accountFetch(
     `/api/documents/${id}/mindmap`,
     {
@@ -449,8 +474,10 @@ export async function generateDocumentMindmap(
     },
     false,
   );
-  const data = await handleJson<{ mindmap: MindmapNode; cached: boolean }>(res);
-  notifyAiUsed();
+  const data = await handleJson<{ mindmap: MindmapNode; cached: boolean; model_used?: string | null }>(res);
+  if (!data.cached) {
+    notifyAiUsed({ modelUsed: data.model_used });
+  }
   return data;
 }
 
@@ -482,6 +509,10 @@ export const updateDocument = (
     jsonBody("PATCH", values),
   );
 export const fetchFolders = () => privateJson<Folder[]>("/api/folders");
+export const fetchFolderWorkspace = (folderId: string) =>
+  privateJson<FolderWorkspaceDetail>(`/api/folders/${folderId}`);
+export const fetchFolderInsights = (folderId: string) =>
+  privateJson<FolderInsights>(`/api/folders/${folderId}/insights`);
 export const createFolder = (values: {
   name: string;
   color?: FolderColor;
@@ -573,6 +604,35 @@ export const updateGroupDocumentSettings = (
   }>(`/api/groups/${groupId}/documents/${documentId}`, jsonBody("PATCH", values));
 export const unshareDocumentFromGroup = (groupId: string, documentId: string) =>
   privateJson<{ removed: boolean }>(`/api/groups/${groupId}/documents/${documentId}`, {
+    method: "DELETE",
+  });
+export const shareFolderToGroup = (
+  groupId: string,
+  folderId: string,
+  shareOwnerNotes = false,
+) =>
+  privateJson<{
+    group_id: string;
+    folder_id: string;
+    shared_by: string;
+    shared_at: string;
+    share_owner_notes: boolean;
+  }>(
+    `/api/groups/${groupId}/folders`,
+    jsonBody("POST", { folder_id: folderId, share_owner_notes: shareOwnerNotes }),
+  );
+export const updateGroupFolderSettings = (
+  groupId: string,
+  folderId: string,
+  values: { share_owner_notes: boolean },
+) =>
+  privateJson<{
+    group_id: string;
+    folder_id: string;
+    share_owner_notes: boolean;
+  }>(`/api/groups/${groupId}/folders/${folderId}`, jsonBody("PATCH", values));
+export const unshareFolderFromGroup = (groupId: string, folderId: string) =>
+  privateJson<{ removed: boolean }>(`/api/groups/${groupId}/folders/${folderId}`, {
     method: "DELETE",
   });
 export const fetchDocumentNotes = (

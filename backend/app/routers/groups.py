@@ -14,10 +14,15 @@ from app.schemas.groups import (
     LeaveGroupResponse,
     RegenerateCodeResponse,
     RemoveSharedDocumentResponse,
+    RemoveSharedFolderResponse,
     ShareDocumentRequest,
     ShareDocumentUpdateRequest,
     ShareDocumentUpdateResponse,
+    ShareFolderRequest,
+    ShareFolderUpdateRequest,
+    ShareFolderUpdateResponse,
     SharedDocumentResponse,
+    SharedFolderResponse,
     SlideNoteCreate,
     SlideNoteItem,
     StudyGroupCreate,
@@ -131,6 +136,51 @@ def unshare_document(
     repo: Cloud,
 ) -> dict:
     repo.unshare_document_from_group(str(group_id), account.id, str(document_id))
+    return {"removed": True}
+
+
+@router.post("/groups/{group_id}/folders", response_model=SharedFolderResponse)
+def share_folder(
+    group_id: UUID,
+    body: ShareFolderRequest,
+    account: CurrentAccount,
+    repo: Cloud,
+) -> dict:
+    return repo.share_folder_with_group(
+        str(group_id),
+        account.id,
+        str(body.folder_id),
+        share_owner_notes=body.share_owner_notes,
+    )
+
+
+@router.patch(
+    "/groups/{group_id}/folders/{folder_id}",
+    response_model=ShareFolderUpdateResponse,
+)
+def update_shared_folder(
+    group_id: UUID,
+    folder_id: UUID,
+    body: ShareFolderUpdateRequest,
+    account: CurrentAccount,
+    repo: Cloud,
+) -> dict:
+    return repo.update_shared_folder_settings(
+        str(group_id),
+        account.id,
+        str(folder_id),
+        share_owner_notes=body.share_owner_notes,
+    )
+
+
+@router.delete("/groups/{group_id}/folders/{folder_id}", response_model=RemoveSharedFolderResponse)
+def unshare_folder(
+    group_id: UUID,
+    folder_id: UUID,
+    account: CurrentAccount,
+    repo: Cloud,
+) -> dict:
+    repo.unshare_folder_from_group(str(group_id), account.id, str(folder_id))
     return {"removed": True}
 
 

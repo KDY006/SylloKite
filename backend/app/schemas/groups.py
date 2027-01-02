@@ -81,6 +81,18 @@ class StudyGroupDocumentItem(BaseModel):
     share_owner_notes: bool = False
 
 
+class StudyGroupFolderItem(BaseModel):
+    folder_id: str
+    name: str
+    color: str
+    owner_id: str
+    shared_by: str
+    shared_by_name: str
+    shared_at: str
+    document_count: int
+    share_owner_notes: bool = False
+
+
 class StudyGroupDetail(BaseModel):
     id: str
     name: str
@@ -92,6 +104,7 @@ class StudyGroupDetail(BaseModel):
     created_at: str
     members: list[StudyGroupMemberItem]
     documents: list[StudyGroupDocumentItem]
+    folders: list[StudyGroupFolderItem] = Field(default_factory=list)
 
 
 class RegenerateCodeResponse(BaseModel):
@@ -131,6 +144,33 @@ class ShareDocumentUpdateResponse(BaseModel):
 
 
 class RemoveSharedDocumentResponse(BaseModel):
+    removed: bool
+
+
+class ShareFolderRequest(BaseModel):
+    folder_id: UUID
+    share_owner_notes: bool = False
+
+
+class SharedFolderResponse(BaseModel):
+    group_id: str
+    folder_id: str
+    shared_by: str
+    shared_at: str
+    share_owner_notes: bool = False
+
+
+class ShareFolderUpdateRequest(BaseModel):
+    share_owner_notes: bool
+
+
+class ShareFolderUpdateResponse(BaseModel):
+    group_id: str
+    folder_id: str
+    share_owner_notes: bool
+
+
+class RemoveSharedFolderResponse(BaseModel):
     removed: bool
 
 

@@ -8,10 +8,13 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Crown,
   ExternalLink,
   FileText,
+  Folder as FolderIcon,
   Layers,
   LoaderCircle,
   LogOut,
@@ -32,18 +35,35 @@ import { usePreferences } from "@/components/Preferences";
 import { useStudyTools } from "@/components/StudyToolsProvider";
 import {
   deleteGroup,
+  fetchFolders,
   fetchGroupDetail,
   fetchLibrary,
   getApiErrorCode,
   isGroupsNotMigratedError,
+  isSharedWorkspacesNotMigratedError,
   leaveOrKickGroupMember,
   regenerateGroupCode,
-  shareDocumentToGroup,
+  shareFolderToGroup,
   unshareDocumentFromGroup,
+  unshareFolderFromGroup,
   updateGroupDocumentSettings,
+  updateGroupFolderSettings,
 } from "@/lib/api";
 import { getGroupErrorMessage, groupsCopy } from "@/lib/groups-copy";
-import type { LibraryDocument, StudyGroupDetail, StudyGroupDocument } from "@/lib/types";
+import type {
+  Folder,
+  FolderColor,
+  StudyGroupDetail,
+  StudyGroupDocument,
+  StudyGroupFolder,
+} from "@/lib/types";
+
+const FOLDER_TONE: Record<FolderColor, string> = {
+  yellow: "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink",
+  mint: "border-hl-mint-line bg-hl-mint text-hl-mint-ink",
+  pink: "border-hl-pink-line bg-hl-pink text-hl-pink-ink",
+  sky: "border-hl-sky-line bg-hl-sky text-hl-sky-ink",
+};
 
 type ConfirmModal = "delete" | "leave" | null;
 
@@ -71,17 +91,23 @@ export default function StudyGroupDetailPage() {
   const [confirmModal, setConfirmModal] = useState<ConfirmModal>(null);
   const [processingGroupAction, setProcessingGroupAction] = useState(false);
 
-  // Share from library modal state
+  // Share Workspace from library modal state
   const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [libraryDocs, setLibraryDocs] = useState<LibraryDocument[]>([]);
+  const [libraryFolders, setLibraryFolders] = useState<Folder[]>([]);
+  const [folderDocCounts, setFolderDocCounts] = useState<Record<string, number>>({});
   const [loadingLibrary, setLoadingLibrary] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [migration007Missing, setMigration007Missing] = useState(false);
   const [librarySearch, setLibrarySearch] = useState("");
   const [shareOwnerNotes, setShareOwnerNotes] = useState(false);
-  const [sharingDocId, setSharingDocId] = useState<string | null>(null);
-  const [togglingNotesDocId, setTogglingNotesDocId] = useState<string | null>(null);
+  const [sharingFolderId, setSharingFolderId] = useState<string | null>(null);
+  const [togglingNotesFolderId, setTogglingNotesFolderId] = useState<string | null>(null);
+  const [confirmUnshareFolderId, setConfirmUnshareFolderId] = useState<string | null>(null);
+  const [unsharingFolderId, setUnsharingFolderId] = useState<string | null>(null);
 
-  // Inline 2-step confirm states for unshare & kick
+  // Legacy shared individual documents collapsible & inline confirm states
+  const [legacyDocsOpen, setLegacyDocsOpen] = useState(false);
+  const [togglingNotesDocId, setTogglingNotesDocId] = useState<string | null>(null);
   const [confirmUnshareId, setConfirmUnshareId] = useState<string | null>(null);
   const [unsharingDocId, setUnsharingDocId] = useState<string | null>(null);
   const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
@@ -123,17 +149,18 @@ export default function StudyGroupDetailPage() {
   }, []);
 
   const isOwner = group?.role === "owner";
+  const sharedFolders = useMemo(() => group?.folders ?? [], [group?.folders]);
 
-  const sharedDocIds = useMemo(
-    () => new Set(group?.documents.map((d) => d.document_id) ?? []),
-    [group?.documents],
+  const sharedFolderIds = useMemo(
+    () => new Set(sharedFolders.map((f) => f.folder_id)),
+    [sharedFolders],
   );
 
-  const filteredLibraryDocs = useMemo(() => {
+  const filteredLibraryFolders = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
-    if (!q) return libraryDocs;
-    return libraryDocs.filter((doc) => doc.title.toLowerCase().includes(q));
-  }, [libraryDocs, librarySearch]);
+    if (!q) return libraryFolders;
+    return libraryFolders.filter((folder) => folder.name.toLowerCase().includes(q));
+  }, [libraryFolders, librarySearch]);
 
   const formatDate = (iso: string) => {
     try {
@@ -201,10 +228,18 @@ export default function StudyGroupDetailPage() {
     setLibrarySearch("");
     setShareOwnerNotes(false);
     setLibraryError(null);
+    setMigration007Missing(false);
     setLoadingLibrary(true);
-    fetchLibrary()
-      .then((docs) => {
-        setLibraryDocs(docs);
+    Promise.all([fetchFolders(), fetchLibrary().catch(() => [])])
+      .then(([folders, docs]) => {
+        setLibraryFolders(folders);
+        const counts: Record<string, number> = {};
+        for (const doc of docs) {
+          if (doc.folder_id) {
+            counts[doc.folder_id] = (counts[doc.folder_id] ?? 0) + 1;
+          }
+        }
+        setFolderDocCounts(counts);
       })
       .catch((err) => {
         setLibraryError(getGroupErrorMessage(getApiErrorCode(err), locale, "loadLibraryFailed"));
@@ -214,23 +249,94 @@ export default function StudyGroupDetailPage() {
       });
   };
 
-  const handleShareDoc = async (doc: LibraryDocument) => {
-    if (!group || sharingDocId) return;
-    setSharingDocId(doc.id);
+  const handleShareFolder = async (folder: Folder) => {
+    if (!group || sharingFolderId) return;
+    setSharingFolderId(folder.id);
     setLibraryError(null);
+    setMigration007Missing(false);
     try {
-      await shareDocumentToGroup(group.id, doc.id, shareOwnerNotes);
+      await shareFolderToGroup(group.id, folder.id, shareOwnerNotes);
       const updated = await fetchGroupDetail(group.id);
       setGroup(updated);
       addNotification({
         type: "document",
-        title: copy.toastDocSharedTitle,
-        message: copy.toastDocSharedBody(doc.title, group.name),
+        title: copy.toastWorkspaceSharedTitle,
+        message: copy.toastWorkspaceSharedBody(folder.name, group.name),
       });
     } catch (err) {
-      setLibraryError(getGroupErrorMessage(getApiErrorCode(err), locale, "shareFailed"));
+      if (isSharedWorkspacesNotMigratedError(err)) {
+        setMigration007Missing(true);
+      } else {
+        setLibraryError(getGroupErrorMessage(getApiErrorCode(err), locale, "shareFailed"));
+      }
     } finally {
-      setSharingDocId(null);
+      setSharingFolderId(null);
+    }
+  };
+
+  const handleToggleShareFolderNotes = async (ws: StudyGroupFolder) => {
+    if (!group || togglingNotesFolderId) return;
+    const nextValue = !ws.share_owner_notes;
+    setTogglingNotesFolderId(ws.folder_id);
+    setActionError(null);
+    try {
+      const updated = await updateGroupFolderSettings(group.id, ws.folder_id, {
+        share_owner_notes: nextValue,
+      });
+      setGroup((prev) =>
+        prev
+          ? {
+              ...prev,
+              folders: (prev.folders ?? []).map((item) =>
+                item.folder_id === ws.folder_id
+                  ? { ...item, share_owner_notes: updated.share_owner_notes }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+      addNotification({
+        type: "document",
+        title: updated.share_owner_notes
+          ? copy.toastOwnerNotesOnTitle
+          : copy.toastOwnerNotesOffTitle,
+        message: updated.share_owner_notes
+          ? copy.toastWorkspaceNotesOnBody(ws.name)
+          : copy.toastWorkspaceNotesOffBody(ws.name),
+      });
+    } catch (err) {
+      setActionError(
+        getGroupErrorMessage(getApiErrorCode(err), locale, "updateShareSettingsFailed"),
+      );
+    } finally {
+      setTogglingNotesFolderId(null);
+    }
+  };
+
+  const handleUnshareFolder = async (folderId: string, name: string) => {
+    if (!group || unsharingFolderId) return;
+    setUnsharingFolderId(folderId);
+    setActionError(null);
+    try {
+      await unshareFolderFromGroup(group.id, folderId);
+      setGroup((prev) =>
+        prev
+          ? {
+              ...prev,
+              folders: (prev.folders ?? []).filter((f) => f.folder_id !== folderId),
+            }
+          : prev,
+      );
+      setConfirmUnshareFolderId(null);
+      addNotification({
+        type: "document",
+        title: copy.toastWorkspaceUnsharedTitle,
+        message: copy.toastWorkspaceUnsharedBody(name),
+      });
+    } catch (err) {
+      setActionError(getGroupErrorMessage(getApiErrorCode(err), locale, "unshareFailed"));
+    } finally {
+      setUnsharingFolderId(null);
     }
   };
 
@@ -576,197 +682,373 @@ export default function StudyGroupDetailPage() {
 
             {/* Two-Column Content Grid */}
             <div className="grid gap-6 lg:grid-cols-12">
-              {/* Section 1: Shared Documents & Study Packs */}
-              <section className="paper-card p-5 lg:col-span-8">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-hl-sky-line bg-hl-sky text-hl-sky-ink"
-                    >
-                      <FileText className="h-4 w-4" />
-                    </span>
-                    <h2 className="font-display text-2xl tracking-wide text-ink">
-                      {copy.sharedDocsTitle}
-                    </h2>
-                    <span className="rounded-full bg-paper-alt px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-subtle">
-                      {group.documents.length}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleOpenShareModal}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink shadow-[1px_2px_6px_rgba(43,43,43,0.12)] transition hover:bg-primary-hover"
-                  >
-                    <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                    <span>{copy.shareFromLibraryButton}</span>
-                  </button>
-                </div>
-
-                {group.documents.length === 0 ? (
-                  <div className="mt-5 rounded-2xl border border-dashed border-line-strong/80 bg-paper-alt/70 px-5 py-8 text-center">
-                    <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-hl-sky-line bg-hl-sky text-hl-sky-ink">
-                      <FileText aria-hidden="true" className="h-5 w-5" />
+              {/* Section 1: Shared Workspaces (Primary) + Legacy Individual PDFs (Collapsible, only if > 0) */}
+              <div className="space-y-5 lg:col-span-8">
+                <section className="paper-card p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                      >
+                        <FolderIcon className="h-4 w-4" />
+                      </span>
+                      <h2 className="font-display text-2xl tracking-wide text-ink">
+                        {copy.sharedWorkspacesTitle}
+                      </h2>
+                      <span className="rounded-full bg-paper-alt px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-subtle">
+                        {sharedFolders.length}
+                      </span>
                     </div>
-                    <h3 className="mt-3 font-display text-xl tracking-wide text-ink">
-                      {copy.emptyDocsTitle}
-                    </h3>
-                    <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-muted">
-                      {copy.emptyDocsDescription}
-                    </p>
+
                     <button
                       type="button"
                       onClick={handleOpenShareModal}
-                      className="mt-4 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-hl-mint-line bg-hl-mint px-3.5 py-1.5 text-xs font-semibold text-hl-mint-ink transition hover:opacity-90"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-primary-ink shadow-[1px_2px_6px_rgba(43,43,43,0.12)] transition hover:bg-primary-hover"
                     >
                       <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>{copy.shareFromLibraryButton}</span>
+                      <span>{copy.shareWorkspaceButton}</span>
                     </button>
                   </div>
-                ) : (
-                  <ul className="mt-4 divide-y divide-dashed divide-line">
-                    {group.documents.map((doc) => {
-                      const isDocOwner = Boolean(
-                        accountId && (doc.owner_id ?? doc.shared_by) === accountId,
-                      );
-                      const canUnshare = isOwner || doc.shared_by === accountId;
-                      const isConfirming = confirmUnshareId === doc.document_id;
-                      const isUnsharing = unsharingDocId === doc.document_id;
-                      const isTogglingNotes = togglingNotesDocId === doc.document_id;
-                      const workspaceHref = `/workspace/${doc.document_id}?groupId=${group.id}`;
 
-                      return (
-                        <li
-                          key={doc.document_id}
-                          className="flex flex-col gap-3 py-3.5 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <Link
-                              href={workspaceHref}
-                              className="group inline-flex max-w-full items-center gap-2 text-sm font-semibold text-ink transition hover:text-accent"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-paper-alt text-accent group-hover:border-hl-sky-line group-hover:bg-hl-sky group-hover:text-hl-sky-ink"
+                  {sharedFolders.length === 0 ? (
+                    <div className="mt-5 rounded-2xl border border-dashed border-line-strong/80 bg-paper-alt/70 px-5 py-8 text-center">
+                      <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink">
+                        <FolderIcon aria-hidden="true" className="h-5 w-5" />
+                      </div>
+                      <h3 className="mt-3 font-display text-xl tracking-wide text-ink">
+                        {copy.emptyWorkspacesTitle}
+                      </h3>
+                      <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-muted">
+                        {copy.emptyWorkspacesDescription}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleOpenShareModal}
+                        className="mt-4 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-hl-mint-line bg-hl-mint px-3.5 py-1.5 text-xs font-semibold text-hl-mint-ink transition hover:opacity-90"
+                      >
+                        <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                        <span>{copy.shareWorkspaceButton}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <ul className="mt-4 divide-y divide-dashed divide-line">
+                      {sharedFolders.map((ws) => {
+                        const isWsOwner = Boolean(
+                          accountId && (ws.owner_id ?? ws.shared_by) === accountId,
+                        );
+                        const canUnshare = isOwner || ws.shared_by === accountId;
+                        const isConfirming = confirmUnshareFolderId === ws.folder_id;
+                        const isUnsharing = unsharingFolderId === ws.folder_id;
+                        const isTogglingNotes = togglingNotesFolderId === ws.folder_id;
+                        const workspaceHref = `/workspace/folder/${ws.folder_id}?groupId=${group.id}`;
+                        const tone = FOLDER_TONE[ws.color] ?? FOLDER_TONE.yellow;
+
+                        return (
+                          <li
+                            key={ws.folder_id}
+                            className="flex flex-col gap-3 py-3.5 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <Link
+                                href={workspaceHref}
+                                className="group inline-flex max-w-full items-center gap-2.5 text-sm font-semibold text-ink transition hover:text-accent"
                               >
-                                <FileText className="h-4 w-4" />
-                              </span>
-                              <span className="truncate">{doc.title}</span>
-                              <NavigationHint label={copy.openWorkspaceButton} />
-                            </Link>
-
-                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-10 text-xs text-subtle">
-                              <span className="font-mono tabular-nums">
-                                {copy.pagesCount(doc.page_count)}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="truncate">
-                                {copy.sharedByLabel(doc.shared_by_name)}
-                              </span>
-                              {doc.study_pack_count > 0 && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-mint-ink">
-                                  <Layers aria-hidden="true" className="h-3 w-3" />
-                                  <span>{copy.studyPacksCount(doc.study_pack_count)}</span>
+                                <span
+                                  aria-hidden="true"
+                                  className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${tone}`}
+                                >
+                                  <FolderIcon className="h-4 w-4" />
                                 </span>
-                              )}
-                              {doc.share_owner_notes && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow/80 px-2 py-0.5 text-[11px] font-semibold text-hl-yellow-ink">
-                                  <StickyNote aria-hidden="true" className="h-3 w-3" />
-                                  <span>{copy.ownerNotesSharedBadge}</span>
+                                <span className="truncate font-display text-xl tracking-wide">
+                                  {ws.name}
                                 </span>
-                              )}
-                            </div>
-                          </div>
+                                <NavigationHint label={copy.openWorkspaceButton} />
+                              </Link>
 
-                          <div className="flex shrink-0 flex-wrap items-center gap-2 pl-10 sm:pl-0">
-                            {isDocOwner && (
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={Boolean(doc.share_owner_notes)}
-                                disabled={Boolean(togglingNotesDocId)}
-                                onClick={() => void handleToggleShareOwnerNotes(doc)}
-                                title={copy.shareOwnerNotesLabel}
-                                className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
-                                  doc.share_owner_notes
-                                    ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink hover:opacity-90"
-                                    : "border-line bg-surface text-muted hover:border-hl-yellow-line hover:bg-hl-yellow/45 hover:text-hl-yellow-ink"
-                                }`}
-                              >
-                                {isTogglingNotes ? (
-                                  <LoaderCircle
-                                    aria-hidden="true"
-                                    className="h-3.5 w-3.5 animate-spin"
-                                  />
-                                ) : (
-                                  <StickyNote aria-hidden="true" className="h-3.5 w-3.5" />
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-11 text-xs text-subtle">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-hl-sky-line bg-hl-sky/70 px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-sky-ink">
+                                  <FileText aria-hidden="true" className="h-3 w-3" />
+                                  <span>{copy.pdfsCount(ws.document_count)}</span>
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">
+                                  {copy.sharedByLabel(ws.shared_by_name)}
+                                </span>
+                                {ws.share_owner_notes && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow/80 px-2 py-0.5 text-[11px] font-semibold text-hl-yellow-ink">
+                                    <StickyNote aria-hidden="true" className="h-3 w-3" />
+                                    <span>{copy.ownerNotesSharedBadge}</span>
+                                  </span>
                                 )}
-                                <span>
-                                  {isTogglingNotes
-                                    ? copy.updatingOwnerNotes
-                                    : doc.share_owner_notes
-                                      ? copy.toggleOwnerNotesHide
-                                      : copy.toggleOwnerNotesShare}
-                                </span>
-                              </button>
-                            )}
+                              </div>
+                            </div>
 
-                            <Link
-                              href={workspaceHref}
-                              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-hl-sky-line bg-hl-sky px-2.5 py-1 text-xs font-semibold text-hl-sky-ink transition hover:opacity-90"
-                            >
-                              <span>{copy.openWorkspaceButton}</span>
-                              <ExternalLink aria-hidden="true" className="h-3 w-3" />
-                            </Link>
-
-                            {canUnshare &&
-                              (isConfirming ? (
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={isUnsharing}
-                                    onClick={() => handleUnshareDoc(doc.document_id, doc.title)}
-                                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-danger-line bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger transition hover:opacity-90 disabled:opacity-60"
-                                  >
-                                    {isUnsharing && (
-                                      <LoaderCircle
-                                        aria-hidden="true"
-                                        className="h-3 w-3 animate-spin"
-                                      />
-                                    )}
-                                    <span>
-                                      {isUnsharing ? copy.unsharing : copy.confirmUnshare}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isUnsharing}
-                                    onClick={() => setConfirmUnshareId(null)}
-                                    aria-label={copy.cancel}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-muted hover:text-ink"
-                                  >
-                                    <X className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              ) : (
+                            <div className="flex shrink-0 flex-wrap items-center gap-2 pl-11 sm:pl-0">
+                              {isWsOwner && (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmUnshareId(doc.document_id)}
-                                  title={copy.unshareButton}
-                                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:border-danger-line hover:bg-danger-soft hover:text-danger"
+                                  role="switch"
+                                  aria-checked={Boolean(ws.share_owner_notes)}
+                                  disabled={Boolean(togglingNotesFolderId)}
+                                  onClick={() => void handleToggleShareFolderNotes(ws)}
+                                  title={copy.shareWorkspaceNotesLabel}
+                                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                                    ws.share_owner_notes
+                                      ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink hover:opacity-90"
+                                      : "border-line bg-surface text-muted hover:border-hl-yellow-line hover:bg-hl-yellow/45 hover:text-hl-yellow-ink"
+                                  }`}
                                 >
-                                  <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                                  <span>{copy.unshareButton}</span>
+                                  {isTogglingNotes ? (
+                                    <LoaderCircle
+                                      aria-hidden="true"
+                                      className="h-3.5 w-3.5 animate-spin"
+                                    />
+                                  ) : (
+                                    <StickyNote aria-hidden="true" className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>
+                                    {isTogglingNotes
+                                      ? copy.updatingOwnerNotes
+                                      : ws.share_owner_notes
+                                        ? copy.toggleOwnerNotesHide
+                                        : copy.toggleOwnerNotesShare}
+                                  </span>
                                 </button>
-                              ))}
+                              )}
+
+                              <Link
+                                href={workspaceHref}
+                                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-hl-sky-line bg-hl-sky px-2.5 py-1 text-xs font-semibold text-hl-sky-ink transition hover:opacity-90"
+                              >
+                                <span>{copy.openWorkspaceButton}</span>
+                                <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                              </Link>
+
+                              {canUnshare &&
+                                (isConfirming ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={isUnsharing}
+                                      onClick={() => handleUnshareFolder(ws.folder_id, ws.name)}
+                                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-danger-line bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger transition hover:opacity-90 disabled:opacity-60"
+                                    >
+                                      {isUnsharing && (
+                                        <LoaderCircle
+                                          aria-hidden="true"
+                                          className="h-3 w-3 animate-spin"
+                                        />
+                                      )}
+                                      <span>
+                                        {isUnsharing ? copy.unsharing : copy.confirmUnshare}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isUnsharing}
+                                      onClick={() => setConfirmUnshareFolderId(null)}
+                                      aria-label={copy.cancel}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-muted hover:text-ink"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmUnshareFolderId(ws.folder_id)}
+                                    title={copy.unshareButton}
+                                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:border-danger-line hover:bg-danger-soft hover:text-danger"
+                                  >
+                                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                                    <span>{copy.unshareButton}</span>
+                                  </button>
+                                ))}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+
+                {/* Legacy Shared Individual PDFs — Collapsible, hidden completely when 0 */}
+                {group.documents.length > 0 && (
+                  <section className="paper-card overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setLegacyDocsOpen((open) => !open)}
+                      aria-expanded={legacyDocsOpen}
+                      className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-paper-alt/60"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {legacyDocsOpen ? (
+                          <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
+                        ) : (
+                          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-display text-xl tracking-wide text-ink">
+                              {copy.legacySharedDocsTitle}
+                            </h2>
+                            <span className="rounded-full bg-paper-alt px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-subtle">
+                              {group.documents.length}
+                            </span>
                           </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                          <p className="mt-0.5 text-xs text-muted">{copy.legacySharedDocsHint}</p>
+                        </div>
+                      </div>
+                    </button>
+
+                    {legacyDocsOpen && (
+                      <div className="border-t border-line px-5 py-4">
+                        <ul className="divide-y divide-dashed divide-line">
+                          {group.documents.map((doc) => {
+                            const isDocOwner = Boolean(
+                              accountId && (doc.owner_id ?? doc.shared_by) === accountId,
+                            );
+                            const canUnshare = isOwner || doc.shared_by === accountId;
+                            const isConfirming = confirmUnshareId === doc.document_id;
+                            const isUnsharing = unsharingDocId === doc.document_id;
+                            const isTogglingNotes = togglingNotesDocId === doc.document_id;
+                            const workspaceHref = `/workspace/${doc.document_id}?groupId=${group.id}`;
+
+                            return (
+                              <li
+                                key={doc.document_id}
+                                className="flex flex-col gap-3 py-3.5 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <Link
+                                    href={workspaceHref}
+                                    className="group inline-flex max-w-full items-center gap-2 text-sm font-semibold text-ink transition hover:text-accent"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-paper-alt text-accent group-hover:border-hl-sky-line group-hover:bg-hl-sky group-hover:text-hl-sky-ink"
+                                    >
+                                      <FileText className="h-4 w-4" />
+                                    </span>
+                                    <span className="truncate">{doc.title}</span>
+                                    <NavigationHint label={copy.openWorkspaceButton} />
+                                  </Link>
+
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-10 text-xs text-subtle">
+                                    <span className="font-mono tabular-nums">
+                                      {copy.pagesCount(doc.page_count)}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="truncate">
+                                      {copy.sharedByLabel(doc.shared_by_name)}
+                                    </span>
+                                    {doc.study_pack_count > 0 && (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-hl-mint-line bg-hl-mint px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-mint-ink">
+                                        <Layers aria-hidden="true" className="h-3 w-3" />
+                                        <span>{copy.studyPacksCount(doc.study_pack_count)}</span>
+                                      </span>
+                                    )}
+                                    {doc.share_owner_notes && (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow/80 px-2 py-0.5 text-[11px] font-semibold text-hl-yellow-ink">
+                                        <StickyNote aria-hidden="true" className="h-3 w-3" />
+                                        <span>{copy.ownerNotesSharedBadge}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 flex-wrap items-center gap-2 pl-10 sm:pl-0">
+                                  {isDocOwner && (
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={Boolean(doc.share_owner_notes)}
+                                      disabled={Boolean(togglingNotesDocId)}
+                                      onClick={() => void handleToggleShareOwnerNotes(doc)}
+                                      title={copy.shareOwnerNotesLabel}
+                                      className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-60 ${
+                                        doc.share_owner_notes
+                                          ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink hover:opacity-90"
+                                          : "border-line bg-surface text-muted hover:border-hl-yellow-line hover:bg-hl-yellow/45 hover:text-hl-yellow-ink"
+                                      }`}
+                                    >
+                                      {isTogglingNotes ? (
+                                        <LoaderCircle
+                                          aria-hidden="true"
+                                          className="h-3.5 w-3.5 animate-spin"
+                                        />
+                                      ) : (
+                                        <StickyNote aria-hidden="true" className="h-3.5 w-3.5" />
+                                      )}
+                                      <span>
+                                        {isTogglingNotes
+                                          ? copy.updatingOwnerNotes
+                                          : doc.share_owner_notes
+                                            ? copy.toggleOwnerNotesHide
+                                            : copy.toggleOwnerNotesShare}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  <Link
+                                    href={workspaceHref}
+                                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-hl-sky-line bg-hl-sky px-2.5 py-1 text-xs font-semibold text-hl-sky-ink transition hover:opacity-90"
+                                  >
+                                    <span>{copy.openWorkspaceButton}</span>
+                                    <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                                  </Link>
+
+                                  {canUnshare &&
+                                    (isConfirming ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={isUnsharing}
+                                          onClick={() => handleUnshareDoc(doc.document_id, doc.title)}
+                                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-danger-line bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger transition hover:opacity-90 disabled:opacity-60"
+                                        >
+                                          {isUnsharing && (
+                                            <LoaderCircle
+                                              aria-hidden="true"
+                                              className="h-3 w-3 animate-spin"
+                                            />
+                                          )}
+                                          <span>
+                                            {isUnsharing ? copy.unsharing : copy.confirmUnshare}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isUnsharing}
+                                          onClick={() => setConfirmUnshareId(null)}
+                                          aria-label={copy.cancel}
+                                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-muted hover:text-ink"
+                                        >
+                                          <X className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmUnshareId(doc.document_id)}
+                                        title={copy.unshareButton}
+                                        className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-muted transition hover:border-danger-line hover:bg-danger-soft hover:text-danger"
+                                      >
+                                        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                                        <span>{copy.unshareButton}</span>
+                                      </button>
+                                    ))}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </section>
                 )}
-              </section>
+              </div>
 
               {/* Section 2: Members */}
               <section className="paper-card p-5 lg:col-span-4">
@@ -907,12 +1189,12 @@ export default function StudyGroupDetailPage() {
           </>
         )}
 
-        {/* Share PDF from Library Modal */}
+        {/* Share Workspace from Library Modal */}
         {shareModalOpen && group && (
           <Modal
             titleId="share-library-modal-title"
             onClose={() => {
-              if (!sharingDocId) setShareModalOpen(false);
+              if (!sharingFolderId) setShareModalOpen(false);
             }}
             className="items-center justify-center p-4"
           >
@@ -925,15 +1207,15 @@ export default function StudyGroupDetailPage() {
                     id="share-library-modal-title"
                     className="font-display text-2xl tracking-wide text-ink"
                   >
-                    {copy.shareModalTitle}
+                    {copy.shareWorkspaceModalTitle}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted">
-                    {copy.shareModalSubtitle}
+                    {copy.shareWorkspaceModalSubtitle}
                   </p>
                 </div>
                 <button
                   type="button"
-                  disabled={Boolean(sharingDocId)}
+                  disabled={Boolean(sharingFolderId)}
                   onClick={() => setShareModalOpen(false)}
                   aria-label={copy.close}
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
@@ -952,15 +1234,15 @@ export default function StudyGroupDetailPage() {
                 />
                 <span className="min-w-0 text-xs">
                   <span className="block font-semibold text-ink">
-                    {copy.shareOwnerNotesLabel}
+                    {copy.shareWorkspaceNotesLabel}
                   </span>
                   <span className="mt-0.5 block leading-relaxed text-muted">
-                    {copy.shareOwnerNotesHint}
+                    {copy.shareWorkspaceNotesHint}
                   </span>
                 </span>
               </label>
 
-              {libraryDocs.length > 3 && (
+              {libraryFolders.length > 3 && (
                 <div className="relative mt-4">
                   <Search
                     aria-hidden="true"
@@ -970,9 +1252,19 @@ export default function StudyGroupDetailPage() {
                     type="search"
                     value={librarySearch}
                     onChange={(e) => setLibrarySearch(e.target.value)}
-                    placeholder={copy.searchLibraryPlaceholder}
+                    placeholder={copy.searchWorkspacePlaceholder}
                     className="w-full rounded-xl border border-line bg-paper-alt py-2 pl-9 pr-3 text-sm text-ink transition focus:border-accent focus:bg-surface focus:outline-none"
                   />
+                </div>
+              )}
+
+              {migration007Missing && (
+                <div
+                  role="status"
+                  className="mt-3 rounded-xl border border-warning-line bg-warning-soft px-3.5 py-2.5 text-xs text-warning"
+                >
+                  <p className="font-semibold">{copy.sharedWorkspacesMigrationTitle}</p>
+                  <p className="mt-0.5">{copy.sharedWorkspacesMigrationBody}</p>
                 </div>
               )}
 
@@ -999,10 +1291,14 @@ export default function StudyGroupDetailPage() {
                       />
                     ))}
                   </div>
-                ) : libraryDocs.length === 0 ? (
+                ) : libraryFolders.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-line-strong/80 bg-paper-alt px-5 py-8 text-center">
-                    <p className="font-display text-lg text-ink">{copy.emptyLibraryTitle}</p>
-                    <p className="mt-1 text-xs text-muted">{copy.emptyLibraryDescription}</p>
+                    <p className="font-display text-lg text-ink">
+                      {copy.emptyWorkspacesLibraryTitle}
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      {copy.emptyWorkspacesLibraryDescription}
+                    </p>
                     <Link
                       href="/dashboard"
                       className="mt-4 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
@@ -1010,43 +1306,36 @@ export default function StudyGroupDetailPage() {
                       <span>{copy.goToLibrary}</span>
                     </Link>
                   </div>
-                ) : filteredLibraryDocs.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted">{copy.noMatchingDocs}</p>
+                ) : filteredLibraryFolders.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted">
+                    {copy.noMatchingWorkspaces}
+                  </p>
                 ) : (
                   <ul className="space-y-2">
-                    {filteredLibraryDocs.map((doc) => {
-                      const alreadyShared = sharedDocIds.has(doc.id);
-                      const isSharingThis = sharingDocId === doc.id;
-                      const packCount = doc.study_packs?.[0]?.count ?? 0;
+                    {filteredLibraryFolders.map((folder) => {
+                      const alreadyShared = sharedFolderIds.has(folder.id);
+                      const isSharingThis = sharingFolderId === folder.id;
+                      const docCount = folderDocCounts[folder.id] ?? 0;
+                      const tone = FOLDER_TONE[folder.color] ?? FOLDER_TONE.yellow;
 
                       return (
                         <li
-                          key={doc.id}
+                          key={folder.id}
                           className="flex items-center justify-between gap-3 rounded-xl border border-line bg-paper-alt/70 px-3.5 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
                             <span
                               aria-hidden="true"
-                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-accent"
+                              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${tone}`}
                             >
-                              <FileText className="h-4 w-4" />
+                              <FolderIcon className="h-4 w-4" />
                             </span>
                             <div className="min-w-0">
                               <p className="truncate text-sm font-semibold text-ink">
-                                {doc.title}
+                                {folder.name}
                               </p>
-                              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-subtle">
-                                <span className="font-mono tabular-nums">
-                                  {copy.pagesCount(doc.page_count)}
-                                </span>
-                                {packCount > 0 && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono tabular-nums">
-                                      {copy.studyPacksCount(packCount)}
-                                    </span>
-                                  </>
-                                )}
+                              <p className="mt-0.5 font-mono text-xs tabular-nums text-subtle">
+                                {copy.pdfsCount(docCount)}
                               </p>
                             </div>
                           </div>
@@ -1059,8 +1348,8 @@ export default function StudyGroupDetailPage() {
                           ) : (
                             <button
                               type="button"
-                              disabled={Boolean(sharingDocId)}
-                              onClick={() => handleShareDoc(doc)}
+                              disabled={Boolean(sharingFolderId)}
+                              onClick={() => handleShareFolder(folder)}
                               className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-60"
                             >
                               {isSharingThis ? (
@@ -1086,7 +1375,7 @@ export default function StudyGroupDetailPage() {
               <div className="mt-4 flex justify-end border-t border-dashed border-line pt-3">
                 <button
                   type="button"
-                  disabled={Boolean(sharingDocId)}
+                  disabled={Boolean(sharingFolderId)}
                   onClick={() => setShareModalOpen(false)}
                   className="inline-flex min-h-9 items-center rounded-xl border border-line bg-surface px-4 py-1.5 text-xs font-semibold text-muted transition hover:bg-inset hover:text-ink"
                 >

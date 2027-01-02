@@ -27,6 +27,7 @@ from app.core.rate_limit import (
 )
 from app.parser.lru_cache import PdfLruCache
 from app.parser.pdf_parser import PdfValidationError, parse_pdf_bytes
+from app.services.insights import start_ai_call_trace
 from app.services.study_ai import generate_chat_reply, generate_study_pack_content
 from app.storage.cloud import ApiProblem, FOLDERS_NOT_MIGRATED_CODE, cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack, WalkingSkeletonRepository
@@ -378,6 +379,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         language = study_language(accept_language)
+        trace = start_ai_call_trace()
         answer, citations, ai_fallback, fallback_reason = generate_chat_reply(
             doc,
             question=body.question,
@@ -396,6 +398,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "citations": citations,
             "ai_fallback": ai_fallback,
             "fallback_reason": fallback_reason,
+            "model_used": None if ai_fallback else trace.get("model_used"),
+            "usage": trace.get("usage"),
         }
 
     @app.post("/api/study-packs/generate")
@@ -453,6 +457,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             repo=repo,
         )
         api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
+        trace = start_ai_call_trace()
         summary_md, flashcards, quizzes, ai_fallback = generate_study_pack_content(
             doc,
             start_page=body.start_page,
@@ -468,6 +473,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             question_count=body.question_count,
             question_types=body.question_types,
         )
+        model_used = None if ai_fallback else trace.get("model_used")
+        usage = trace.get("usage")
 
         # Update existing pack in-place when generating flashcards or questions independently (0 DB bloat)
         if existing_pack and hasattr(repo, "update_pack"):
@@ -485,6 +492,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "share_url": f"/pack/{updated.id}" if updated.is_public else None,
                     "cached": False,
                     "ai_fallback": ai_fallback,
+                    "model_used": model_used,
+                    "usage": usage,
                 }
 
         pack = repo.create_pack(
@@ -503,6 +512,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "share_url": None,
             "cached": False,
             "ai_fallback": ai_fallback,
+            "model_used": model_used,
+            "usage": usage,
         }
 
     @app.get("/api/study-packs/{pack_id}")

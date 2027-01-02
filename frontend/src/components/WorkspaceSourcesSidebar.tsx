@@ -61,6 +61,7 @@ export interface WorkspaceSourcesSidebarProps {
   selectedDocIds: string[];
   uploading: boolean;
   uploadError: string | null;
+  readOnly?: boolean;
   onUploadFiles: (files: File[]) => void;
   onSelectActiveDoc: (docId: string) => void;
   onToggleDocForAi: (docId: string) => void;
@@ -78,6 +79,7 @@ export function WorkspaceSourcesSidebar({
   selectedDocIds,
   uploading,
   uploadError,
+  readOnly = false,
   onUploadFiles,
   onSelectActiveDoc,
   onToggleDocForAi,
@@ -147,7 +149,7 @@ export function WorkspaceSourcesSidebar({
   }, [dialog, dialogBusy]);
 
   const handleDragEnter = (event: ReactDragEvent<HTMLElement>) => {
-    if (uploading) return;
+    if (readOnly || uploading) return;
     event.preventDefault();
     event.stopPropagation();
     dragCounterRef.current += 1;
@@ -155,7 +157,7 @@ export function WorkspaceSourcesSidebar({
   };
 
   const handleDragOver = (event: ReactDragEvent<HTMLElement>) => {
-    if (uploading) return;
+    if (readOnly || uploading) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
@@ -163,6 +165,7 @@ export function WorkspaceSourcesSidebar({
   };
 
   const handleDragLeave = (event: ReactDragEvent<HTMLElement>) => {
+    if (readOnly) return;
     event.preventDefault();
     event.stopPropagation();
     dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
@@ -174,6 +177,7 @@ export function WorkspaceSourcesSidebar({
   };
 
   const handleDrop = (event: ReactDragEvent<HTMLElement>) => {
+    if (readOnly) return;
     event.preventDefault();
     event.stopPropagation();
     dragCounterRef.current = 0;
@@ -288,19 +292,21 @@ export function WorkspaceSourcesSidebar({
       }`}
     >
       {/* Hidden Multi-PDF File Picker */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept="application/pdf,.pdf"
-        className="hidden"
-        disabled={uploading}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          if (files.length > 0) onUploadFiles(files);
-        }}
-      />
+      {!readOnly && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="application/pdf,.pdf"
+          className="hidden"
+          disabled={uploading}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (files.length > 0) onUploadFiles(files);
+          }}
+        />
+      )}
 
       {/* Sidebar Header */}
       <div className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
@@ -314,19 +320,21 @@ export function WorkspaceSourcesSidebar({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-8 items-center gap-1 rounded-xl bg-primary px-2.5 text-xs font-semibold text-primary-ink shadow-2xs transition hover:bg-primary-hover disabled:opacity-60"
-          >
-            {uploading ? (
-              <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 motion-safe:animate-spin" />
-            ) : (
-              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-            )}
-            <span>{uploading ? t.workspaceAddingPdf : t.workspaceAddPdf}</span>
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex h-8 items-center gap-1 rounded-xl bg-primary px-2.5 text-xs font-semibold text-primary-ink shadow-2xs transition hover:bg-primary-hover disabled:opacity-60"
+            >
+              {uploading ? (
+                <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 motion-safe:animate-spin" />
+              ) : (
+                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+              )}
+              <span>{uploading ? t.workspaceAddingPdf : t.workspaceAddPdf}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -388,7 +396,9 @@ export function WorkspaceSourcesSidebar({
         {documents.length === 0 ? (
           <div className="rounded-xl border border-dashed border-line-strong/80 bg-paper-alt/65 p-4 text-center">
             <FileText aria-hidden="true" className="mx-auto h-5 w-5 text-subtle" />
-            <p className="mt-2 text-xs font-medium text-muted">{t.workspaceDropSidebarHint}</p>
+            <p className="mt-2 text-xs font-medium text-muted">
+              {readOnly ? t.workspaceSharedEmptyBody : t.workspaceDropSidebarHint}
+            </p>
           </div>
         ) : (
           <ul className="space-y-1.5">
@@ -400,10 +410,14 @@ export function WorkspaceSourcesSidebar({
               return (
                 <li
                   key={doc.id}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenu({ doc, ...clampMenu(e.clientX, e.clientY) });
-                  }}
+                  onContextMenu={
+                    readOnly
+                      ? undefined
+                      : (e) => {
+                          e.preventDefault();
+                          setMenu({ doc, ...clampMenu(e.clientX, e.clientY) });
+                        }
+                  }
                   className={`group flex items-start gap-2 rounded-xl border px-2.5 py-2 transition ${
                     isActive
                       ? "border-hl-sky-line bg-hl-sky/55 shadow-2xs"
@@ -453,16 +467,18 @@ export function WorkspaceSourcesSidebar({
                     </p>
                   </button>
 
-                  {/* More Actions Trigger */}
-                  <button
-                    type="button"
-                    aria-label={`${doc.title}`}
-                    aria-haspopup="menu"
-                    onClick={(e) => openMenu(e, doc)}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-subtle opacity-75 transition hover:bg-paper-alt hover:text-ink group-hover:opacity-100"
-                  >
-                    <MoreVertical className="h-3.5 w-3.5" />
-                  </button>
+                  {/* More Actions Trigger (owner only) */}
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      aria-label={`${doc.title}`}
+                      aria-haspopup="menu"
+                      onClick={(e) => openMenu(e, doc)}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-subtle opacity-75 transition hover:bg-paper-alt hover:text-ink group-hover:opacity-100"
+                    >
+                      <MoreVertical className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </li>
               );
             })}
@@ -493,7 +509,7 @@ export function WorkspaceSourcesSidebar({
       )}
 
       {/* Floating File Context Menu */}
-      {menu && (
+      {!readOnly && menu && (
         <div
           ref={menuRef}
           role="menu"
@@ -553,7 +569,7 @@ export function WorkspaceSourcesSidebar({
       )}
 
       {/* Action Modals (Rename / Share to Group / Delete) */}
-      {dialog && (
+      {!readOnly && dialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/45 p-4 backdrop-blur-[1px]"
           onClick={() => {

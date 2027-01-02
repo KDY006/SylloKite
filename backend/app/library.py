@@ -183,6 +183,14 @@ def list_folders(account: CurrentAccount, repo: Cloud) -> list[dict]:
     return repo.folders(account.id)
 
 
+@router.get("/folders/{folder_id}")
+def get_folder_workspace(folder_id: UUID, account: CurrentAccount, repo: Cloud) -> dict:
+    detail = repo.folder_workspace_detail(str(folder_id), account.id)
+    if not detail:
+        raise HTTPException(404, "Folder not found.")
+    return detail
+
+
 @router.post("/folders", status_code=201)
 def create_folder(body: FolderCreate, account: CurrentAccount, repo: Cloud) -> dict:
     return repo.create_folder(

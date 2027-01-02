@@ -33,7 +33,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { AiQuotaStrip } from "@/components/AiQuotaStrip";
+import { AiQuotaBadge } from "@/components/AiQuotaBadge";
 import { AppShell } from "@/components/AppShell";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -88,6 +88,7 @@ import type {
   DocumentMeta,
   Folder,
   FolderColor,
+  FolderInsights,
   FolderMindmapResponse,
   FolderStudyPackResponse,
   FolderSummaryResponse,
@@ -130,6 +131,10 @@ export interface FolderWorkspaceContext {
   folder: Folder;
   documents: LibraryDocument[];
   selectedDocIds: string[];
+  isOwner?: boolean;
+  sharedGroups?: StudyGroupSummary[];
+  folderInsights?: FolderInsights | null;
+  onFolderInsightsUpdated?: (patch: Partial<FolderInsights>) => void;
   leftSidebarOpen: boolean;
   onToggleLeftSidebar: () => void;
   leftSidebarNode: ReactNode;
@@ -351,6 +356,17 @@ export function WorkspaceCore({
   const multiMindmap = useFolderStudyCache<FolderMindmapResponse>(multiMindmapKey);
   const multiPack = useFolderStudyCache<FolderStudyPackResponse>(multiPackKey);
 
+  const isFolderOwner = folderContext ? folderContext.isOwner !== false : true;
+  const effectiveMultiSummary = multiSummary ?? folderContext?.folderInsights?.summary ?? null;
+  const isMultiSummaryFromOwnerCache =
+    !multiSummary && Boolean(folderContext?.folderInsights?.summary);
+  const effectiveMultiMindmap = multiMindmap ?? folderContext?.folderInsights?.mindmap ?? null;
+  const isMultiMindmapFromOwnerCache =
+    !multiMindmap && Boolean(folderContext?.folderInsights?.mindmap);
+  const effectiveMultiPack = multiPack ?? folderContext?.folderInsights?.study_pack ?? null;
+  const isMultiPackFromOwnerCache =
+    !multiPack && Boolean(folderContext?.folderInsights?.study_pack);
+
   // Lifted Document Notes (Personal + Group) & PDF highlight sync
   const [notesState, setNotesState] = useState<{
     key: string;
@@ -384,13 +400,22 @@ export function WorkspaceCore({
       ? { page: targetPageState.page, seq: targetPageState.seq }
       : null;
 
-  const docSharedGroups =
-    activeDocumentId && sharedGroups.forId === activeDocumentId ? sharedGroups.items : [];
+  const docSharedGroups = useMemo(
+    () =>
+      activeDocumentId && sharedGroups.forId === activeDocumentId ? sharedGroups.items : [],
+    [activeDocumentId, sharedGroups.forId, sharedGroups.items],
+  );
+  const mergedSharedGroups = useMemo(() => {
+    const byId = new Map<string, StudyGroupSummary>();
+    for (const g of folderContext?.sharedGroups ?? []) byId.set(g.id, g);
+    for (const g of docSharedGroups) byId.set(g.id, g);
+    return Array.from(byId.values());
+  }, [docSharedGroups, folderContext?.sharedGroups]);
   const activeGroup =
-    docSharedGroups.find((g) => g.id === activeGroupId) ??
+    mergedSharedGroups.find((g) => g.id === activeGroupId) ??
     (fallbackGroup
       ? { id: fallbackGroup.id, name: fallbackGroup.name, role: fallbackGroup.role }
-      : docSharedGroups[0] ?? null);
+      : mergedSharedGroups[0] ?? null);
   const effectiveGroupId = activeGroup?.id ?? activeGroupId ?? null;
 
   const notesKey =
@@ -812,6 +837,7 @@ export function WorkspaceCore({
       const targetDocId = docIdOverride ?? activeDocumentId;
       const params = new URLSearchParams();
       if (folderContext) {
+        if (groupId) params.set("groupId", groupId);
         if (targetDocId) params.set("doc", targetDocId);
         params.set("mode", targetMode);
         if (subTab) params.set("tab", subTab);
@@ -1187,6 +1213,9 @@ export function WorkspaceCore({
           locale,
         );
         writeFolderStudyCache(multiSummaryKey, res);
+        if (isFolderOwner) {
+          folderContext.onFolderInsightsUpdated?.({ summary: res });
+        }
         addNotification({
           type: "document",
           title: copy.notifSummaryReadyTitle,
@@ -1209,7 +1238,7 @@ export function WorkspaceCore({
         }
       }
     },
-    [addNotification, buildWorkspaceHref, folderContext, locale, multiSummaryKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, isFolderOwner, locale, multiSummaryKey, selectedIds],
   );
 
   const handleGenerateFolderMindmap = useCallback(
@@ -1228,6 +1257,9 @@ export function WorkspaceCore({
           locale,
         );
         writeFolderStudyCache(multiMindmapKey, res);
+        if (isFolderOwner) {
+          folderContext.onFolderInsightsUpdated?.({ mindmap: res });
+        }
         addNotification({
           type: "document",
           title: copy.notifMindmapReadyTitle,
@@ -1250,7 +1282,7 @@ export function WorkspaceCore({
         }
       }
     },
-    [addNotification, buildWorkspaceHref, folderContext, locale, multiMindmapKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, isFolderOwner, locale, multiMindmapKey, selectedIds],
   );
 
   const handleGenerateFolderStudyPack = useCallback(
@@ -1275,7 +1307,10 @@ export function WorkspaceCore({
           },
           locale,
         );
-        const existing = readFolderStudyCache<FolderStudyPackResponse>(multiPackKey);
+        const existing =
+          readFolderStudyCache<FolderStudyPackResponse>(multiPackKey) ??
+          folderContext.folderInsights?.study_pack ??
+          null;
         const merged: FolderStudyPackResponse = {
           ...res,
           flashcards:
@@ -1287,6 +1322,9 @@ export function WorkspaceCore({
           summary: res.summary || existing?.summary || "",
         };
         writeFolderStudyCache(multiPackKey, merged);
+        if (isFolderOwner) {
+          folderContext.onFolderInsightsUpdated?.({ study_pack: merged });
+        }
         if (options.target === "flashcards") {
           addNotification({
             type: "document",
@@ -1321,7 +1359,7 @@ export function WorkspaceCore({
         }
       }
     },
-    [addNotification, buildWorkspaceHref, folderContext, locale, multiPackKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, isFolderOwner, locale, multiPackKey, selectedIds],
   );
 
   const handleRecordFolderExam = useCallback(
@@ -1408,7 +1446,7 @@ export function WorkspaceCore({
     );
   }
 
-  const isSharedReadOnly = doc?.is_owner === false;
+  const isSharedReadOnly = doc?.is_owner === false || !isFolderOwner;
 
   const aiPanelContainerClass =
     aiMode === "docked"
@@ -1420,11 +1458,10 @@ export function WorkspaceCore({
       ? ({ "--ai-dock-w": `${aiPanelWidth}px` } as CSSProperties)
       : undefined;
 
-  const backHref = folderContext ? "/dashboard" : groupId ? `/groups/${groupId}` : "/dashboard";
-  const backLabel =
-    !folderContext && groupId
-      ? accountCopy[locale].backToGroup
-      : accountCopy[locale].backToLibrary;
+  const backHref = groupId ? `/groups/${groupId}` : "/dashboard";
+  const backLabel = groupId
+    ? accountCopy[locale].backToGroup
+    : accountCopy[locale].backToLibrary;
 
   const modeTabs: Array<{
     id: WorkspaceMode;
@@ -1466,7 +1503,7 @@ export function WorkspaceCore({
   const workspaceHeaderLeft = folderContext ? (
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <Link
-        href="/dashboard"
+        href={backHref}
         aria-label={backLabel}
         title={backLabel}
         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-line-strong hover:bg-canvas hover:text-ink"
@@ -1508,6 +1545,43 @@ export function WorkspaceCore({
           </span>
         </div>
       </div>
+
+      {!isFolderOwner && (
+        <span className="hidden shrink-0 items-center rounded-full border border-hl-sky-line bg-hl-sky/80 px-2 py-0.5 text-[11px] font-semibold text-hl-sky-ink xl:inline-flex">
+          {gn.sharedReadOnlyBadge}
+        </span>
+      )}
+
+      {activeGroup && (
+        <div className="hidden shrink-0 items-center lg:flex">
+          {mergedSharedGroups.length > 1 ? (
+            <div className="inline-flex h-7 items-center gap-1 rounded-full border border-hl-pink-line bg-hl-pink px-2 text-[11px] font-semibold text-hl-pink-ink shadow-2xs">
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <select
+                aria-label={gn.switchGroupLabel}
+                value={activeGroup.id}
+                onChange={(e) => setActiveGroupId(e.target.value)}
+                className="max-w-[110px] cursor-pointer truncate bg-transparent pr-1 text-[11px] font-semibold text-hl-pink-ink focus:outline-none"
+              >
+                {mergedSharedGroups.map((g) => (
+                  <option key={g.id} value={g.id} className="bg-surface text-ink">
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <Link
+              href={`/groups/${activeGroup.id}`}
+              title={gn.openGroupTitle}
+              className="inline-flex h-7 max-w-[140px] items-center gap-1 rounded-full border border-hl-pink-line bg-hl-pink px-2.5 text-[11px] font-semibold text-hl-pink-ink shadow-2xs transition hover:brightness-95"
+            >
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span className="truncate">{activeGroup.name}</span>
+            </Link>
+          )}
+        </div>
+      )}
     </div>
   ) : doc ? (
     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1588,64 +1662,106 @@ export function WorkspaceCore({
     setWorkspaceMode(nextMode);
   };
 
-  const renderModeTabList = (compactMobile = false) => (
-    <div
-      role="tablist"
-      aria-label={t.workspaceModeNav}
-      className={
-        compactMobile
-          ? "binder-bar flex items-end gap-1 overflow-x-auto px-3 pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          : "flex h-full items-end gap-1"
-      }
-    >
-      {modeTabs.map((tab) => {
-        const Icon = tab.icon;
-        const active = workspaceMode === tab.id;
-        const disabled = !hasStudySources && tab.id !== "pdf";
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            disabled={disabled}
-            aria-selected={active}
-            onClick={() => handleSwitchWorkspaceMode(tab.id)}
-            className={`binder-tab binder-tab-${tab.tone} shrink-0 whitespace-nowrap text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
-              compactMobile ? "h-9 px-3" : "h-[42px] px-3.5 xl:px-4"
-            } ${active ? "binder-tab-active" : ""}`}
-          >
-            <Icon
-              aria-hidden="true"
-              className={`h-3.5 w-3.5 shrink-0 ${active ? tab.iconTone : "opacity-80"}`}
-            />
-            <span>{tab.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  const renderModeTabList = (compactMobile = false) =>
+    compactMobile ? (
+      <div className="binder-bar flex items-end justify-between gap-2 px-3 pt-1.5">
+        <div
+          role="tablist"
+          aria-label={t.workspaceModeNav}
+          className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {modeTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = workspaceMode === tab.id;
+            const disabled = !hasStudySources && tab.id !== "pdf";
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                disabled={disabled}
+                aria-selected={active}
+                onClick={() => handleSwitchWorkspaceMode(tab.id)}
+                className={`binder-tab binder-tab-${tab.tone} h-9 shrink-0 whitespace-nowrap px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
+                  active ? "binder-tab-active" : ""
+                }`}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 shrink-0 ${active ? tab.iconTone : "opacity-80"}`}
+                />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <AiQuotaBadge
+          enabled={Boolean(accountId)}
+          compact
+          className="mb-1 shrink-0 sm:hidden"
+        />
+      </div>
+    ) : (
+      <div role="tablist" aria-label={t.workspaceModeNav} className="flex h-full items-end gap-1.5 xl:gap-2">
+        {modeTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = workspaceMode === tab.id;
+          const disabled = !hasStudySources && tab.id !== "pdf";
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              disabled={disabled}
+              aria-selected={active}
+              onClick={() => handleSwitchWorkspaceMode(tab.id)}
+              className={`binder-tab binder-tab-${tab.tone} h-[42px] shrink-0 whitespace-nowrap px-3.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45 xl:px-4 ${
+                active ? "binder-tab-active" : ""
+              }`}
+            >
+              <Icon
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 shrink-0 ${active ? tab.iconTone : "opacity-80"}`}
+              />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
 
   const workspaceHeaderRight = (
-    <button
-      type="button"
-      onClick={handleToggleAiButton}
-      title={t.askSylloKiteAi}
-      aria-label={t.askSylloKiteAi}
-      aria-expanded={workspaceMode === "pdf" && aiOpen}
-      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-semibold shadow-2xs transition hover:brightness-95 sm:px-3 ${
-        workspaceMode === "pdf" && aiOpen
-          ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
-          : "border-hl-sky-line/85 bg-surface text-hl-sky-ink hover:bg-hl-sky/60"
-      }`}
-    >
-      <BrandLogo size={17} />
-      <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
-      {chatMessageCount > 0 && (
-        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-hl-sky-line bg-hl-sky px-1 font-mono text-[10px] font-bold leading-none tabular-nums text-hl-sky-ink">
-          {chatMessageCount > 99 ? "99+" : chatMessageCount}
-        </span>
+    <div className="flex shrink-0 items-center gap-2">
+      <button
+        type="button"
+        onClick={handleToggleAiButton}
+        title={t.askSylloKiteAi}
+        aria-label={t.askSylloKiteAi}
+        aria-expanded={workspaceMode === "pdf" && aiOpen}
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-semibold shadow-2xs transition hover:brightness-95 sm:px-3 ${
+          workspaceMode === "pdf" && aiOpen
+            ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink ring-2 ring-hl-sky-line/40"
+            : "border-hl-sky-line/85 bg-surface text-hl-sky-ink hover:bg-hl-sky/60"
+        }`}
+      >
+        <BrandLogo size={17} />
+        <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
+        {chatMessageCount > 0 && (
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-hl-sky-line bg-hl-sky px-1 font-mono text-[10px] font-bold leading-none tabular-nums text-hl-sky-ink">
+            {chatMessageCount > 99 ? "99+" : chatMessageCount}
+          </span>
+        )}
+      </button>
+
+      {accountId && (
+        <span
+          aria-hidden="true"
+          className="hidden h-4 w-px bg-line-strong/65 sm:inline-block"
+        />
       )}
-    </button>
+
+      <AiQuotaBadge enabled={Boolean(accountId)} className="hidden sm:block" />
+    </div>
   );
 
   // Adaptive Q&A Chat Panel (100% focused on Q&A & chat history)
@@ -1700,10 +1816,19 @@ export function WorkspaceCore({
 
     const hasResult =
       mode === "summary"
-        ? Boolean(multiSummary)
+        ? Boolean(effectiveMultiSummary)
         : mode === "mindmap"
-          ? Boolean(multiMindmap)
-          : Boolean(multiPack && (multiPack.flashcards.length > 0 || multiPack.quizzes.length > 0));
+          ? Boolean(effectiveMultiMindmap)
+          : Boolean(
+              effectiveMultiPack &&
+                (effectiveMultiPack.flashcards.length > 0 || effectiveMultiPack.quizzes.length > 0),
+            );
+    const isFromOwnerCache =
+      mode === "summary"
+        ? isMultiSummaryFromOwnerCache
+        : mode === "mindmap"
+          ? isMultiMindmapFromOwnerCache
+          : isMultiPackFromOwnerCache;
     const isBusy =
       mode === "summary"
         ? multiSummaryLoading
@@ -1726,18 +1851,24 @@ export function WorkspaceCore({
               <span>{t.multiStudyMultiScope(selectedIds.length)}</span>
             </span>
             {hasResult && (
-              <span className="rounded-full border border-line bg-paper-alt px-2.5 py-0.5 text-[11px] font-medium text-subtle">
-                {t.multiStudyCachedBadge}
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                  isFromOwnerCache
+                    ? "border-hl-pink-line bg-hl-pink/70 text-hl-pink-ink"
+                    : "border-line bg-paper-alt text-subtle"
+                }`}
+              >
+                {isFromOwnerCache ? t.multiStudyOwnerCachedBadge : t.multiStudyCachedBadge}
               </span>
             )}
           </div>
 
           {mode !== "study" && (
             <div className="flex items-center gap-2">
-              {mode === "summary" && multiSummary && (
+              {mode === "summary" && effectiveMultiSummary && (
                 <button
                   type="button"
-                  onClick={() => void handleCopyText(multiSummary.summary_md)}
+                  onClick={() => void handleCopyText(effectiveMultiSummary.summary_md)}
                   className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
                 >
                   {summaryCopied ? (
@@ -2059,8 +2190,6 @@ export function WorkspaceCore({
               <div className="min-h-0 flex-1 overflow-hidden bg-surface">
                 {renderChatBody()}
               </div>
-
-              <AiQuotaStrip enabled={Boolean(accountId)} />
             </aside>
           </div>
 
@@ -2082,7 +2211,9 @@ export function WorkspaceCore({
                         <span>{getErrorText(multiSummaryError, t)}</span>
                         <button
                           type="button"
-                          onClick={() => void handleGenerateFolderSummary(Boolean(multiSummary))}
+                          onClick={() =>
+                            void handleGenerateFolderSummary(Boolean(effectiveMultiSummary))
+                          }
                           className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
                         >
                           <RotateCcw aria-hidden="true" className="h-3 w-3" />
@@ -2091,13 +2222,13 @@ export function WorkspaceCore({
                       </div>
                     )}
 
-                    {multiSummary?.ai_fallback && multiSummary.fallback_reason && (
+                    {effectiveMultiSummary?.ai_fallback && effectiveMultiSummary.fallback_reason && (
                       <div className="mb-4 rounded-xl border border-warning-line bg-warning-soft px-4 py-2.5 text-xs font-medium text-warning">
-                        {multiSummary.fallback_reason}
+                        {effectiveMultiSummary.fallback_reason}
                       </div>
                     )}
 
-                    {multiSummaryLoading && !multiSummary ? (
+                    {multiSummaryLoading && !effectiveMultiSummary ? (
                       <div
                         role="status"
                         className="paper-card mx-auto flex max-w-md flex-col items-center gap-3 px-8 py-12 text-center"
@@ -2105,36 +2236,44 @@ export function WorkspaceCore({
                         <FileText className="h-8 w-8 animate-pulse text-accent" />
                         <p className="text-sm font-medium text-muted">{t.summaryLoading}</p>
                       </div>
-                    ) : multiSummary ? (
+                    ) : effectiveMultiSummary ? (
                       <article className="paper-card relative p-6 sm:p-8">
                         <WashiTape variant="yellow" className="-top-2.5 right-10 rotate-2" />
                         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-line pb-3">
                           <span className="font-display text-2xl tracking-wide text-ink">
-                            {t.multiStudySummaryTitle(multiSummary.sources.length || selectedIds.length)}
+                            {t.multiStudySummaryTitle(
+                              effectiveMultiSummary.sources.length || selectedIds.length,
+                            )}
                           </span>
                           <span className="rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 text-xs font-semibold text-hl-yellow-ink">
-                            {multiSummaryLoading ? t.generating : t.multiStudyCachedBadge}
+                            {multiSummaryLoading
+                              ? t.generating
+                              : isMultiSummaryFromOwnerCache
+                                ? t.multiStudyOwnerCachedBadge
+                                : t.multiStudyCachedBadge}
                           </span>
                         </div>
 
                         <MarkdownSummary
-                          content={multiSummary.summary_md}
-                          sources={multiSummary.sources}
+                          content={effectiveMultiSummary.summary_md}
+                          sources={effectiveMultiSummary.sources}
                           onSelectDocPage={(docIdx, page) => {
-                            const src = multiSummary.sources.find((s) => s.index === docIdx);
+                            const src = effectiveMultiSummary.sources.find(
+                              (s) => s.index === docIdx,
+                            );
                             if (src) {
                               handleMultiDocJump(src.document_id, page);
                             }
                           }}
                         />
 
-                        {multiSummary.sources.length > 0 && (
+                        {effectiveMultiSummary.sources.length > 0 && (
                           <div className="mt-6 border-t border-dashed border-line pt-4">
                             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">
                               {t.multiStudySourcesHeading}
                             </p>
                             <div className="flex flex-wrap gap-1.5">
-                              {multiSummary.sources.map((src) => (
+                              {effectiveMultiSummary.sources.map((src) => (
                                 <button
                                   key={src.document_id}
                                   type="button"
@@ -2411,7 +2550,7 @@ export function WorkspaceCore({
               ) : isMultiDocScope ? (
                 <div className="min-h-0 flex-1 overflow-hidden">
                   <MindmapView
-                    mindmap={multiMindmap?.root ?? null}
+                    mindmap={effectiveMultiMindmap?.root ?? null}
                     loading={multiMindmapLoading}
                     error={multiMindmapError}
                     onGenerate={(force) => void handleGenerateFolderMindmap(force)}
@@ -2428,7 +2567,9 @@ export function WorkspaceCore({
                     regenerateLabel={t.multiStudyRegenerate}
                     hintText={t.multiStudyMindmapHint}
                     fallbackNotice={
-                      multiMindmap?.ai_fallback ? multiMindmap.fallback_reason : null
+                      effectiveMultiMindmap?.ai_fallback
+                        ? effectiveMultiMindmap.fallback_reason
+                        : null
                     }
                   />
                 </div>
@@ -2459,7 +2600,7 @@ export function WorkspaceCore({
               ) : isMultiDocScope ? (
                 <FolderStudyPackView
                   key={`${multiPackKey}:${studySubTab}`}
-                  pack={multiPack}
+                  pack={effectiveMultiPack}
                   selectedCount={selectedIds.length}
                   loadingTarget={multiPackLoadingTarget}
                   error={multiPackError}

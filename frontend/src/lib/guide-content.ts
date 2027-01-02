@@ -251,13 +251,13 @@ const vi: GuideContent = {
       badge: "Luồng 3 · Học nhóm",
       title: "Học nhóm cùng bạn bè (tối đa 8 người)",
       subtitle:
-        "Cả nhóm cùng đọc chung một bộ slide, chia sẻ ghi chú theo từng trang mà không phải gửi đi gửi lại tệp PDF.",
+        "Cả nhóm cùng mở chung cả một Workspace môn học, xem ngay bản tổng hợp có sẵn và dán ghi chú theo trang mà không gửi trùng tệp PDF.",
       tone: "pink",
       steps: [
         "Vào tab Nhóm học → bấm Tạo nhóm học để nhận mã mời 4 chữ số (mỗi nhóm tối đa 8 thành viên), hoặc bấm Tham gia bằng mã mời để nhập mã từ trưởng nhóm.",
-        "Trong trang chi tiết nhóm, bấm Chia sẻ tài liệu từ Thư viện (hoặc chọn Chia sẻ vào nhóm từ menu ⋮ của tệp trong Workspace). Tệp PDF gốc không bị sao chép và chỉ chủ tệp mới có quyền xóa.",
-        "Nếu muốn chia sẻ luôn các đoạn bạn đã tô sáng và ghi chú, bật công tắc Chia sẻ kèm ghi chú cá nhân của tôi trên file này (có thể bật/tắt bất cứ lúc nào).",
-        "Cả nhóm mở chung tài liệu, đọc các bản Tóm tắt / Mindmap / Bộ ôn tập đã có sẵn và ghim Ghi chú nhóm theo từng trang slide (bấm Làm mới để cập nhật ghi chú mới từ bạn học). Với bạn ngoài nhóm chưa có tài khoản, bạn có thể bật Bật liên kết chia sẻ ở Bộ ôn tập để gửi link xem trực tiếp.",
+        "Trong trang chi tiết nhóm, bấm Chia sẻ Workspace từ Thư viện (hoặc chọn Chia sẻ vào nhóm từ menu ⋮ trên thẻ Workspace trong Thư viện). Toàn bộ tệp PDF gốc được liên kết chỉ đọc, không nhân bản và chỉ chủ Workspace mới có quyền thêm/xóa.",
+        "Nếu muốn bạn học thấy luôn các đoạn bạn đã tô sáng và ghi chú, bật công tắc Chia sẻ kèm ghi chú cá nhân của tôi trên các file trong Workspace này (có thể bật/tắt bất cứ lúc nào).",
+        "Cả nhóm mở thẳng Workspace chia sẻ để đọc PDF, xem lại bản Tóm tắt / Mindmap / Bộ ôn tập đã lưu sẵn từ chủ Workspace mà không tốn thêm lượt AI, làm bài kiểm tra tính giờ và ghim Ghi chú nhóm theo từng trang (bấm Làm mới để đồng bộ ghi chú mới từ bạn học). Với bạn ngoài nhóm chưa có tài khoản, bật Bật liên kết chia sẻ ở Bộ ôn tập để gửi link xem trực tiếp.",
       ],
       action: {
         label: "Mở Nhóm học",
@@ -320,12 +320,12 @@ const vi: GuideContent = {
       icon: "users",
       title: "Nhóm học (tối đa 8 thành viên)",
       summary:
-        "Không gian ôn bài nhóm nhỏ gọn nhẹ, không nhân bản tệp PDF gốc và kiểm soát quyền riêng tư rõ ràng.",
+        "Chia sẻ trọn bộ Workspace môn học cho nhóm nhỏ gọn nhẹ, không nhân bản tệp PDF gốc và kiểm soát quyền riêng tư rõ ràng.",
       tone: "pink",
       bullets: [
         "Tham gia nhanh bằng mã mời 4 chữ số; trưởng nhóm có thể bấm Tạo mã mới hoặc quản lý thành viên bất kỳ lúc nào.",
-        "Chia sẻ tài liệu từ Thư viện ở chế độ chỉ đọc: thành viên xem được PDF, Tóm tắt, Mindmap và Bộ ôn tập do chủ tệp tạo.",
-        "Bật/tắt Chia sẻ kèm ghi chú cá nhân của tôi trên file này cho từng tài liệu được chia sẻ.",
+        "Bấm Chia sẻ Workspace từ Thư viện (hoặc Chia sẻ vào nhóm trong menu ⋮ của từng thẻ Workspace) để cả nhóm mở chung toàn bộ PDF ở chế độ chỉ đọc và xem lại ngay Tóm tắt, Mindmap, Bộ ôn tập đã lưu sẵn từ chủ Workspace mà không tốn thêm lượt AI.",
+        "Bật/tắt Chia sẻ kèm ghi chú cá nhân của tôi trên các file trong Workspace này ngay trên thẻ Workspace đã chia sẻ.",
         "Mở nút Ghi chú (N) ngay trên thanh công cụ PDF để ghim Ghi chú nhóm theo trang hiện tại hoặc xem Tất cả các trang, bấm Làm mới để đồng bộ ghi chú mới của các thành viên.",
       ],
       action: {
@@ -383,17 +383,17 @@ const vi: GuideContent = {
       "Tải lên PDF, tạo và sắp xếp Workspace",
       "Đọc PDF toàn chiều rộng, phóng to/thu nhỏ, nhập số trang & Toàn màn hình",
       "Ghi chú tô sáng 4 màu cá nhân, bảng Ghi chú (N) & Ghi chú nhóm",
-      "Tạo Nhóm học, chia sẻ tài liệu và xem lại Tóm tắt / Mindmap / Bộ ôn tập đã lưu",
+      "Tạo Nhóm học, chia sẻ trọn bộ Workspace và xem lại Tóm tắt / Mindmap / Bộ ôn tập đã lưu sẵn từ chủ Workspace",
       "Ôn lại Thẻ ghi nhớ, làm bài kiểm tra tính giờ (Bắt đầu kiểm tra — tự biến Thẻ ghi nhớ thành trắc nghiệm 4 chọn 1 hoặc làm đề từ Câu hỏi ôn tập, 0 lượt AI) & chia sẻ liên kết công khai",
       "Đồng hồ học tập Pomodoro, Thông báo, Tab Đang học & Tiến độ học tập",
     ],
     personalKeyHeading: "Dùng Khóa API Gemini cá nhân (không lo hết lượt chung)",
     personalKeyIntro:
-      "SylloKite có sẵn hạn mức AI miễn phí dùng chung mỗi ngày để bạn trải nghiệm ngay. Nếu bạn ôn thi cường độ cao và muốn dùng riêng không bị giới hạn lượt chung, hãy gắn Khóa API Gemini cá nhân miễn phí từ Google AI Studio:",
+      "SylloKite có sẵn hạn mức AI miễn phí dùng chung mỗi ngày để bạn trải nghiệm ngay — bạn luôn thấy huy hiệu hạn mức (ví dụ 12/500) ngay trên thanh tiêu đề Workspace ở cả 4 chế độ học và bấm vào để xem mô hình thực tế đang chạy, giờ tự đặt lại (~15:00 giờ VN, mùa hè ~14:00 VN) và lưu ý đây là bộ đếm nội bộ của hệ thống (có thể lệch nhẹ so với Google AI Studio). Nếu bạn ôn thi cường độ cao và muốn dùng riêng không bị giới hạn lượt chung, hãy gắn Khóa API Gemini cá nhân miễn phí từ Google AI Studio:",
     personalKeySteps: [
       "Truy cập Google AI Studio (aistudio.google.com) bằng tài khoản Google và tạo một khóa API mới.",
-      "Mở menu Avatar ở góc trên bên phải → chọn Cài đặt tài khoản → chuyển sang tab Giao diện & AI.",
-      "Dán khóa vào ô Khóa API Gemini và bấm Lưu cho thẻ này. Thanh hạn mức sẽ chuyển sang trạng thái khóa cá nhân ngay lập tức.",
+      "Bấm vào huy hiệu hạn mức AI trên thanh tiêu đề Workspace → chọn Mở Cài đặt Giao diện & AI (hoặc vào Avatar → Cài đặt tài khoản → Giao diện & AI).",
+      "Dán khóa vào ô Khóa API Gemini và bấm Lưu cho thẻ này. Huy hiệu trên thanh tiêu đề sẽ chuyển ngay sang trạng thái Khóa cá nhân.",
     ],
     personalKeyPrivacyNote:
       "An toàn & riêng tư: Khóa API Gemini cá nhân chỉ được lưu tạm trong phiên của thẻ trình duyệt hiện tại và tự động xóa sạch ngay khi bạn đóng tab hoặc bấm Xóa khóa.",
@@ -585,13 +585,13 @@ const en: GuideContent = {
       badge: "Workflow 3 · Group study",
       title: "Study together in small groups (up to 8 members)",
       subtitle:
-        "Review the same slide deck and pin page notes together without passing duplicate PDFs around.",
+        "Share an entire course Workspace with classmates, reuse ready-made study notes, and pin page notes together without passing duplicate PDFs around.",
       tone: "pink",
       steps: [
         "Open Study groups → click Create study group to get a 4-digit invite code (up to 8 members per group), or click Join with invite code to enter your friend’s code.",
-        "Inside your group, click Share PDF from Library (or pick Share to group from a file’s ⋮ menu in any Workspace). Your original file is never duplicated and only you can delete it.",
-        "Want classmates to see your own highlights? Turn on Share my personal notes on this PDF with the group (you can toggle this on or off anytime).",
-        "Everyone can view the shared PDF, cached Summary / Mindmap / Study Pack, and pin Group notes per page (click Refresh to pull new notes from classmates). For friends outside the group without an account, turn on Publish share link in Study Pack to share a read-only link.",
+        "Inside your group, click Share Workspace from Library (or pick Share to group from a Workspace card’s ⋮ menu in Library). Your PDFs are linked read-only with zero duplication, and only the owner can add or delete files.",
+        "Want classmates to see your own highlights across the course? Turn on Share my personal notes on all files in this Workspace (you can toggle this on or off anytime).",
+        "Everyone opens the shared Workspace to read PDFs, reuse the owner’s saved Summary / Mindmap / Study Pack with zero extra AI calls, take timed exams, and pin Group notes per page (click Refresh to pull new notes from classmates). For friends outside the group without an account, turn on Publish share link in Study Pack to share a read-only link.",
       ],
       action: {
         label: "Open Study groups",
@@ -654,12 +654,12 @@ const en: GuideContent = {
       icon: "users",
       title: "Study groups (up to 8 members)",
       summary:
-        "Small, distraction-free study circles with 4-digit invite codes and zero duplicate PDF files.",
+        "Share entire course Workspaces in small, distraction-free study circles with 4-digit invite codes and zero duplicate PDF files.",
       tone: "pink",
       bullets: [
         "Join in seconds with a 4-digit numeric invite code; group owners can generate a New code or manage members anytime.",
-        "Share PDFs read-only from your Library so members can read the slides, Summary, Mindmap, and your generated Study Packs.",
-        "Toggle Share my personal notes on this PDF with the group on or off per shared document.",
+        "Click Share Workspace from Library (or Share to group in any Workspace’s ⋮ menu) so members read all its PDFs read-only and reuse the owner’s saved Summary, Mindmap, and Study Pack with zero extra AI requests.",
+        "Toggle Share my personal notes on all files in this Workspace on or off directly on any shared Workspace card.",
         "Click Notes (N) on the PDF toolbar to pin Group notes to the current page or browse All pages, and click Refresh to see new notes from classmates.",
       ],
       action: {
@@ -714,17 +714,17 @@ const en: GuideContent = {
       "Uploading PDFs, creating & organizing Workspaces",
       "Full-width PDF reading, zoom, page jump & Fullscreen",
       "Personal 4-color highlight notes, Notes (N) drawer & Group slide notes",
-      "Creating Study groups, sharing PDFs, and viewing saved Summaries / Mindmaps / Study Packs",
+      "Creating Study groups, sharing entire Workspaces, and viewing saved Summaries / Mindmaps / Study Packs from the workspace owner",
       "Reviewing Flashcards, taking timed exams (Start timed exam — auto-converts Flashcards into 4-choice quizzes or tests your Review questions with 0 AI calls) & opening public Study Pack links",
       "Pomodoro Study timer, Notifications, Resume tab & Study progress charts",
     ],
     personalKeyHeading: "Connect a Personal Gemini API key (unlimited personal quota)",
     personalKeyIntro:
-      "SylloKite includes a shared daily free AI pool so you can start studying right away. If you are cramming for finals and want your own personal quota, you can plug in a free Personal Gemini API key from Google AI Studio:",
+      "SylloKite includes a shared daily free AI pool so you can start studying right away — you can always see the live usage pill (for example 12/500) right in the Workspace top bar across all 4 study modes, and click it anytime to see the active model, daily reset window (~15:00 VN time, ~14:00 VN in summer), and a reminder that it is an internal counter (which may differ slightly from Google AI Studio). If you are cramming for finals and want your own personal quota, plug in a free Personal Gemini API key from Google AI Studio:",
     personalKeySteps: [
       "Open Google AI Studio (aistudio.google.com) with your Google account and create a new API key.",
-      "Click your Avatar in the top-right corner → Account settings → open the Preferences & AI tab.",
-      "Paste your key into the Gemini API key field and click Save for this tab. Your AI usage strip immediately switches to your personal key.",
+      "Click the AI usage pill in the Workspace top bar → Preferences & AI settings (or open Avatar → Account settings → Preferences & AI).",
+      "Paste your key into the Gemini API key field and click Save for this tab. The top-bar pill immediately switches to Personal key.",
     ],
     personalKeyPrivacyNote:
       "Private by design: Your Personal Gemini API key is kept temporarily only in the current browser tab and is cleared automatically when you close the tab or click Clear key.",

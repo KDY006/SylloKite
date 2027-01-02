@@ -23,13 +23,22 @@ import {
   WorkspaceSourcesSidebar,
 } from "@/components/WorkspaceSourcesSidebar";
 import { accountCopy } from "@/lib/account-copy";
-import { fetchFolders, fetchLibrary, uploadPdf } from "@/lib/api";
+import {
+  fetchFolderInsights,
+  fetchFolderWorkspace,
+  uploadPdf,
+} from "@/lib/api";
 import {
   getRecentWorkspaceById,
   removeRecentWorkspace,
   upsertRecentWorkspace,
 } from "@/lib/recent-workspaces";
-import type { Folder, LibraryDocument } from "@/lib/types";
+import type {
+  Folder,
+  FolderInsights,
+  LibraryDocument,
+  StudyGroupSummary,
+} from "@/lib/types";
 
 function FolderWorkspaceFallback() {
   const { t } = usePreferences();
@@ -51,6 +60,7 @@ function FolderWorkspaceContent() {
   const { addNotification } = useStudyTools();
   const copy = accountCopy[locale];
 
+  const queryGroupId = searchParams.get("groupId")?.trim() || null;
   const queryDocId = searchParams.get("doc")?.trim() || null;
   const queryPackId = searchParams.get("pack")?.trim() || null;
   const rawCard = Number(searchParams.get("card"));
@@ -61,6 +71,9 @@ function FolderWorkspaceContent() {
 
   const [folder, setFolder] = useState<Folder | null>(null);
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
+  const [isOwner, setIsOwner] = useState<boolean>(true);
+  const [sharedGroups, setSharedGroups] = useState<StudyGroupSummary[]>([]);
+  const [folderInsights, setFolderInsights] = useState<FolderInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
@@ -89,32 +102,20 @@ function FolderWorkspaceContent() {
     }
   }, []);
 
-  // Load folder metadata and its PDFs
+  // Load folder metadata, PDFs, group sharing context, and cached folder insights (owner OR group member)
   useEffect(() => {
     if (!folderId) return;
     let active = true;
 
-    Promise.all([fetchFolders(), fetchLibrary()])
-      .then(([allFolders, allDocs]) => {
+    Promise.all([
+      fetchFolderWorkspace(folderId),
+      fetchFolderInsights(folderId).catch(() => null),
+    ])
+      .then(([detail, insights]) => {
         if (!active) return;
-        const found = allFolders.find((f) => f.id === folderId) ?? null;
-        if (!found) {
-          setNotFound(true);
-          setLoading(false);
-          removeRecentWorkspace(folderId);
-          if (!didNotifyNotFoundRef.current) {
-            didNotifyNotFoundRef.current = true;
-            addNotification({
-              type: "warning",
-              title: copy.resumeWorkspaceRemovedTitle,
-              message: copy.resumeWorkspaceRemovedBody,
-            });
-          }
-          return;
-        }
-
-        const folderDocs = allDocs.filter((doc) => doc.folder_id === folderId);
-        const recent = getRecentWorkspaceById(folderId);
+        const found = detail.folder;
+        const folderDocs = detail.documents ?? [];
+        const recent = detail.is_owner ? getRecentWorkspaceById(folderId) : null;
         const docIds = new Set(folderDocs.map((d) => d.id));
 
         let nextActiveDocId: string | null = null;
@@ -143,6 +144,9 @@ function FolderWorkspaceContent() {
 
         setFolder(found);
         setDocuments(folderDocs);
+        setIsOwner(detail.is_owner);
+        setSharedGroups(detail.shared_groups ?? []);
+        setFolderInsights(insights);
         setActiveDocId(nextActiveDocId);
         setSelectedDocIds(initialSelected);
         setInitialPageForActiveDoc(nextPage > 1 ? nextPage : null);
@@ -154,6 +158,15 @@ function FolderWorkspaceContent() {
         if (!active) return;
         setNotFound(true);
         setLoading(false);
+        removeRecentWorkspace(folderId);
+        if (!didNotifyNotFoundRef.current) {
+          didNotifyNotFoundRef.current = true;
+          addNotification({
+            type: "warning",
+            title: copy.resumeWorkspaceRemovedTitle,
+            message: copy.resumeWorkspaceRemovedBody,
+          });
+        }
       });
 
     return () => {
@@ -168,14 +181,14 @@ function FolderWorkspaceContent() {
     queryPage,
   ]);
 
-  // Keep localStorage "Đang học" (Resume) entry synced for this Workspace (1 entry per folderId)
+  // Keep localStorage "Đang học" (Resume) entry synced for owned Workspaces (1 entry per folderId)
   const activeDocMeta = useMemo(
     () => documents.find((d) => d.id === activeDocId) ?? null,
     [activeDocId, documents],
   );
 
   useEffect(() => {
-    if (!folder) return;
+    if (!folder || !isOwner) return;
     upsertRecentWorkspace({
       folderId: folder.id,
       title: folder.name,
@@ -184,7 +197,17 @@ function FolderWorkspaceContent() {
       page: activePage,
       selectedDocIds,
     });
-  }, [activeDocMeta?.id, activeDocMeta?.title, activePage, folder, selectedDocIds]);
+  }, [activeDocMeta?.id, activeDocMeta?.title, activePage, folder, isOwner, selectedDocIds]);
+
+  const handleFolderInsightsUpdated = useCallback((patch: Partial<FolderInsights>) => {
+    setFolderInsights((prev) => ({
+      summary: patch.summary !== undefined ? patch.summary : prev?.summary ?? null,
+      mindmap: patch.mindmap !== undefined ? patch.mindmap : prev?.mindmap ?? null,
+      study_pack: patch.study_pack !== undefined ? patch.study_pack : prev?.study_pack ?? null,
+      updated_at: new Date().toISOString(),
+      migrated: prev?.migrated ?? true,
+    }));
+  }, []);
 
   const handleSelectActiveDoc = useCallback((docId: string) => {
     setActiveDocId(docId);
@@ -256,9 +279,8 @@ function FolderWorkspaceContent() {
         }
 
         if (addedIds.length > 0) {
-          const allDocs = await fetchLibrary();
-          const refreshed = allDocs.filter((d) => d.folder_id === folder.id);
-          setDocuments(refreshed);
+          const refreshedDetail = await fetchFolderWorkspace(folder.id);
+          setDocuments(refreshedDetail.documents ?? []);
           const firstAdded = addedIds[0];
           setActiveDocId(firstAdded);
           setInitialPageForActiveDoc(null);
@@ -386,6 +408,7 @@ function FolderWorkspaceContent() {
       selectedDocIds={selectedDocIds}
       uploading={uploading}
       uploadError={uploadError}
+      readOnly={!isOwner}
       onUploadFiles={(files) => void handleUploadFiles(files)}
       onSelectActiveDoc={handleSelectActiveDoc}
       onToggleDocForAi={handleToggleDocForAi}
@@ -396,7 +419,20 @@ function FolderWorkspaceContent() {
     />
   );
 
-  const emptyCenterNode = (
+  const emptyCenterNode = !isOwner ? (
+    <div className="flex h-full items-center justify-center overflow-y-auto bg-canvas/70 p-6 sm:p-10">
+      <div className="sticky-note relative w-full max-w-md px-8 py-10 text-center">
+        <WashiTape variant={folder.color} className="-top-2.5 left-1/2 -translate-x-1/2 -rotate-1" />
+        <FolderOpen aria-hidden="true" className="mx-auto h-10 w-10 text-accent" />
+        <h2 className="mt-4 font-display text-2xl tracking-wide text-ink">
+          {t.workspaceEmptyTitle}
+        </h2>
+        <p className="mt-2 text-xs leading-relaxed text-muted sm:text-sm">
+          {t.workspaceSharedEmptyBody}
+        </p>
+      </div>
+    </div>
+  ) : (
     <div className="flex h-full items-center justify-center overflow-y-auto bg-canvas/70 p-6 sm:p-10">
       <input
         ref={emptyFileInputRef}
@@ -489,10 +525,13 @@ function FolderWorkspaceContent() {
     </div>
   );
 
+  const effectiveGroupId = queryGroupId ?? sharedGroups[0]?.id ?? null;
+
   return (
     <WorkspaceCore
       activeDocumentId={activeDocId}
       accountId={accountId}
+      groupId={effectiveGroupId}
       initialPage={initialPageForActiveDoc}
       initialPackId={queryPackId}
       initialCardIndex={queryCardIndex}
@@ -500,6 +539,10 @@ function FolderWorkspaceContent() {
         folder,
         documents,
         selectedDocIds,
+        isOwner,
+        sharedGroups,
+        folderInsights,
+        onFolderInsightsUpdated: handleFolderInsightsUpdated,
         leftSidebarOpen,
         onToggleLeftSidebar: () => setLeftSidebarOpen((open) => !open),
         leftSidebarNode,

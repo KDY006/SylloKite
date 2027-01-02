@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -29,8 +30,14 @@ GROUPS_NOT_MIGRATED_DETAIL = "Study groups migration 005_study_groups.sql has no
 GROUPS_NOT_MIGRATED_CODE = "groups_not_migrated"
 NOTES_NOT_MIGRATED_DETAIL = "Highlight notes migration 006_highlight_notes_and_groups.sql has not been applied yet."
 NOTES_NOT_MIGRATED_CODE = "notes_not_migrated"
+WORKSPACES_007_NOT_MIGRATED_DETAIL = (
+    "Shared workspaces migration 007_shared_workspaces.sql has not been applied yet."
+)
+WORKSPACES_007_NOT_MIGRATED_CODE = "shared_workspaces_not_migrated"
 NOTE_COLUMNS_006 = "id,group_id,document_id,page_number,author_id,author_name,content,color,selected_text,rects_json,created_at"
 NOTE_COLUMNS_005 = "id,group_id,document_id,page_number,author_id,author_name,content,color,created_at"
+_UNSET = object()
+USAGE_PRUNE_INTERVAL_SECONDS = 300.0
 
 
 def generate_invite_code() -> str:
@@ -126,6 +133,18 @@ def is_notes_006_column_missing(exc: APIError) -> bool:
     )
 
 
+def is_shared_workspaces_table_missing(exc: APIError) -> bool:
+    code, text = _api_error_text(exc)
+    if code in {"PGRST205", "42P01"}:
+        return True
+    if "unhandled mock route" in text:
+        return True
+    return (
+        any(tbl in text for tbl in ("study_group_folders", "folder_insights", "relation"))
+        and ("does not exist" in text or "schema cache" in text or "could not find the table" in text)
+    )
+
+
 def _note_payload(row: dict, *, source: str | None = None) -> dict:
     group_id = row.get("group_id")
     resolved_source = source if source is not None else ("group" if group_id else "personal")
@@ -163,6 +182,7 @@ class CloudRepository:
         self.client = client
         self.bucket = client.storage.from_(bucket)
         self.cache = cache
+        self._last_usage_prune_ts = 0.0
 
     def profile(self, user_id: str) -> dict:
         profile = first(self.client.table("profiles").select("*").eq("id", user_id).limit(1).execute().data)
@@ -371,12 +391,12 @@ class CloudRepository:
             "folder_id": row.get("folder_id"),
         }
 
-    def is_document_shared_with_user(self, document_id: str, user_id: str) -> bool:
+    def is_folder_shared_with_user(self, folder_id: str, user_id: str) -> bool:
         try:
             shared_rows = (
-                self.client.table("study_group_documents")
+                self.client.table("study_group_folders")
                 .select("group_id")
-                .eq("document_id", document_id)
+                .eq("folder_id", folder_id)
                 .execute()
                 .data
             )
@@ -397,9 +417,83 @@ class CloudRepository:
             return membership is not None
         except APIError as exc:
             _, text = _api_error_text(exc)
-            if is_groups_table_missing(exc) or "unhandled mock route" in text:
+            if (
+                is_shared_workspaces_table_missing(exc)
+                or is_groups_table_missing(exc)
+                or "unhandled mock route" in text
+            ):
                 return False
             raise
+
+    def readable_folder(self, folder_id: str, user_id: str) -> tuple[dict | None, bool]:
+        """Return (folder_dict, is_owner) if owned by user or shared via a study group."""
+        owned = self.folder(folder_id, user_id)
+        if owned:
+            return owned, True
+        if self.is_folder_shared_with_user(folder_id, user_id):
+            try:
+                row = first(
+                    self.client.table("folders")
+                    .select(f"{FOLDER_COLUMNS},user_id")
+                    .eq("id", folder_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+            except APIError as exc:
+                if is_folders_table_missing(exc):
+                    return None, False
+                raise
+            if row:
+                return {**_folder_payload(row), "owner_id": row.get("user_id")}, False
+        return None, False
+
+    def is_document_shared_with_user(self, document_id: str, user_id: str) -> bool:
+        try:
+            shared_rows = (
+                self.client.table("study_group_documents")
+                .select("group_id")
+                .eq("document_id", document_id)
+                .execute()
+                .data
+            )
+            if shared_rows:
+                group_ids = list({row["group_id"] for row in shared_rows if row.get("group_id")})
+                if group_ids:
+                    membership = first(
+                        self.client.table("study_group_members")
+                        .select("group_id")
+                        .eq("user_id", user_id)
+                        .in_("group_id", group_ids)
+                        .limit(1)
+                        .execute()
+                        .data
+                    )
+                    if membership is not None:
+                        return True
+        except APIError as exc:
+            _, text = _api_error_text(exc)
+            if not (is_groups_table_missing(exc) or "unhandled mock route" in text):
+                raise
+
+        # Also check whether the document belongs to a Workspace shared via study_group_folders
+        try:
+            doc_row = first(
+                self.client.table("documents")
+                .select("folder_id")
+                .eq("id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            folder_id = doc_row.get("folder_id") if doc_row else None
+            if folder_id:
+                return self.is_folder_shared_with_user(str(folder_id), user_id)
+        except APIError as exc:
+            _, text = _api_error_text(exc)
+            if not (is_folder_column_missing(exc) or "unhandled mock route" in text):
+                raise
+        return False
 
     def document(
         self,
@@ -447,12 +541,22 @@ class CloudRepository:
         folder_id: str,
         user_id: str,
         document_ids: list[str] | None = None,
+        *,
+        allow_shared: bool = False,
     ) -> list[StoredDocument]:
+        owner_id = user_id
+        if allow_shared:
+            folder_info, is_owner = self.readable_folder(folder_id, user_id)
+            if not folder_info:
+                return []
+            if not is_owner and folder_info.get("owner_id"):
+                owner_id = str(folder_info["owner_id"])
+
         try:
             query = (
                 self.client.table("documents")
                 .select("*")
-                .eq("user_id", user_id)
+                .eq("user_id", owner_id)
                 .eq("folder_id", folder_id)
                 .eq("status", "ready")
                 .order("created_at", desc=False)
@@ -471,6 +575,107 @@ class CloudRepository:
             order_map = {doc_id: idx for idx, doc_id in enumerate(document_ids)}
             docs.sort(key=lambda d: order_map.get(d.id, len(order_map)))
         return docs
+
+    def folder_workspace_detail(self, folder_id: str, user_id: str) -> dict | None:
+        """Return Workspace metadata, PDF list, ownership flag, and shared groups (for owner or group member)."""
+        folder_info, is_owner = self.readable_folder(folder_id, user_id)
+        if not folder_info:
+            return None
+        owner_id = user_id if is_owner else str(folder_info.get("owner_id") or "")
+        try:
+            query = (
+                self.client.table("documents")
+                .select(
+                    "id,title,page_count,is_scanned_like,status,created_at,is_seed_protected,folder_id,study_packs(count)"
+                )
+                .eq("folder_id", folder_id)
+                .eq("status", "ready")
+                .order("created_at", desc=False)
+            )
+            if owner_id:
+                query = query.eq("user_id", owner_id)
+            doc_rows = query.execute().data
+        except APIError as exc:
+            if is_folder_column_missing(exc):
+                raise ApiProblem(503, FOLDERS_NOT_MIGRATED_DETAIL, FOLDERS_NOT_MIGRATED_CODE) from exc
+            raise
+
+        docs_payload = [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "page_count": row["page_count"],
+                "created_at": row["created_at"],
+                "status": row.get("status", "ready"),
+                "is_scanned_like": bool(row.get("is_scanned_like", False)),
+                "is_seed_protected": bool(row.get("is_seed_protected", False)),
+                "folder_id": row.get("folder_id"),
+                "study_packs": row.get("study_packs") or [],
+            }
+            for row in doc_rows
+        ]
+        shared_groups = self.list_groups_for_folder(folder_id, user_id)
+        return {
+            "folder": _folder_payload(folder_info),
+            "documents": docs_payload,
+            "is_owner": is_owner,
+            "shared_groups": shared_groups,
+        }
+
+    def get_folder_insights(self, folder_id: str) -> tuple[dict | None, bool]:
+        try:
+            row = first(
+                self.client.table("folder_insights")
+                .select("folder_id,user_id,summary_json,mindmap_json,study_pack_json,updated_at")
+                .eq("folder_id", folder_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            return row, True
+        except APIError as exc:
+            if is_shared_workspaces_table_missing(exc):
+                return None, False
+            raise
+
+    def upsert_folder_insights(
+        self,
+        folder_id: str,
+        user_id: str,
+        *,
+        summary_json: object = _UNSET,
+        mindmap_json: object = _UNSET,
+        study_pack_json: object = _UNSET,
+    ) -> bool:
+        """Upsert 1 canonical insights row per Workspace (owner-only). Gracefully no-ops if 007 not applied."""
+        existing, migrated = self.get_folder_insights(folder_id)
+        if not migrated:
+            return False
+        now_iso = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "folder_id": folder_id,
+            "user_id": user_id,
+            "summary_json": (existing.get("summary_json") if existing else None)
+            if summary_json is _UNSET
+            else summary_json,
+            "mindmap_json": (existing.get("mindmap_json") if existing else None)
+            if mindmap_json is _UNSET
+            else mindmap_json,
+            "study_pack_json": (existing.get("study_pack_json") if existing else None)
+            if study_pack_json is _UNSET
+            else study_pack_json,
+            "updated_at": now_iso,
+        }
+        try:
+            self.client.table("folder_insights").upsert(
+                payload,
+                on_conflict="folder_id",
+            ).execute()
+            return True
+        except APIError as exc:
+            if is_shared_workspaces_table_missing(exc):
+                return False
+            raise
 
     def load_chunks_for_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
         """Batch-load document_chunks for multiple documents without opening any PDF files."""
@@ -1198,9 +1403,24 @@ class CloudRepository:
             self._raise_if_groups_unmigrated(exc)
             member_rows, shared_rows = [], []
 
+        try:
+            shared_folder_rows = (
+                self.client.table("study_group_folders")
+                .select("folder_id,shared_by,shared_at,share_owner_notes")
+                .eq("group_id", group_id)
+                .order("shared_at", desc=True)
+                .execute()
+                .data
+            )
+        except APIError as sf_exc:
+            if not (is_shared_workspaces_table_missing(sf_exc) or is_groups_table_missing(sf_exc)):
+                raise
+            shared_folder_rows = []
+
         profile_ids = list(
             {row["user_id"] for row in member_rows}
             | {row["shared_by"] for row in shared_rows}
+            | {row["shared_by"] for row in shared_folder_rows}
         )
         display_names: dict[str, str] = {}
         if profile_ids:
@@ -1269,6 +1489,50 @@ class CloudRepository:
                 }
             )
 
+        folders_payload: list[dict] = []
+        folder_ids = [row["folder_id"] for row in shared_folder_rows]
+        if folder_ids:
+            try:
+                folder_rows = (
+                    self.client.table("folders")
+                    .select("id,name,color,user_id")
+                    .in_("id", folder_ids)
+                    .execute()
+                    .data
+                )
+                folders_by_id = {row["id"]: row for row in folder_rows}
+                folder_doc_rows = (
+                    self.client.table("documents")
+                    .select("folder_id")
+                    .in_("folder_id", folder_ids)
+                    .eq("status", "ready")
+                    .execute()
+                    .data
+                )
+                folder_doc_counts = Counter(
+                    row["folder_id"] for row in folder_doc_rows if row.get("folder_id")
+                )
+                for row in shared_folder_rows:
+                    f_info = folders_by_id.get(row["folder_id"])
+                    if not f_info:
+                        continue
+                    folders_payload.append(
+                        {
+                            "folder_id": row["folder_id"],
+                            "name": f_info["name"],
+                            "color": f_info.get("color", "yellow"),
+                            "owner_id": f_info.get("user_id") or row["shared_by"],
+                            "shared_by": row["shared_by"],
+                            "shared_by_name": display_names.get(row["shared_by"], "Student"),
+                            "shared_at": row["shared_at"],
+                            "document_count": folder_doc_counts.get(row["folder_id"], 0),
+                            "share_owner_notes": bool(row.get("share_owner_notes", False)),
+                        }
+                    )
+            except APIError as f_exc:
+                if not (is_folders_table_missing(f_exc) or is_folder_column_missing(f_exc)):
+                    raise
+
         return {
             "id": group["id"],
             "name": group["name"],
@@ -1280,6 +1544,7 @@ class CloudRepository:
             "created_at": group["created_at"],
             "members": members_payload,
             "documents": documents_payload,
+            "folders": folders_payload,
         }
 
     def regenerate_group_code(self, group_id: str, user_id: str) -> dict:
@@ -1583,6 +1848,262 @@ class CloudRepository:
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
 
+    def _raise_if_shared_workspaces_unmigrated(self, exc: APIError) -> None:
+        if is_shared_workspaces_table_missing(exc):
+            raise ApiProblem(
+                503,
+                WORKSPACES_007_NOT_MIGRATED_DETAIL,
+                WORKSPACES_007_NOT_MIGRATED_CODE,
+            ) from exc
+        self._raise_if_groups_unmigrated(exc)
+
+    def share_folder_with_group(
+        self,
+        group_id: str,
+        user_id: str,
+        folder_id: str,
+        *,
+        share_owner_notes: bool = False,
+    ) -> dict:
+        group = self._get_group_row(group_id)
+        if not group:
+            raise ApiProblem(404, "Study group not found.", "group_not_found")
+        if not self._get_membership_row(group_id, user_id):
+            raise ApiProblem(403, "Only group members can share workspaces to this group.", "not_a_member")
+
+        owned_folder = self.folder(folder_id, user_id)
+        if not owned_folder:
+            if self.is_folder_shared_with_user(folder_id, user_id):
+                raise ApiProblem(403, "You can only share workspaces you own.", "not_folder_owner")
+            raise ApiProblem(404, "Workspace not found.", "folder_not_found")
+
+        try:
+            existing = first(
+                self.client.table("study_group_folders")
+                .select("group_id,folder_id,shared_by,shared_at,share_owner_notes")
+                .eq("group_id", group_id)
+                .eq("folder_id", folder_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if existing:
+                if bool(existing.get("share_owner_notes", False)) != bool(share_owner_notes):
+                    updated = first(
+                        self.client.table("study_group_folders")
+                        .update({"share_owner_notes": bool(share_owner_notes)})
+                        .eq("group_id", group_id)
+                        .eq("folder_id", folder_id)
+                        .execute()
+                        .data
+                    )
+                    if updated:
+                        existing = updated
+                return {
+                    "group_id": existing["group_id"],
+                    "folder_id": existing["folder_id"],
+                    "shared_by": existing["shared_by"],
+                    "shared_at": existing["shared_at"],
+                    "share_owner_notes": bool(existing.get("share_owner_notes", False)),
+                }
+
+            inserted = first(
+                self.client.table("study_group_folders")
+                .insert(
+                    {
+                        "group_id": group_id,
+                        "folder_id": folder_id,
+                        "shared_by": user_id,
+                        "share_owner_notes": bool(share_owner_notes),
+                    }
+                )
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_shared_workspaces_unmigrated(exc)
+            inserted = None
+
+        if not inserted:
+            raise HTTPException(503, "Workspace could not be shared.")
+        return {
+            "group_id": inserted["group_id"],
+            "folder_id": inserted["folder_id"],
+            "shared_by": inserted["shared_by"],
+            "shared_at": inserted["shared_at"],
+            "share_owner_notes": bool(inserted.get("share_owner_notes", False)),
+        }
+
+    def update_shared_folder_settings(
+        self,
+        group_id: str,
+        user_id: str,
+        folder_id: str,
+        *,
+        share_owner_notes: bool,
+    ) -> dict:
+        group = self._get_group_row(group_id)
+        if not group:
+            raise ApiProblem(404, "Study group not found.", "group_not_found")
+        try:
+            shared = first(
+                self.client.table("study_group_folders")
+                .select("group_id,folder_id,shared_by")
+                .eq("group_id", group_id)
+                .eq("folder_id", folder_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_shared_workspaces_unmigrated(exc)
+            shared = None
+        if not shared:
+            raise ApiProblem(404, "Shared workspace not found in this group.", "shared_folder_not_found")
+
+        folder_row = first(
+            self.client.table("folders")
+            .select("id,user_id")
+            .eq("id", folder_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not folder_row:
+            raise ApiProblem(404, "Workspace not found.", "folder_not_found")
+        if folder_row.get("user_id") != user_id:
+            raise ApiProblem(
+                403,
+                "Only the workspace owner can change note sharing settings.",
+                "not_folder_owner",
+            )
+
+        try:
+            updated = first(
+                self.client.table("study_group_folders")
+                .update({"share_owner_notes": bool(share_owner_notes)})
+                .eq("group_id", group_id)
+                .eq("folder_id", folder_id)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_shared_workspaces_unmigrated(exc)
+            updated = None
+
+        if not updated:
+            raise ApiProblem(404, "Shared workspace not found in this group.", "shared_folder_not_found")
+        return {
+            "group_id": group_id,
+            "folder_id": folder_id,
+            "share_owner_notes": bool(updated.get("share_owner_notes", share_owner_notes)),
+        }
+
+    def unshare_folder_from_group(self, group_id: str, user_id: str, folder_id: str) -> None:
+        group = self._get_group_row(group_id)
+        if not group:
+            raise ApiProblem(404, "Study group not found.", "group_not_found")
+        try:
+            shared = first(
+                self.client.table("study_group_folders")
+                .select("group_id,folder_id,shared_by")
+                .eq("group_id", group_id)
+                .eq("folder_id", folder_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            self._raise_if_shared_workspaces_unmigrated(exc)
+            shared = None
+        if not shared:
+            raise ApiProblem(404, "Shared workspace not found in this group.", "shared_folder_not_found")
+
+        is_allowed = (
+            group["owner_id"] == user_id
+            or shared["shared_by"] == user_id
+            or self.folder(folder_id, user_id) is not None
+        )
+        if not is_allowed:
+            raise ApiProblem(403, "Not allowed to unshare this workspace.", "forbidden")
+
+        try:
+            self.client.table("study_group_folders").delete().eq("group_id", group_id).eq(
+                "folder_id", folder_id
+            ).execute()
+        except APIError as exc:
+            self._raise_if_shared_workspaces_unmigrated(exc)
+
+    def _is_document_in_group(self, group_id: str, document_id: str) -> tuple[bool, bool]:
+        """Return (is_shared_in_group, share_owner_notes_enabled) checking both direct doc & folder shares."""
+        is_shared = False
+        share_owner_notes = False
+        try:
+            shared_doc = first(
+                self.client.table("study_group_documents")
+                .select("document_id,share_owner_notes")
+                .eq("group_id", group_id)
+                .eq("document_id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            if shared_doc:
+                is_shared = True
+                share_owner_notes = bool(shared_doc.get("share_owner_notes", False))
+        except APIError as exc:
+            if is_notes_006_column_missing(exc):
+                shared_doc = first(
+                    self.client.table("study_group_documents")
+                    .select("document_id")
+                    .eq("group_id", group_id)
+                    .eq("document_id", document_id)
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                if shared_doc:
+                    is_shared = True
+            elif not (is_groups_table_missing(exc) or "unhandled mock route" in _api_error_text(exc)[1]):
+                raise
+
+        if is_shared and share_owner_notes:
+            return True, True
+
+        try:
+            doc_row = first(
+                self.client.table("documents")
+                .select("folder_id")
+                .eq("id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            folder_id = doc_row.get("folder_id") if doc_row else None
+            if folder_id:
+                shared_folder = first(
+                    self.client.table("study_group_folders")
+                    .select("folder_id,share_owner_notes")
+                    .eq("group_id", group_id)
+                    .eq("folder_id", str(folder_id))
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                if shared_folder:
+                    is_shared = True
+                    if bool(shared_folder.get("share_owner_notes", False)):
+                        share_owner_notes = True
+        except APIError as exc:
+            if not (
+                is_shared_workspaces_table_missing(exc)
+                or is_folder_column_missing(exc)
+                or is_groups_table_missing(exc)
+            ):
+                raise
+
+        return is_shared, share_owner_notes
+
     def list_slide_notes(
         self,
         group_id: str,
@@ -1637,16 +2158,8 @@ class CloudRepository:
         if not self._get_membership_row(group_id, user_id):
             raise ApiProblem(404, "Study group not found.", "group_not_found")
         try:
-            shared = first(
-                self.client.table("study_group_documents")
-                .select("document_id")
-                .eq("group_id", group_id)
-                .eq("document_id", document_id)
-                .limit(1)
-                .execute()
-                .data
-            )
-            if not shared:
+            is_in_group, _ = self._is_document_in_group(group_id, document_id)
+            if not is_in_group:
                 raise ApiProblem(404, "Document is not shared in this group.", "shared_document_not_found")
             payload = {
                 "group_id": group_id,
@@ -1754,23 +2267,9 @@ class CloudRepository:
             raise
 
         # Optionally include document owner's personal notes when share_owner_notes is enabled
+        # (via either study_group_documents OR study_group_folders)
         owner_notes: list[dict] = []
-        share_owner_notes = False
-        try:
-            shared_row = first(
-                self.client.table("study_group_documents")
-                .select("document_id,share_owner_notes")
-                .eq("group_id", group_id)
-                .eq("document_id", document_id)
-                .limit(1)
-                .execute()
-                .data
-            )
-            if shared_row:
-                share_owner_notes = bool(shared_row.get("share_owner_notes", False))
-        except APIError as exc:
-            if not (is_groups_table_missing(exc) or is_notes_006_column_missing(exc)):
-                raise
+        _, share_owner_notes = self._is_document_in_group(group_id, document_id)
 
         if share_owner_notes:
             doc_owner_id = owner_id
@@ -1897,8 +2396,73 @@ class CloudRepository:
         except APIError as exc:
             self._raise_if_groups_unmigrated(exc)
 
+    def list_groups_for_folder(self, folder_id: str, user_id: str) -> list[dict]:
+        """Return the caller's study groups in which `folder_id` is shared (gracefully [] if unmigrated)."""
+        try:
+            shared_rows = (
+                self.client.table("study_group_folders")
+                .select("group_id")
+                .eq("folder_id", folder_id)
+                .execute()
+                .data
+            )
+            if not shared_rows:
+                return []
+            shared_group_ids = list({row["group_id"] for row in shared_rows})
+            memberships = (
+                self.client.table("study_group_members")
+                .select("group_id,role")
+                .eq("user_id", user_id)
+                .in_("group_id", shared_group_ids)
+                .execute()
+                .data
+            )
+            if not memberships:
+                return []
+            role_by_group = {row["group_id"]: row["role"] for row in memberships}
+            group_ids = list(role_by_group.keys())
+            groups = (
+                self.client.table("study_groups")
+                .select("id,name,subject,invite_code,max_members,owner_id,created_at")
+                .in_("id", group_ids)
+                .order("created_at", desc=True)
+                .execute()
+                .data
+            )
+            all_members = (
+                self.client.table("study_group_members")
+                .select("group_id")
+                .in_("group_id", group_ids)
+                .execute()
+                .data
+            )
+            all_docs = (
+                self.client.table("study_group_documents")
+                .select("group_id")
+                .in_("group_id", group_ids)
+                .execute()
+                .data
+            )
+        except APIError as exc:
+            if is_shared_workspaces_table_missing(exc) or is_groups_table_missing(exc):
+                return []
+            raise
+
+        member_counts = Counter(row["group_id"] for row in all_members)
+        doc_counts = Counter(row["group_id"] for row in all_docs)
+        return [
+            self._group_summary_payload(
+                group,
+                role=role_by_group.get(group["id"], "member"),
+                member_count=member_counts.get(group["id"], 0),
+                document_count=doc_counts.get(group["id"], 0),
+            )
+            for group in groups
+        ]
+
     def list_groups_for_document(self, document_id: str, user_id: str) -> list[dict]:
-        """Return the caller's study groups in which `document_id` is shared (gracefully [] if unmigrated)."""
+        """Return caller's study groups where `document_id` (or its Workspace) is shared."""
+        shared_group_ids_set: set[str] = set()
         try:
             shared_rows = (
                 self.client.table("study_group_documents")
@@ -1907,9 +2471,43 @@ class CloudRepository:
                 .execute()
                 .data
             )
-            if not shared_rows:
+            shared_group_ids_set.update(row["group_id"] for row in shared_rows if row.get("group_id"))
+        except APIError as exc:
+            if is_groups_table_missing(exc):
                 return []
-            shared_group_ids = list({row["group_id"] for row in shared_rows})
+            raise
+
+        try:
+            doc_row = first(
+                self.client.table("documents")
+                .select("folder_id")
+                .eq("id", document_id)
+                .limit(1)
+                .execute()
+                .data
+            )
+            folder_id = doc_row.get("folder_id") if doc_row else None
+            if folder_id:
+                sf_rows = (
+                    self.client.table("study_group_folders")
+                    .select("group_id")
+                    .eq("folder_id", str(folder_id))
+                    .execute()
+                    .data
+                )
+                shared_group_ids_set.update(row["group_id"] for row in sf_rows if row.get("group_id"))
+        except APIError as exc:
+            if not (
+                is_shared_workspaces_table_missing(exc)
+                or is_folder_column_missing(exc)
+                or is_groups_table_missing(exc)
+            ):
+                raise
+
+        if not shared_group_ids_set:
+            return []
+        try:
+            shared_group_ids = list(shared_group_ids_set)
             memberships = (
                 self.client.table("study_group_members")
                 .select("group_id,role")
@@ -1991,6 +2589,23 @@ class CloudRepository:
         except Exception:
             return None
 
+    def _maybe_prune_expired_usage_counters(self, now_utc: datetime) -> None:
+        """Best-effort opportunistic cleanup of expired `usage_counters` rows (throttled every 5m)."""
+        now_mono = time.monotonic()
+        if (
+            self._last_usage_prune_ts > 0.0
+            and now_mono - self._last_usage_prune_ts < USAGE_PRUNE_INTERVAL_SECONDS
+        ):
+            return
+        self._last_usage_prune_ts = now_mono
+        try:
+            self.client.table("usage_counters").delete().lt(
+                "expires_at", now_utc.isoformat()
+            ).execute()
+        except Exception:
+            # Never block or fail the main request on best-effort cleanup
+            pass
+
     def increment_usage_counter(self, bucket_key: str, expires_at_iso: str) -> int | None:
         """
         Increment a persistent rate-limit counter in `usage_counters`.
@@ -2020,16 +2635,19 @@ class CloudRepository:
                     self.client.table("usage_counters").update(
                         {"count": new_count}
                     ).eq("bucket_key", bucket_key).execute()
+                    self._maybe_prune_expired_usage_counters(now_utc)
                     return new_count
                 self.client.table("usage_counters").update(
                     {"count": 1, "expires_at": expires_at_iso}
                 ).eq("bucket_key", bucket_key).execute()
+                self._maybe_prune_expired_usage_counters(now_utc)
                 return 1
 
             self.client.table("usage_counters").upsert(
                 {"bucket_key": bucket_key, "count": 1, "expires_at": expires_at_iso},
                 on_conflict="bucket_key",
             ).execute()
+            self._maybe_prune_expired_usage_counters(now_utc)
             return 1
         except Exception:
             return None

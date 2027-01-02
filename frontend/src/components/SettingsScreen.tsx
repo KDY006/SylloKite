@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -38,9 +38,9 @@ import {
 } from "./StudyToolsProvider";
 import { TopPreferencesBar } from "./TopPreferencesBar";
 import { accountCopy } from "@/lib/account-copy";
+import { useAiQuota } from "@/lib/ai-quota-store";
 import {
   deleteAccount,
-  fetchAiQuota,
   getByokKey,
   setByokKey,
   updateCredentials,
@@ -48,9 +48,8 @@ import {
 } from "@/lib/api";
 import { formatAiModelName } from "@/lib/messages";
 import { browserAuth, clearSessionOnlyMarkers } from "@/lib/supabase/browser";
-import type { AiQuotaStatus } from "@/lib/types";
 
-type SettingsTab = "profile" | "preferences" | "security" | "account";
+export type SettingsTab = "profile" | "preferences" | "security" | "account";
 
 const fieldClass =
   "mt-1.5 w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2 text-sm text-ink transition focus:border-accent disabled:cursor-not-allowed disabled:opacity-60";
@@ -58,7 +57,7 @@ const fieldClass =
 const passwordFieldClass =
   "w-full rounded-xl border border-line-strong bg-canvas py-2 pl-3.5 pr-10 text-sm text-ink transition focus:border-accent disabled:cursor-not-allowed disabled:opacity-60";
 
-export function SettingsScreen() {
+export function SettingsScreen({ initialTab = "profile" }: { initialTab?: SettingsTab }) {
   const router = useRouter();
   const profile = useAccountProfile();
   const setProfile = useSetAccountProfile();
@@ -75,7 +74,7 @@ export function SettingsScreen() {
   } = useStudyTools();
   const copy = accountCopy[locale];
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   const isManaged = Boolean(profile?.is_demo);
   const currentName = getDisplayName(profile);
@@ -95,47 +94,16 @@ export function SettingsScreen() {
   const [byokFlash, setByokFlash] = useState(false);
   const [showByok, setShowByok] = useState(false);
 
-  // AI Quota card state
-  const [quota, setQuota] = useState<AiQuotaStatus | null>(null);
-  const [quotaError, setQuotaError] = useState(false);
-  const [quotaLoaded, setQuotaLoaded] = useState(false);
-  const [quotaRefreshing, setQuotaRefreshing] = useState(false);
-
-  useEffect(() => {
-    if (activeTab !== "preferences") return;
-    let active = true;
-    fetchAiQuota()
-      .then((data) => {
-        if (!active) return;
-        setQuota(data);
-        setQuotaError(false);
-        setQuotaLoaded(true);
-      })
-      .catch(() => {
-        if (!active) return;
-        setQuotaError(true);
-        setQuotaLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeTab]);
-
-  const handleRefreshQuota = useCallback(async () => {
-    if (quotaRefreshing) return;
-    setQuotaRefreshing(true);
-    try {
-      const data = await fetchAiQuota();
-      setQuota(data);
-      setQuotaError(false);
-      setQuotaLoaded(true);
-    } catch {
-      setQuotaError(true);
-      setQuotaLoaded(true);
-    } finally {
-      setQuotaRefreshing(false);
-    }
-  }, [quotaRefreshing]);
+  // Shared AI Quota state (synced across Workspace header pill & Settings)
+  const {
+    quota,
+    activeModel,
+    usedFallbackModel,
+    loaded: quotaLoaded,
+    error: quotaError,
+    refreshing: quotaRefreshing,
+    refresh: handleRefreshQuota,
+  } = useAiQuota(activeTab === "preferences");
 
   // Credentials state
   const [newEmail, setNewEmail] = useState("");
@@ -720,7 +688,7 @@ export function SettingsScreen() {
                           quota.rpd_limit > 0 ? quota.rpd_used / quota.rpd_limit : 0;
                         const rpdPct = Math.min(100, Math.max(0, Math.round(rpdRatio * 100)));
                         const rpdBarColor =
-                          rpdRatio > 0.9
+                          rpdRatio >= 0.9
                             ? "bg-danger"
                             : rpdRatio >= 0.7
                               ? "bg-warning"
@@ -733,14 +701,21 @@ export function SettingsScreen() {
                           <div className="mt-3.5 space-y-3">
                             <div className="grid gap-2.5 sm:grid-cols-2">
                               <div className="rounded-xl border border-line bg-surface px-3 py-2">
-                                <p className="text-[11px] font-medium text-subtle">
-                                  {copy.aiQuotaActiveModel}
-                                </p>
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <p className="text-[11px] font-medium text-subtle">
+                                    {copy.aiQuotaActiveModel}
+                                  </p>
+                                  {usedFallbackModel && (
+                                    <span className="rounded-full border border-warning-line bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                                      {t.aiQuotaFallbackBadge}
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="mt-0.5 text-xs font-semibold text-ink">
-                                  {formatAiModelName(quota.model)}
+                                  {formatAiModelName(activeModel || quota.model)}
                                 </p>
                                 <p className="mt-0.5 truncate font-mono text-[10px] text-subtle">
-                                  {quota.model}
+                                  {activeModel || quota.model}
                                 </p>
                               </div>
 
@@ -770,7 +745,7 @@ export function SettingsScreen() {
                                     </span>
                                     <span
                                       className={`font-mono font-semibold tabular-nums ${
-                                        rpdRatio > 0.9
+                                        rpdRatio >= 0.9
                                           ? "text-danger"
                                           : rpdRatio >= 0.7
                                             ? "text-warning"

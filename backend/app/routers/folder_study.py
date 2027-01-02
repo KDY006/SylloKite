@@ -10,6 +10,7 @@ from app.core.auth import CurrentAccount
 from app.core.config import Settings
 from app.core.deps import quota_recorder_for, repo_for, resolve_gemini_api_key
 from app.core.rate_limit import RateLimitAction, enforce_ai_rate_limit
+from app.services.insights import start_ai_call_trace
 from app.services.study_ai import (
     MAX_FOLDER_STUDY_DOCS,
     MIN_FOLDER_STUDY_DOCS,
@@ -55,6 +56,8 @@ class FolderSummaryResponse(BaseModel):
     sources: list[FolderStudySource]
     ai_fallback: bool
     fallback_reason: str | None = None
+    model_used: str | None = None
+    usage: dict[str, int] | None = None
 
 
 class FolderMindmapResponse(BaseModel):
@@ -62,6 +65,8 @@ class FolderMindmapResponse(BaseModel):
     used_document_ids: list[str]
     ai_fallback: bool
     fallback_reason: str | None = None
+    model_used: str | None = None
+    usage: dict[str, int] | None = None
 
 
 class FolderStudyCitation(BaseModel):
@@ -97,6 +102,27 @@ class FolderStudyPackResponse(BaseModel):
     used_document_ids: list[str]
     ai_fallback: bool
     fallback_reason: str | None = None
+    model_used: str | None = None
+    usage: dict[str, int] | None = None
+
+
+class FolderInsightsResponse(BaseModel):
+    summary: dict[str, Any] | None = None
+    mindmap: dict[str, Any] | None = None
+    study_pack: dict[str, Any] | None = None
+    updated_at: str | None = None
+    migrated: bool = True
+
+
+def _resolve_readable_folder(repo: Any, folder_id: str, user_id: str) -> tuple[dict[str, Any], bool]:
+    if hasattr(repo, "readable_folder"):
+        folder, is_owner = repo.readable_folder(folder_id, user_id)
+    else:
+        folder = repo.folder(folder_id, user_id)
+        is_owner = folder is not None
+    if not folder:
+        raise ApiProblem(404, "Folder not found.", "folder_not_found")
+    return folder, is_owner
 
 
 def _resolve_folder_study_docs(
@@ -106,11 +132,9 @@ def _resolve_folder_study_docs(
     account: CurrentAccount,
     *,
     action: RateLimitAction,
-) -> tuple[Any, dict[str, Any], list[StoredDocument]]:
+) -> tuple[Any, dict[str, Any], bool, list[StoredDocument]]:
     repo = repo_for(request)
-    folder = repo.folder(str(folder_id), account.id)
-    if not folder:
-        raise ApiProblem(404, "Folder not found.", "folder_not_found")
+    folder, is_owner = _resolve_readable_folder(repo, str(folder_id), account.id)
 
     requested_ids: list[str] | None = None
     if body.document_ids is not None:
@@ -128,7 +152,7 @@ def _resolve_folder_study_docs(
                 "min_two_documents",
             )
 
-    docs = repo.folder_documents(str(folder_id), account.id, requested_ids)
+    docs = repo.folder_documents(str(folder_id), account.id, requested_ids, allow_shared=True)
     if requested_ids is None:
         docs = docs[:MAX_FOLDER_STUDY_DOCS]
 
@@ -150,7 +174,41 @@ def _resolve_folder_study_docs(
     for doc in docs:
         doc.chunks = chunks_by_doc.get(doc.id, [])
 
-    return repo, folder, docs
+    return repo, folder, is_owner, docs
+
+
+@router.get("/folders/{folder_id}/insights", response_model=FolderInsightsResponse)
+def get_folder_insights(
+    folder_id: UUID,
+    request: Request,
+    account: CurrentAccount,
+) -> dict[str, Any]:
+    repo = repo_for(request)
+    _resolve_readable_folder(repo, str(folder_id), account.id)
+    if not hasattr(repo, "get_folder_insights"):
+        return {
+            "summary": None,
+            "mindmap": None,
+            "study_pack": None,
+            "updated_at": None,
+            "migrated": False,
+        }
+    row, migrated = repo.get_folder_insights(str(folder_id))
+    if not row:
+        return {
+            "summary": None,
+            "mindmap": None,
+            "study_pack": None,
+            "updated_at": None,
+            "migrated": migrated,
+        }
+    return {
+        "summary": row.get("summary_json"),
+        "mindmap": row.get("mindmap_json"),
+        "study_pack": row.get("study_pack_json"),
+        "updated_at": row.get("updated_at"),
+        "migrated": migrated,
+    }
 
 
 @router.post("/folders/{folder_id}/summary", response_model=FolderSummaryResponse)
@@ -163,7 +221,7 @@ def synthesize_folder_summary(
     x_gemini_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
-    repo, folder, docs = _resolve_folder_study_docs(
+    repo, folder, is_owner, docs = _resolve_folder_study_docs(
         folder_id,
         body,
         request,
@@ -173,6 +231,7 @@ def synthesize_folder_summary(
     api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
     language = study_language(accept_language)
 
+    trace = start_ai_call_trace()
     summary_md, sources, ai_fallback, fallback_reason = generate_folder_summary(
         folder_name=str(folder.get("name") or "Workspace"),
         docs=docs,
@@ -182,13 +241,18 @@ def synthesize_folder_summary(
         fallback_model=settings.gemini_model_fallback,
         on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
     )
-    return {
+    payload = {
         "summary_md": summary_md,
         "used_document_ids": [doc.id for doc in docs],
         "sources": sources,
         "ai_fallback": ai_fallback,
         "fallback_reason": fallback_reason,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
     }
+    if is_owner and hasattr(repo, "upsert_folder_insights"):
+        repo.upsert_folder_insights(str(folder_id), account.id, summary_json=payload)
+    return payload
 
 
 @router.post("/folders/{folder_id}/mindmap", response_model=FolderMindmapResponse)
@@ -201,7 +265,7 @@ def synthesize_folder_mindmap(
     x_gemini_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
-    repo, folder, docs = _resolve_folder_study_docs(
+    repo, folder, is_owner, docs = _resolve_folder_study_docs(
         folder_id,
         body,
         request,
@@ -211,6 +275,7 @@ def synthesize_folder_mindmap(
     api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
     language = study_language(accept_language)
 
+    trace = start_ai_call_trace()
     root, ai_fallback, fallback_reason = generate_folder_mindmap(
         folder_name=str(folder.get("name") or "Workspace"),
         docs=docs,
@@ -220,12 +285,17 @@ def synthesize_folder_mindmap(
         fallback_model=settings.gemini_model_fallback,
         on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
     )
-    return {
+    payload = {
         "root": root,
         "used_document_ids": [doc.id for doc in docs],
         "ai_fallback": ai_fallback,
         "fallback_reason": fallback_reason,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
     }
+    if is_owner and hasattr(repo, "upsert_folder_insights"):
+        repo.upsert_folder_insights(str(folder_id), account.id, mindmap_json=payload)
+    return payload
 
 
 @router.post("/folders/{folder_id}/study-pack", response_model=FolderStudyPackResponse)
@@ -238,7 +308,7 @@ def synthesize_folder_study_pack(
     x_gemini_api_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     settings: Settings = request.app.state.settings
-    repo, folder, docs = _resolve_folder_study_docs(
+    repo, folder, is_owner, docs = _resolve_folder_study_docs(
         folder_id,
         body,
         request,
@@ -248,6 +318,7 @@ def synthesize_folder_study_pack(
     api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
     language = study_language(accept_language)
 
+    trace = start_ai_call_trace()
     title, summary, flashcards, quizzes, ai_fallback, fallback_reason = generate_folder_study_pack(
         folder_name=str(folder.get("name") or "Workspace"),
         docs=docs,
@@ -261,7 +332,7 @@ def synthesize_folder_study_pack(
         question_count=body.question_count,
         question_types=body.question_types,
     )
-    return {
+    payload = {
         "title": title,
         "summary": summary,
         "flashcards": flashcards,
@@ -269,7 +340,35 @@ def synthesize_folder_study_pack(
         "used_document_ids": [doc.id for doc in docs],
         "ai_fallback": ai_fallback,
         "fallback_reason": fallback_reason,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
     }
+    if is_owner and hasattr(repo, "upsert_folder_insights"):
+        merged_pack = payload
+        if body.target != "both" and hasattr(repo, "get_folder_insights"):
+            existing_row, _ = repo.get_folder_insights(str(folder_id))
+            existing_pack = (
+                existing_row.get("study_pack_json")
+                if isinstance(existing_row, dict)
+                else None
+            )
+            if isinstance(existing_pack, dict):
+                merged_pack = {
+                    **payload,
+                    "flashcards": (
+                        flashcards
+                        if body.target == "flashcards"
+                        else existing_pack.get("flashcards") or flashcards
+                    ),
+                    "quizzes": (
+                        quizzes
+                        if body.target == "questions"
+                        else existing_pack.get("quizzes") or quizzes
+                    ),
+                    "summary": summary or existing_pack.get("summary") or "",
+                }
+        repo.upsert_folder_insights(str(folder_id), account.id, study_pack_json=merged_pack)
+    return payload
 
 
 @router.post("/folders/{folder_id}/exam-attempts", status_code=201)
@@ -283,16 +382,14 @@ def record_folder_exam_attempt(
     if body.score > body.total_questions:
         raise HTTPException(422, "Score cannot exceed total_questions.")
     repo = repo_for(request)
-    folder = repo.folder(str(folder_id), account.id)
-    if not folder:
-        raise ApiProblem(404, "Folder not found.", "folder_not_found")
+    folder, _is_owner = _resolve_readable_folder(repo, str(folder_id), account.id)
 
     requested_ids = (
         list(dict.fromkeys(str(doc_id) for doc_id in body.document_ids))
         if body.document_ids is not None
         else None
     )
-    docs = repo.folder_documents(str(folder_id), account.id, requested_ids)
+    docs = repo.folder_documents(str(folder_id), account.id, requested_ids, allow_shared=True)
     if not docs:
         raise ApiProblem(400, "No valid PDF documents found in this folder.", "empty_folder_chat")
 

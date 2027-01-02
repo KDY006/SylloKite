@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -13,6 +14,48 @@ from google.genai import types
 from app.storage.repository import StoredDocument
 
 logger = logging.getLogger(__name__)
+
+_ACTIVE_CALL_TRACE: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "syllokite_ai_call_trace",
+    default=None,
+)
+
+
+def start_ai_call_trace() -> dict[str, Any]:
+    """Start a per-request trace dict populated by call_gemini_text_with_reason."""
+    trace: dict[str, Any] = {"model_used": None, "usage": None}
+    _ACTIVE_CALL_TRACE.set(trace)
+    return trace
+
+
+def _extract_usage_dict(response: Any) -> dict[str, int] | None:
+    um = getattr(response, "usage_metadata", None)
+    if um is None:
+        return None
+    out: dict[str, int] = {}
+    for attr, key in (
+        ("prompt_token_count", "prompt_tokens"),
+        ("candidates_token_count", "output_tokens"),
+        ("total_token_count", "total_tokens"),
+    ):
+        val = getattr(um, attr, None)
+        if val is None and isinstance(um, dict):
+            val = um.get(attr)
+        if isinstance(val, int) and val >= 0:
+            out[key] = val
+    return out or None
+
+
+def _record_call_trace(
+    call_meta: dict[str, Any] | None,
+    *,
+    model_used: str | None,
+    usage: dict[str, int] | None,
+) -> None:
+    for target in (call_meta, _ACTIVE_CALL_TRACE.get()):
+        if target is not None:
+            target["model_used"] = model_used
+            target["usage"] = usage
 
 MAX_TOC_PAGE_CHARS = 280
 MAX_TOC_TOTAL_CHARS = 25_000
@@ -444,6 +487,7 @@ def call_gemini_text_with_reason(
     temperature: float | None = None,
     fallback_model: str = "",
     on_api_call: Callable[[], None] | None = None,
+    call_meta: dict[str, Any] | None = None,
 ) -> tuple[str | None, bool, str | None]:
     """
     Call Gemini via google.genai SDK with resilient auto-fallback & retry:
@@ -451,9 +495,12 @@ def call_gemini_text_with_reason(
     - Supports explicit `response_mime_type` (e.g. `"application/json"`) so Gemini auto-escapes JSON.
     - Switches to `fallback_model` on 429, 503 UNAVAILABLE, 500/502/504, timeout, or 404.
     - If both primary and fallback hit transient 503/5xx/timeout errors, waits ~1s and retries once.
+    - Counts quota only when the request actually reaches the model (never on pre-call/network/404 errors).
+    - Records actual `model_used` and `usage` into `call_meta` and the active request trace.
     - Logs full traceback (`exc_info=True`) without leaking API keys.
     Returns (text_or_none, used_fallback, error_code_or_none).
     """
+    _record_call_trace(call_meta, model_used=None, usage=None)
     if not api_key:
         logger.info(
             "Gemini API key is not configured (model='%s'); using deterministic fallback.",
@@ -464,9 +511,7 @@ def call_gemini_text_with_reason(
     def _redact(exc: Exception) -> str:
         return str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
 
-    def _invoke(client: Any, target_model: str) -> str | None:
-        if on_api_call is not None:
-            on_api_call()
+    def _invoke(client: Any, target_model: str) -> tuple[str | None, dict[str, int] | None]:
         config = _build_generate_config(
             target_model,
             json_mode=json_mode,
@@ -474,24 +519,51 @@ def call_gemini_text_with_reason(
             system_instruction=system_instruction,
             temperature=temperature,
         )
-        response = client.models.generate_content(
-            model=target_model,
-            contents=prompt,
-            config=config,
-        )
+        try:
+            response = client.models.generate_content(
+                model=target_model,
+                contents=prompt,
+                config=config,
+            )
+        except Exception as exc:
+            # Record quota only when the request reached Gemini and hit an API-level 429/5xx response,
+            # avoiding false increments on pre-call errors, network failures, or 404 model_not_found.
+            if on_api_call is not None and (
+                _is_rate_limit_error(exc) or _error_status_code(exc) in {500, 502, 503, 504}
+            ):
+                on_api_call()
+            raise
+        if on_api_call is not None:
+            on_api_call()
+        usage = _extract_usage_dict(response)
         text = getattr(response, "text", None)
         if isinstance(text, str) and text.strip():
-            return text.strip()
+            return text.strip(), usage
         logger.warning(
             "Gemini model '%s' returned an empty response; using deterministic fallback.",
             target_model,
         )
-        return None
+        return None, usage
 
-    client = genai.Client(api_key=api_key)
     try:
-        text = _invoke(client, model)
+        client = genai.Client(api_key=api_key)
+    except Exception as exc:
+        err_msg = _redact(exc)
+        err_code = _classify_gemini_error(exc)
+        logger.warning(
+            "Failed to initialize Gemini client for model '%s' (%s / %s: %s); falling back.",
+            model,
+            err_code,
+            type(exc).__name__,
+            err_msg[:300],
+            exc_info=True,
+        )
+        return None, True, err_code
+
+    try:
+        text, usage = _invoke(client, model)
         if text is not None:
+            _record_call_trace(call_meta, model_used=model, usage=usage)
             return text, False, None
         return None, True, "empty_response"
     except Exception as exc:
@@ -511,8 +583,9 @@ def call_gemini_text_with_reason(
                 exc_info=True,
             )
             try:
-                fb_text = _invoke(client, fallback_model)
+                fb_text, fb_usage = _invoke(client, fallback_model)
                 if fb_text is not None:
+                    _record_call_trace(call_meta, model_used=fallback_model, usage=fb_usage)
                     return fb_text, False, None
                 return None, True, "empty_response"
             except Exception as fb_exc:
@@ -540,8 +613,11 @@ def call_gemini_text_with_reason(
                     )
                     time.sleep(1.0)
                     try:
-                        retry_text = _invoke(client, retry_model)
+                        retry_text, retry_usage = _invoke(client, retry_model)
                         if retry_text is not None:
+                            _record_call_trace(
+                                call_meta, model_used=retry_model, usage=retry_usage
+                            )
                             return retry_text, False, None
                         return None, True, "empty_response"
                     except Exception as retry_exc:
@@ -570,8 +646,9 @@ def call_gemini_text_with_reason(
             )
             time.sleep(1.0)
             try:
-                retry_text = _invoke(client, model)
+                retry_text, retry_usage = _invoke(client, model)
                 if retry_text is not None:
+                    _record_call_trace(call_meta, model_used=model, usage=retry_usage)
                     return retry_text, False, None
                 return None, True, "empty_response"
             except Exception as retry_exc:

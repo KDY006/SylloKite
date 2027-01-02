@@ -513,3 +513,59 @@ def test_ai_quota_endpoint_and_server_vs_byok_tracking(env, monkeypatch) -> None
     mem_quota = client.get("/api/ai/quota").json()
     assert mem_quota["rpd_used"] == 1
     assert mem_quota["rpm_used"] == 1
+
+
+def test_ai_responses_include_actual_fallback_model_and_skip_precall_errors(env, monkeypatch) -> None:
+    client, as_user, backend, owner, _, _, _, _ = env
+    doc = backend.seed_document(user_id=owner.id, title="Fallback Model Tracking")
+    doc_id = doc["id"]
+    as_user(owner)
+
+    # 1. Pre-call client initialization error must NOT increment usage_counters
+    class BrokenClient:
+        def __init__(self, api_key: str) -> None:
+            raise RuntimeError("Client init failed before reaching model")
+
+    monkeypatch.setattr(insights_service.genai, "Client", BrokenClient)
+    err_chat = client.post(
+        "/api/chat",
+        json={"document_id": doc_id, "question": "Does this count?"},
+    )
+    assert err_chat.status_code == 200
+    assert err_chat.json()["ai_fallback"] is True
+    assert err_chat.json()["model_used"] is None
+    assert client.get("/api/ai/quota").json()["rpd_used"] == 0
+
+    # 2. Primary 404 -> falls back to gemini-3.1-flash-lite: counts ONLY 1 call & reports actual model_used + usage
+    class FallbackModels:
+        def generate_content(self, *, model, contents, config):
+            if model == "gemini-3.5-flash-lite":
+                err = RuntimeError("404 NOT_FOUND: model not found")
+                err.status_code = 404  # type: ignore[attr-defined]
+                raise err
+            return SimpleNamespace(
+                text=json.dumps({"answer": "Gradient descent minimizes loss [1].", "citations": []}),
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=120,
+                    candidates_token_count=45,
+                    total_token_count=165,
+                ),
+            )
+
+    class FallbackClient:
+        def __init__(self, api_key: str) -> None:
+            self.models = FallbackModels()
+
+    monkeypatch.setattr(insights_service.genai, "Client", FallbackClient)
+    ok_chat = client.post(
+        "/api/chat",
+        json={"document_id": doc_id, "question": "Explain gradient descent"},
+    )
+    assert ok_chat.status_code == 200
+    body = ok_chat.json()
+    assert body["ai_fallback"] is False
+    assert body["model_used"] == "gemini-3.1-flash-lite"
+    assert body["usage"] == {"prompt_tokens": 120, "output_tokens": 45, "total_tokens": 165}
+    # 404 on primary must not increment quota; only the successful fallback call increments once
+    assert client.get("/api/ai/quota").json()["rpd_used"] == 1
+

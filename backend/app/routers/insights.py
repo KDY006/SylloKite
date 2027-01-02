@@ -19,6 +19,7 @@ from app.services.insights import (
     generate_mindmap_with_status,
     generate_summary_with_status,
     generate_toc_with_status,
+    start_ai_call_trace,
 )
 from app.storage.cloud import ApiProblem
 from app.study_tools.localization import study_language
@@ -94,6 +95,7 @@ def create_document_toc(
     settings: Settings = request.app.state.settings
     locale = study_language(accept_language).locale
     api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
+    trace = start_ai_call_trace()
     toc, ai_fallback = generate_toc_with_status(
         doc,
         locale=locale,
@@ -106,7 +108,13 @@ def create_document_toc(
     if repo is not None:
         repo.upsert_document_insights(doc.id, doc.user_id or account.id, {"toc_json": toc})
 
-    return {"toc": toc, "cached": False, "ai_fallback": ai_fallback}
+    return {
+        "toc": toc,
+        "cached": False,
+        "ai_fallback": ai_fallback,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
+    }
 
 
 @router.post("/documents/{document_id}/summary")
@@ -141,6 +149,7 @@ def create_document_summary(
                 "invalid_page_range",
             )
         enforce_ai_rate_limit(request, action="insights", account_id=account.id, repo=repo)
+        trace = start_ai_call_trace()
         summary_md, ai_fallback = generate_summary_with_status(
             doc,
             locale=locale,
@@ -161,6 +170,8 @@ def create_document_summary(
             "end_page": e_page,
             "cached": False,
             "ai_fallback": ai_fallback,
+            "model_used": None if ai_fallback else trace.get("model_used"),
+            "usage": trace.get("usage"),
         }
 
     if req.scope == "page":
@@ -171,6 +182,7 @@ def create_document_summary(
                 "invalid_page",
             )
         enforce_ai_rate_limit(request, action="insights", account_id=account.id, repo=repo)
+        trace = start_ai_call_trace()
         summary_md, ai_fallback = generate_summary_with_status(
             doc,
             locale=locale,
@@ -187,6 +199,8 @@ def create_document_summary(
             "page": req.page,
             "cached": False,
             "ai_fallback": ai_fallback,
+            "model_used": None if ai_fallback else trace.get("model_used"),
+            "usage": trace.get("usage"),
         }
 
     if not req.force and repo is not None:
@@ -202,6 +216,7 @@ def create_document_summary(
             }
 
     enforce_ai_rate_limit(request, action="insights", account_id=account.id, repo=repo)
+    trace = start_ai_call_trace()
     summary_md, ai_fallback = generate_summary_with_status(
         doc,
         locale=locale,
@@ -221,6 +236,8 @@ def create_document_summary(
         "page": None,
         "cached": False,
         "ai_fallback": ai_fallback,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
     }
 
 
@@ -247,6 +264,7 @@ def create_document_mindmap(
     settings: Settings = request.app.state.settings
     locale = study_language(accept_language).locale
     api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
+    trace = start_ai_call_trace()
     mindmap, ai_fallback = generate_mindmap_with_status(
         doc,
         locale=locale,
@@ -259,4 +277,10 @@ def create_document_mindmap(
     if repo is not None:
         repo.upsert_document_insights(doc.id, doc.user_id or account.id, {"mindmap_json": mindmap})
 
-    return {"mindmap": mindmap, "cached": False, "ai_fallback": ai_fallback}
+    return {
+        "mindmap": mindmap,
+        "cached": False,
+        "ai_fallback": ai_fallback,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
+    }

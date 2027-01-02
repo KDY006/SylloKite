@@ -10,6 +10,7 @@ from app.core.auth import CurrentAccount
 from app.core.config import Settings
 from app.core.deps import quota_recorder_for, repo_for, resolve_gemini_api_key
 from app.core.rate_limit import enforce_ai_rate_limit
+from app.services.insights import start_ai_call_trace
 from app.services.study_ai import (
     MAX_FOLDER_CHAT_DOCS,
     MAX_FOLDER_CHAT_HISTORY,
@@ -62,6 +63,8 @@ class FolderChatResponse(BaseModel):
     used_document_ids: list[str]
     ai_fallback: bool
     fallback_reason: str | None = None
+    model_used: str | None = None
+    usage: dict[str, int] | None = None
 
 
 @router.post("/folders/{folder_id}/chat", response_model=FolderChatResponse)
@@ -76,7 +79,11 @@ def chat_with_folder(
     settings: Settings = request.app.state.settings
     repo = repo_for(request)
 
-    folder = repo.folder(str(folder_id), account.id)
+    folder: dict | None = None
+    if hasattr(repo, "readable_folder"):
+        folder, _is_owner = repo.readable_folder(str(folder_id), account.id)
+    else:
+        folder = repo.folder(str(folder_id), account.id)
     if not folder:
         raise ApiProblem(404, "Folder not found.", "folder_not_found")
 
@@ -90,7 +97,7 @@ def chat_with_folder(
                 "too_many_documents",
             )
 
-    docs = repo.folder_documents(str(folder_id), account.id, requested_ids)
+    docs = repo.folder_documents(str(folder_id), account.id, requested_ids, allow_shared=True)
     if requested_ids is None:
         docs = docs[:MAX_FOLDER_CHAT_DOCS]
 
@@ -120,6 +127,7 @@ def chat_with_folder(
         for turn in (body.history or [])[-MAX_FOLDER_CHAT_HISTORY:]
     ]
 
+    trace = start_ai_call_trace()
     answer, citations, ai_fallback, fallback_reason = generate_folder_chat_reply(
         folder_name=str(folder.get("name") or "Subject"),
         docs=docs,
@@ -138,4 +146,6 @@ def chat_with_folder(
         "used_document_ids": [doc.id for doc in docs],
         "ai_fallback": ai_fallback,
         "fallback_reason": fallback_reason,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
     }

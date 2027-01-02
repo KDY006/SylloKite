@@ -224,15 +224,15 @@ export function AppShell({
         }`}
       >
         <div
-          className={`flex h-full w-full items-stretch justify-between gap-3 ${
+          className={`flex h-full w-full items-stretch justify-between ${
             isConstrainedHeader
-              ? "mx-auto max-w-7xl px-4 sm:px-6 lg:px-8"
-              : "px-4 xl:px-5"
+              ? "mx-auto max-w-7xl gap-3 px-4 sm:px-6 lg:px-8"
+              : "gap-3 px-4 xl:gap-5 xl:px-6"
           }`}
         >
         {/* Left: Workspace Context OR Brand + 4 Top Binder-Tabs */}
         {hasCustomWorkspaceHeader ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2 lg:max-w-[34%]">
+          <div className="flex min-w-0 flex-1 items-center gap-2 pr-1">
             {headerLeft}
           </div>
         ) : (
@@ -369,11 +369,17 @@ export function AppShell({
 
         {/* Center: Contextual Binder Tabs (Workspace modes) */}
         {headerCenter && (
-          <div className="flex h-full shrink-0 items-end pt-2">{headerCenter}</div>
+          <div className="flex h-full shrink-0 items-end px-1 pt-2 xl:px-3">
+            {headerCenter}
+          </div>
         )}
 
         {/* Right: Contextual Actions + TopUtilityBar + Account Avatar Popover */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div
+          className={`flex shrink-0 items-center ${
+            hasCustomWorkspaceHeader ? "gap-1.5 xl:gap-2" : "gap-2"
+          }`}
+        >
           {headerRight}
 
           {accountId ? (

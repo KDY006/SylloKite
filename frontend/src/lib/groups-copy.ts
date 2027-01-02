@@ -65,6 +65,41 @@ const en = {
   deleteGroupButton: "Delete group",
   leaveGroupButton: "Leave group",
 
+  // Shared workspaces section (primary)
+  sharedWorkspacesTitle: "Shared Workspaces",
+  shareWorkspaceButton: "Share Workspace from Library",
+  emptyWorkspacesTitle: "No shared Workspaces yet",
+  emptyWorkspacesDescription:
+    "Share an entire Workspace from your Library so classmates can read all its PDFs, reuse your AI Summary, Mindmap & Study Pack, and pin slide notes together — with zero file duplication.",
+  pdfsCount: (n: number) => `${n} ${n === 1 ? "PDF" : "PDFs"}`,
+  shareWorkspaceModalTitle: "Share Workspace from Library",
+  shareWorkspaceModalSubtitle:
+    "Sharing links your Workspace read-only to this group. PDFs are never duplicated and members reuse your cached AI notes without spending extra quota.",
+  searchWorkspacePlaceholder: "Search your Workspaces…",
+  emptyWorkspacesLibraryTitle: "No Workspaces in your Library yet",
+  emptyWorkspacesLibraryDescription:
+    "Create a Workspace or upload a PDF in your Library first, then share it with this group.",
+  noMatchingWorkspaces: "No matching Workspaces found.",
+  shareWorkspaceNotesLabel: "Share my personal notes on all files in this Workspace",
+  shareWorkspaceNotesHint:
+    "Group members can view your personal highlights and notes across every PDF in this Workspace (read-only).",
+  toastWorkspaceSharedTitle: "Workspace shared to group",
+  toastWorkspaceSharedBody: (name: string, groupName: string) =>
+    `Workspace “${name}” is now shared in ${groupName}.`,
+  toastWorkspaceUnsharedTitle: "Workspace unshared",
+  toastWorkspaceUnsharedBody: (name: string) =>
+    `Removed Workspace “${name}” from this group. Your original Workspace and PDFs stay safe.`,
+  toastWorkspaceNotesOnBody: (name: string) =>
+    `Group members can now view your personal notes across “${name}”.`,
+  toastWorkspaceNotesOffBody: (name: string) =>
+    `Your personal notes across “${name}” are private again.`,
+  legacySharedDocsTitle: "Legacy shared individual PDFs",
+  legacySharedDocsHint:
+    "Individual PDFs shared earlier. They stay fully readable here; going forward, share an entire Workspace above.",
+  sharedWorkspacesMigrationTitle: "Shared Workspaces migration required",
+  sharedWorkspacesMigrationBody:
+    "Run supabase/migrations/007_shared_workspaces.sql in your Supabase SQL Editor to enable sharing entire Workspaces and caching AI notes for group members.",
+
   // Shared documents section
   sharedDocsTitle: "Shared documents & study packs",
   shareFromLibraryButton: "Share PDF from Library",
@@ -155,6 +190,9 @@ const en = {
     join_rate_limited: "Too many join attempts. Please wait a minute and try again.",
     owner_cannot_leave: "Group owners cannot leave. Delete the group if you no longer need it.",
     groups_not_migrated: "Study groups migration has not been applied yet.",
+    shared_workspaces_not_migrated:
+      "Run supabase/migrations/007_shared_workspaces.sql in Supabase SQL Editor to enable Shared Workspaces.",
+    folder_not_found: "Workspace not found or you do not own this Workspace.",
     auth_required: "Please sign in to continue.",
     forbidden: "You do not have permission to perform this action.",
     document_not_found: "Document not found or you do not own this PDF.",
@@ -238,6 +276,41 @@ const vi: typeof en = {
   regeneratingCode: "Đang đổi…",
   deleteGroupButton: "Xóa nhóm",
   leaveGroupButton: "Rời nhóm",
+
+  // Shared workspaces section (primary)
+  sharedWorkspacesTitle: "Workspace đã chia sẻ",
+  shareWorkspaceButton: "Chia sẻ Workspace từ Thư viện",
+  emptyWorkspacesTitle: "Chưa có Workspace nào được chia sẻ",
+  emptyWorkspacesDescription:
+    "Chia sẻ trọn bộ một Workspace từ Thư viện để cả nhóm cùng đọc toàn bộ PDF bên trong, xem ngay Tóm tắt, Mindmap, Bộ ôn tập có sẵn và dán ghi chú theo trang mà không nhân bản tệp.",
+  pdfsCount: (n: number) => `${n} tệp PDF`,
+  shareWorkspaceModalTitle: "Chia sẻ Workspace từ Thư viện",
+  shareWorkspaceModalSubtitle:
+    "Workspace được liên kết ở chế độ chỉ đọc cho thành viên nhóm. Tệp PDF gốc không bị sao chép và mọi người có thể xem lại Tóm tắt, Mindmap, Bộ ôn tập bạn đã tạo mà không tốn lượt AI.",
+  searchWorkspacePlaceholder: "Tìm Workspace của bạn…",
+  emptyWorkspacesLibraryTitle: "Thư viện của bạn chưa có Workspace nào",
+  emptyWorkspacesLibraryDescription:
+    "Hãy tạo Workspace hoặc tải lên một tệp PDF trong Thư viện trước rồi chia sẻ vào nhóm này.",
+  noMatchingWorkspaces: "Không tìm thấy Workspace phù hợp.",
+  shareWorkspaceNotesLabel: "Chia sẻ kèm ghi chú cá nhân của tôi trên các file trong Workspace này",
+  shareWorkspaceNotesHint:
+    "Thành viên trong nhóm có thể xem các đoạn tô sáng và ghi chú cá nhân của bạn trên toàn bộ PDF thuộc Workspace này (chỉ đọc).",
+  toastWorkspaceSharedTitle: "Đã chia sẻ Workspace vào nhóm",
+  toastWorkspaceSharedBody: (name: string, groupName: string) =>
+    `Workspace “${name}” đã được chia sẻ vào nhóm ${groupName}.`,
+  toastWorkspaceUnsharedTitle: "Đã gỡ Workspace khỏi nhóm",
+  toastWorkspaceUnsharedBody: (name: string) =>
+    `Đã gỡ Workspace “${name}” khỏi nhóm. Workspace và các tệp PDF gốc của bạn vẫn an toàn.`,
+  toastWorkspaceNotesOnBody: (name: string) =>
+    `Thành viên nhóm hiện có thể xem ghi chú cá nhân của bạn trên các tệp trong “${name}”.`,
+  toastWorkspaceNotesOffBody: (name: string) =>
+    `Ghi chú cá nhân của bạn trên “${name}” đã chuyển về riêng tư.`,
+  legacySharedDocsTitle: "Tài liệu lẻ đã chia sẻ",
+  legacySharedDocsHint:
+    "Các tệp PDF riêng lẻ được chia sẻ trước đây vẫn hoạt động bình thường. Từ nay bạn nên chia sẻ cả Workspace ở mục trên.",
+  sharedWorkspacesMigrationTitle: "Cần chạy migration cho Workspace chia sẻ",
+  sharedWorkspacesMigrationBody:
+    "Hãy chạy tệp supabase/migrations/007_shared_workspaces.sql trên Supabase SQL Editor để bật tính năng chia sẻ trọn bộ Workspace và lưu cache AI dùng chung cho nhóm.",
 
   // Shared documents section
   sharedDocsTitle: "Tài liệu & Bộ ôn tập đã chia sẻ",
@@ -332,6 +405,9 @@ const vi: typeof en = {
     join_rate_limited: "Bạn đã thử nhập mã quá nhiều lần. Vui lòng đợi 1 phút rồi thử lại.",
     owner_cannot_leave: "Trưởng nhóm không thể rời nhóm. Hãy xóa nhóm nếu bạn không dùng nữa.",
     groups_not_migrated: "Chưa áp dụng migration Nhóm học trên Supabase.",
+    shared_workspaces_not_migrated:
+      "Hãy chạy tệp supabase/migrations/007_shared_workspaces.sql trên Supabase SQL Editor để bật chia sẻ Workspace.",
+    folder_not_found: "Không tìm thấy Workspace hoặc bạn không phải chủ sở hữu Workspace này.",
     auth_required: "Vui lòng đăng nhập để tiếp tục.",
     forbidden: "Bạn không có quyền thực hiện thao tác này.",
     document_not_found: "Không tìm thấy tài liệu hoặc bạn không phải chủ sở hữu tệp PDF này.",

@@ -57,6 +57,12 @@ export interface QuizQuestion {
   citation: Citation;
 }
 
+export interface AiTokenUsage {
+  prompt_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+}
+
 export interface StudyPack {
   id: string;
   document_id: string;
@@ -72,6 +78,9 @@ export interface StudyPack {
   is_sample?: boolean;
   share_url?: string | null;
   cached?: boolean;
+  ai_fallback?: boolean;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export interface ChatResponse {
@@ -79,6 +88,8 @@ export interface ChatResponse {
   citations: Citation[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export interface ChatMessage {
@@ -181,6 +192,9 @@ export interface DocumentSummaryResponse {
   start_page?: number | null;
   end_page?: number | null;
   cached: boolean;
+  ai_fallback?: boolean;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export type SelectToAskAction = "explain" | "summarize" | "flashcard";
@@ -229,6 +243,18 @@ export interface StudyGroupDocument {
   share_owner_notes: boolean;
 }
 
+export interface StudyGroupFolder {
+  folder_id: string;
+  name: string;
+  color: FolderColor;
+  owner_id: string;
+  shared_by: string;
+  shared_by_name: string;
+  shared_at: string;
+  document_count: number;
+  share_owner_notes: boolean;
+}
+
 export interface StudyGroupDetail {
   id: string;
   name: string;
@@ -239,6 +265,7 @@ export interface StudyGroupDetail {
   role: GroupRole;
   created_at: string;
   members: StudyGroupMember[];
+  folders?: StudyGroupFolder[];
   documents: StudyGroupDocument[];
 }
 
@@ -286,6 +313,8 @@ export interface FolderChatResponse {
   used_document_ids: string[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export interface FolderChatMessage {
@@ -309,6 +338,8 @@ export interface FolderSummaryResponse {
   sources: FolderStudySource[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export interface FolderMindmapResponse {
@@ -316,6 +347,8 @@ export interface FolderMindmapResponse {
   used_document_ids: string[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
 }
 
 export interface FolderStudyCitation {
@@ -351,4 +384,21 @@ export interface FolderStudyPackResponse {
   used_document_ids: string[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
+}
+
+export interface FolderWorkspaceDetail {
+  folder: Folder;
+  documents: LibraryDocument[];
+  is_owner: boolean;
+  shared_groups: StudyGroupSummary[];
+}
+
+export interface FolderInsights {
+  summary: FolderSummaryResponse | null;
+  mindmap: FolderMindmapResponse | null;
+  study_pack: FolderStudyPackResponse | null;
+  updated_at: string | null;
+  migrated: boolean;
 }
