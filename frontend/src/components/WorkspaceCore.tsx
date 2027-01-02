@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -36,13 +37,17 @@ import { AiQuotaStrip } from "@/components/AiQuotaStrip";
 import { AppShell } from "@/components/AppShell";
 import { BrandLogo } from "@/components/BrandLogo";
 import { ChatPanel } from "@/components/ChatPanel";
-import { FolderStudyPackView } from "@/components/FolderStudyPackView";
+import {
+  FolderStudyPackView,
+  type FolderStudyGenerateOptions,
+} from "@/components/FolderStudyPackView";
 import { GroupSlideNotes } from "@/components/GroupSlideNotes";
 import { WashiTape } from "@/components/JournalDecor";
 import { MarkdownSummary } from "@/components/MarkdownSummary";
 import { MindmapView } from "@/components/MindmapView";
 import { usePreferences } from "@/components/Preferences";
 import { StudyPackPanel } from "@/components/StudyPackPanel";
+import { useStudyTools } from "@/components/StudyToolsProvider";
 import { WorkspaceMultiChat } from "@/components/WorkspaceMultiChat";
 import { accountCopy } from "@/lib/account-copy";
 import {
@@ -65,11 +70,13 @@ import {
   getDocumentPdfUrl,
   getErrorText,
   isGroupsNotMigratedError,
+  recordFolderExamAttempt,
   sendChat,
   type ErrorMessage,
 } from "@/lib/api";
 import {
   buildFolderStudyCacheKey,
+  readFolderStudyCache,
   useFolderStudyCache,
   writeFolderStudyCache,
 } from "@/lib/folder-study-cache";
@@ -83,7 +90,6 @@ import type {
   FolderColor,
   FolderMindmapResponse,
   FolderStudyPackResponse,
-  FolderStudySource,
   FolderSummaryResponse,
   LibraryDocument,
   MindmapNode,
@@ -155,7 +161,15 @@ export function WorkspaceCore({
   folderContext,
 }: WorkspaceCoreProps) {
   const { locale, t } = usePreferences();
+  const { addNotification } = useStudyTools();
+  const searchParams = useSearchParams();
   const gn = groupNotesCopy[locale];
+
+  const rawModeParam = searchParams.get("mode")?.trim().toLowerCase() ?? "";
+  const rawTabParam = searchParams.get("tab")?.trim().toLowerCase() ?? "";
+  const studySubTab: "flashcards" | "questions" =
+    rawTabParam === "questions" ? "questions" : "flashcards";
+  const modeParamKey = `${rawModeParam}:${rawTabParam}`;
 
   // Active document state keyed by loadedDocId so switching PDFs never requires sync reset in effects
   const [loadedDocId, setLoadedDocId] = useState<string | null>(
@@ -176,11 +190,49 @@ export function WorkspaceCore({
   const [activeGroupId, setActiveGroupId] = useState<string | null>(groupId);
   const [fallbackGroup, setFallbackGroup] = useState<StudyGroupDetail | null>(null);
 
-  // Primary 4-mode workspace switcher (defaults to Read PDF)
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("pdf");
+  // Primary 4-mode workspace switcher (respects deep-link ?mode=summary|mindmap|pack|chat)
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => {
+    if (rawModeParam === "summary") return "summary";
+    if (rawModeParam === "mindmap") return "mindmap";
+    if (rawModeParam === "pack" || rawModeParam === "study") return "study";
+    return "pdf";
+  });
 
-  // SylloKite AI panel: closed by default so PDF gets maximum reading width
-  const [aiOpen, setAiOpen] = useState(false);
+  // SylloKite AI panel: closed by default unless opened via ?mode=chat notification
+  const [aiOpen, setAiOpen] = useState<boolean>(() => rawModeParam === "chat");
+  const mountedRef = useRef(true);
+  const workspaceModeRef = useRef<WorkspaceMode>(workspaceMode);
+  const prevModeParamKeyRef = useRef(modeParamKey);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    workspaceModeRef.current = workspaceMode;
+  }, [workspaceMode]);
+
+  useEffect(() => {
+    if (prevModeParamKeyRef.current === modeParamKey) return;
+    prevModeParamKeyRef.current = modeParamKey;
+    if (!rawModeParam) return;
+    const timer = window.setTimeout(() => {
+      if (rawModeParam === "summary") {
+        setWorkspaceMode("summary");
+      } else if (rawModeParam === "mindmap") {
+        setWorkspaceMode("mindmap");
+      } else if (rawModeParam === "pack" || rawModeParam === "study") {
+        setWorkspaceMode("study");
+      } else if (rawModeParam === "chat") {
+        setWorkspaceMode("pdf");
+        setAiOpen(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [modeParamKey, rawModeParam]);
   const [aiMode, setAiMode] = useState<AiPanelMode>("docked");
   const [aiPanelWidth, setAiPanelWidth] = useState<number>(AI_DEFAULT_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
@@ -265,7 +317,9 @@ export function WorkspaceCore({
   const [multiSummaryError, setMultiSummaryError] = useState<ErrorMessage | "">("");
   const [multiMindmapLoading, setMultiMindmapLoading] = useState(false);
   const [multiMindmapError, setMultiMindmapError] = useState<ErrorMessage | "">("");
-  const [multiPackLoading, setMultiPackLoading] = useState(false);
+  const [multiPackLoadingTarget, setMultiPackLoadingTarget] = useState<
+    "flashcards" | "questions" | null
+  >(null);
   const [multiPackError, setMultiPackError] = useState<ErrorMessage | "">("");
 
   const folderIdForMulti = folderContext?.folder.id ?? "";
@@ -296,15 +350,6 @@ export function WorkspaceCore({
   const multiSummary = useFolderStudyCache<FolderSummaryResponse>(multiSummaryKey);
   const multiMindmap = useFolderStudyCache<FolderMindmapResponse>(multiMindmapKey);
   const multiPack = useFolderStudyCache<FolderStudyPackResponse>(multiPackKey);
-
-  const selectedFolderSources: FolderStudySource[] = folderContext
-    ? selectedIds.map((docId, idx) => ({
-        index: idx + 1,
-        document_id: docId,
-        document_title:
-          folderContext.documents.find((d) => d.id === docId)?.title ?? `PDF ${idx + 1}`,
-      }))
-    : [];
 
   // Lifted Document Notes (Personal + Group) & PDF highlight sync
   const [notesState, setNotesState] = useState<{
@@ -757,50 +802,116 @@ export function WorkspaceCore({
     [closeOverlayOnSmallScreen, jumpToPage, workspaceMode],
   );
 
+  // Build accurate return link for AI notifications across Folder Workspace & Single-Doc routes
+  const buildWorkspaceHref = useCallback(
+    (
+      targetMode: "summary" | "mindmap" | "pack" | "chat",
+      subTab?: "flashcards" | "questions",
+      docIdOverride?: string | null,
+    ): string | undefined => {
+      const targetDocId = docIdOverride ?? activeDocumentId;
+      const params = new URLSearchParams();
+      if (folderContext) {
+        if (targetDocId) params.set("doc", targetDocId);
+        params.set("mode", targetMode);
+        if (subTab) params.set("tab", subTab);
+        return `/workspace/folder/${encodeURIComponent(folderContext.folder.id)}?${params.toString()}`;
+      }
+      if (!targetDocId) return undefined;
+      if (groupId) params.set("groupId", groupId);
+      params.set("mode", targetMode);
+      if (subTab) params.set("tab", subTab);
+      return `/workspace/${encodeURIComponent(targetDocId)}?${params.toString()}`;
+    },
+    [activeDocumentId, folderContext, groupId],
+  );
+
   // Inline Quick-Ask directly on PDF -> calls POST /api/chat and syncs 100% into ChatPanel history
   const handleQuickAsk = useCallback(
     async (questionText: string): Promise<ChatResponse> => {
       if (!activeDocumentId) {
         throw new Error("No active document");
       }
-      const res = await sendChat(activeDocumentId, questionText, locale);
-      const now = Date.now();
-      const userMsg: ChatMessage = {
-        id: `qa-u-${now}`,
-        role: "user",
-        content: questionText,
-      };
-      const assistantMsg: ChatMessage = {
-        id: `qa-a-${now + 1}`,
-        role: "assistant",
-        content: res.answer,
-        citations: res.citations,
-        ai_fallback: res.ai_fallback,
-        fallback_reason: res.fallback_reason,
-      };
+      const copy = accountCopy[locale];
+      const docLabel = doc?.title ?? folderContext?.folder.name ?? "PDF";
+      const notifyHref = buildWorkspaceHref("chat", undefined, activeDocumentId);
+      try {
+        const res = await sendChat(activeDocumentId, questionText, locale);
+        const now = Date.now();
+        const userMsg: ChatMessage = {
+          id: `qa-u-${now}`,
+          role: "user",
+          content: questionText,
+        };
+        const assistantMsg: ChatMessage = {
+          id: `qa-a-${now + 1}`,
+          role: "assistant",
+          content: res.answer,
+          citations: res.citations,
+          ai_fallback: res.ai_fallback,
+          fallback_reason: res.fallback_reason,
+        };
 
-      if (chatAppendRef.current && chatAppendRef.current.docId === activeDocumentId) {
-        chatAppendRef.current.fn([userMsg, assistantMsg]);
-      } else {
-        setChatMessageCount((prev) => prev + 2);
-        if (!accountId && typeof window !== "undefined") {
-          const storageKey = `syllokite_chat_${activeDocumentId}`;
-          try {
-            const raw = window.localStorage.getItem(storageKey);
-            const prev = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
-            window.localStorage.setItem(
-              storageKey,
-              JSON.stringify([...prev, userMsg, assistantMsg].slice(-20)),
-            );
-          } catch {
-            // ignore storage errors
+        if (mountedRef.current) {
+          if (chatAppendRef.current && chatAppendRef.current.docId === activeDocumentId) {
+            chatAppendRef.current.fn([userMsg, assistantMsg]);
+          } else {
+            setChatMessageCount((prev) => prev + 2);
+            if (!accountId && typeof window !== "undefined") {
+              const storageKey = `syllokite_chat_${activeDocumentId}`;
+              try {
+                const raw = window.localStorage.getItem(storageKey);
+                const prev = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+                window.localStorage.setItem(
+                  storageKey,
+                  JSON.stringify([...prev, userMsg, assistantMsg].slice(-20)),
+                );
+              } catch {
+                // ignore storage errors
+              }
+            }
           }
         }
-      }
 
-      return res;
+        const userAway =
+          !mountedRef.current ||
+          workspaceModeRef.current !== "pdf" ||
+          (typeof document !== "undefined" && document.hidden);
+        if (userAway) {
+          addNotification({
+            type: "reminder",
+            title: copy.notifChatReplyTitle,
+            message: copy.notifChatReplyBody(docLabel),
+            href: notifyHref,
+          });
+        }
+
+        return res;
+      } catch (err) {
+        const userAway =
+          !mountedRef.current ||
+          workspaceModeRef.current !== "pdf" ||
+          (typeof document !== "undefined" && document.hidden);
+        if (userAway) {
+          addNotification({
+            type: "warning",
+            title: copy.notifAiErrorTitle,
+            message: copy.notifAiErrorBody(copy.notifTaskChat, docLabel),
+            href: notifyHref,
+          });
+        }
+        throw err;
+      }
     },
-    [accountId, activeDocumentId, locale],
+    [
+      accountId,
+      activeDocumentId,
+      addNotification,
+      buildWorkspaceHref,
+      doc?.title,
+      folderContext?.folder.name,
+      locale,
+    ],
   );
 
   const handleOpenFullConversation = useCallback(() => {
@@ -942,6 +1053,9 @@ export function WorkspaceCore({
   const handleGenerateSummary = useCallback(
     async (force = false) => {
       if (!activeDocumentId) return;
+      const copy = accountCopy[locale];
+      const docLabel = doc?.title ?? "PDF";
+      const notifyHref = buildWorkspaceHref("summary", undefined, activeDocumentId);
       setSummaryLoading(true);
       setSummaryError("");
       try {
@@ -957,61 +1071,113 @@ export function WorkspaceCore({
             : { scope: "document", force },
           locale,
         );
-        setInsightsState((prev) => {
-          const base =
-            prev.forId === activeDocumentId
-              ? prev
-              : {
-                  forId: activeDocumentId,
-                  docSummary: null,
-                  rangeSummaries: {},
-                  mindmap: null,
-                  migrated: true,
-                };
-          if (res.scope === "range") {
-            const key = `${res.start_page ?? boundedRangeStart}-${res.end_page ?? boundedRangeEnd}`;
-            return {
-              ...base,
-              rangeSummaries: { ...base.rangeSummaries, [key]: res.summary_md },
-            };
-          }
-          return { ...base, docSummary: res.summary_md };
+        if (mountedRef.current) {
+          setInsightsState((prev) => {
+            const base =
+              prev.forId === activeDocumentId
+                ? prev
+                : {
+                    forId: activeDocumentId,
+                    docSummary: null,
+                    rangeSummaries: {},
+                    mindmap: null,
+                    migrated: true,
+                  };
+            if (res.scope === "range") {
+              const key = `${res.start_page ?? boundedRangeStart}-${res.end_page ?? boundedRangeEnd}`;
+              return {
+                ...base,
+                rangeSummaries: { ...base.rangeSummaries, [key]: res.summary_md },
+              };
+            }
+            return { ...base, docSummary: res.summary_md };
+          });
+        }
+        addNotification({
+          type: "document",
+          title: copy.notifSummaryReadyTitle,
+          message: copy.notifSummarySingleBody(docLabel),
+          href: notifyHref,
         });
       } catch (err) {
-        setSummaryError(getApiError(err, "summaryError"));
+        if (mountedRef.current) {
+          setSummaryError(getApiError(err, "summaryError"));
+        }
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskSummary, docLabel),
+          href: notifyHref,
+        });
       } finally {
-        setSummaryLoading(false);
+        if (mountedRef.current) {
+          setSummaryLoading(false);
+        }
       }
     },
-    [activeDocumentId, boundedRangeEnd, boundedRangeStart, locale, summaryScope],
+    [
+      activeDocumentId,
+      addNotification,
+      boundedRangeEnd,
+      boundedRangeStart,
+      buildWorkspaceHref,
+      doc?.title,
+      locale,
+      summaryScope,
+    ],
   );
 
   const handleGenerateMindmap = useCallback(
     async (force = false) => {
       if (!activeDocumentId) return;
+      const copy = accountCopy[locale];
+      const docLabel = doc?.title ?? "PDF";
+      const notifyHref = buildWorkspaceHref("mindmap", undefined, activeDocumentId);
       setMindmapLoading(true);
       setMindmapError("");
       try {
         const res = await generateDocumentMindmap(activeDocumentId, { force }, locale);
-        setInsightsState((prev) => ({
-          forId: activeDocumentId,
-          docSummary: prev.forId === activeDocumentId ? prev.docSummary : null,
-          rangeSummaries: prev.forId === activeDocumentId ? prev.rangeSummaries : {},
-          mindmap: res.mindmap,
-          migrated: prev.forId === activeDocumentId ? prev.migrated : true,
-        }));
+        if (mountedRef.current) {
+          setInsightsState((prev) => ({
+            forId: activeDocumentId,
+            docSummary: prev.forId === activeDocumentId ? prev.docSummary : null,
+            rangeSummaries: prev.forId === activeDocumentId ? prev.rangeSummaries : {},
+            mindmap: res.mindmap,
+            migrated: prev.forId === activeDocumentId ? prev.migrated : true,
+          }));
+        }
+        addNotification({
+          type: "document",
+          title: copy.notifMindmapReadyTitle,
+          message: copy.notifMindmapSingleBody(docLabel),
+          href: notifyHref,
+        });
       } catch (err) {
-        setMindmapError(getApiError(err, "mindmapError"));
+        if (mountedRef.current) {
+          setMindmapError(getApiError(err, "mindmapError"));
+        }
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskMindmap, docLabel),
+          href: notifyHref,
+        });
       } finally {
-        setMindmapLoading(false);
+        if (mountedRef.current) {
+          setMindmapLoading(false);
+        }
       }
     },
-    [activeDocumentId, locale],
+    [activeDocumentId, addNotification, buildWorkspaceHref, doc?.title, locale],
   );
 
   const handleGenerateFolderSummary = useCallback(
     async (force = false) => {
       if (!folderContext || selectedIds.length < 2 || !multiSummaryKey) return;
+      const copy = accountCopy[locale];
+      const workspaceName = folderContext.folder.name;
+      const docCount = selectedIds.length;
+      const notifyHref = buildWorkspaceHref("summary");
       setMultiSummaryLoading(true);
       setMultiSummaryError("");
       try {
@@ -1021,18 +1187,38 @@ export function WorkspaceCore({
           locale,
         );
         writeFolderStudyCache(multiSummaryKey, res);
+        addNotification({
+          type: "document",
+          title: copy.notifSummaryReadyTitle,
+          message: copy.notifSummaryMultiBody(docCount, workspaceName),
+          href: notifyHref,
+        });
       } catch (err) {
-        setMultiSummaryError(getApiError(err, "summaryError"));
+        if (mountedRef.current) {
+          setMultiSummaryError(getApiError(err, "summaryError"));
+        }
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskSummary, workspaceName),
+          href: notifyHref,
+        });
       } finally {
-        setMultiSummaryLoading(false);
+        if (mountedRef.current) {
+          setMultiSummaryLoading(false);
+        }
       }
     },
-    [folderContext, locale, multiSummaryKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, locale, multiSummaryKey, selectedIds],
   );
 
   const handleGenerateFolderMindmap = useCallback(
     async (force = false) => {
       if (!folderContext || selectedIds.length < 2 || !multiMindmapKey) return;
+      const copy = accountCopy[locale];
+      const workspaceName = folderContext.folder.name;
+      const docCount = selectedIds.length;
+      const notifyHref = buildWorkspaceHref("mindmap");
       setMultiMindmapLoading(true);
       setMultiMindmapError("");
       try {
@@ -1042,34 +1228,133 @@ export function WorkspaceCore({
           locale,
         );
         writeFolderStudyCache(multiMindmapKey, res);
+        addNotification({
+          type: "document",
+          title: copy.notifMindmapReadyTitle,
+          message: copy.notifMindmapMultiBody(docCount, workspaceName),
+          href: notifyHref,
+        });
       } catch (err) {
-        setMultiMindmapError(getApiError(err, "mindmapError"));
+        if (mountedRef.current) {
+          setMultiMindmapError(getApiError(err, "mindmapError"));
+        }
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskMindmap, workspaceName),
+          href: notifyHref,
+        });
       } finally {
-        setMultiMindmapLoading(false);
+        if (mountedRef.current) {
+          setMultiMindmapLoading(false);
+        }
       }
     },
-    [folderContext, locale, multiMindmapKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, locale, multiMindmapKey, selectedIds],
   );
 
   const handleGenerateFolderStudyPack = useCallback(
-    async (force = false) => {
+    async (options: FolderStudyGenerateOptions) => {
       if (!folderContext || selectedIds.length < 2 || !multiPackKey) return;
-      setMultiPackLoading(true);
+      const copy = accountCopy[locale];
+      const workspaceName = folderContext.folder.name;
+      const docCount = selectedIds.length;
+      const notifyHref = buildWorkspaceHref("pack", options.target);
+      setMultiPackLoadingTarget(options.target);
       setMultiPackError("");
       try {
         const res = await generateFolderStudyPack(
           folderContext.folder.id,
-          { document_ids: selectedIds, force },
+          {
+            document_ids: selectedIds,
+            force: options.force,
+            target: options.target,
+            flashcard_count: options.flashcard_count,
+            question_count: options.question_count,
+            question_types: options.question_types,
+          },
           locale,
         );
-        writeFolderStudyCache(multiPackKey, res);
+        const existing = readFolderStudyCache<FolderStudyPackResponse>(multiPackKey);
+        const merged: FolderStudyPackResponse = {
+          ...res,
+          flashcards:
+            options.target === "flashcards"
+              ? res.flashcards
+              : existing?.flashcards ?? res.flashcards,
+          quizzes:
+            options.target === "questions" ? res.quizzes : existing?.quizzes ?? res.quizzes,
+          summary: res.summary || existing?.summary || "",
+        };
+        writeFolderStudyCache(multiPackKey, merged);
+        if (options.target === "flashcards") {
+          addNotification({
+            type: "document",
+            title: copy.notifFlashcardsReadyTitle,
+            message: copy.notifFlashcardsMultiBody(res.flashcards.length, docCount, workspaceName),
+            href: notifyHref,
+          });
+        } else {
+          addNotification({
+            type: "document",
+            title: copy.notifQuestionsReadyTitle,
+            message: copy.notifQuestionsMultiBody(res.quizzes.length, docCount, workspaceName),
+            href: notifyHref,
+          });
+        }
       } catch (err) {
-        setMultiPackError(getApiError(err, "packError"));
+        if (mountedRef.current) {
+          setMultiPackError(getApiError(err, "packError"));
+        }
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(
+            options.target === "flashcards" ? copy.notifTaskFlashcards : copy.notifTaskQuestions,
+            workspaceName,
+          ),
+          href: notifyHref,
+        });
       } finally {
-        setMultiPackLoading(false);
+        if (mountedRef.current) {
+          setMultiPackLoadingTarget(null);
+        }
       }
     },
-    [folderContext, locale, multiPackKey, selectedIds],
+    [addNotification, buildWorkspaceHref, folderContext, locale, multiPackKey, selectedIds],
+  );
+
+  const handleRecordFolderExam = useCallback(
+    async (payload: {
+      mode: "flashcards_exam" | "questions";
+      score: number;
+      total: number;
+    }): Promise<boolean> => {
+      const copy = accountCopy[locale];
+      addNotification({
+        type: "quiz",
+        title: copy.notifQuizDoneTitle,
+        message: copy.notifQuizDoneBody(payload.score, payload.total),
+        href: "/history",
+      });
+      if (!folderContext || !accountId || selectedIds.length < 1) return false;
+      try {
+        await recordFolderExamAttempt(
+          folderContext.folder.id,
+          {
+            document_ids: selectedIds,
+            mode: payload.mode,
+            score: payload.score,
+            total_questions: payload.total,
+          },
+          locale,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [accountId, addNotification, folderContext, locale, selectedIds],
   );
 
   const activeSummary =
@@ -1418,19 +1703,17 @@ export function WorkspaceCore({
         ? Boolean(multiSummary)
         : mode === "mindmap"
           ? Boolean(multiMindmap)
-          : Boolean(multiPack);
+          : Boolean(multiPack && (multiPack.flashcards.length > 0 || multiPack.quizzes.length > 0));
     const isBusy =
       mode === "summary"
         ? multiSummaryLoading
         : mode === "mindmap"
           ? multiMindmapLoading
-          : multiPackLoading;
+          : multiPackLoadingTarget !== null;
     const onRun =
       mode === "summary"
         ? () => void handleGenerateFolderSummary(hasResult)
-        : mode === "mindmap"
-          ? () => void handleGenerateFolderMindmap(hasResult)
-          : () => void handleGenerateFolderStudyPack(hasResult);
+        : () => void handleGenerateFolderMindmap(hasResult);
 
     return (
       <div className="no-print border-b border-line bg-surface px-4 py-2.5 sm:px-8">
@@ -1449,44 +1732,46 @@ export function WorkspaceCore({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {mode === "summary" && multiSummary && (
+          {mode !== "study" && (
+            <div className="flex items-center gap-2">
+              {mode === "summary" && multiSummary && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyText(multiSummary.summary_md)}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                >
+                  {summaryCopied ? (
+                    <Check aria-hidden="true" className="h-3.5 w-3.5 text-success" />
+                  ) : (
+                    <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                  <span>{summaryCopied ? t.summaryCopied : t.summaryCopy}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleCopyText(multiSummary.summary_md)}
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                disabled={isBusy}
+                onClick={onRun}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
               >
-                {summaryCopied ? (
-                  <Check aria-hidden="true" className="h-3.5 w-3.5 text-success" />
+                {hasResult ? (
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`h-3.5 w-3.5 ${isBusy ? "animate-spin" : ""}`}
+                  />
                 ) : (
-                  <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
                 )}
-                <span>{summaryCopied ? t.summaryCopied : t.summaryCopy}</span>
+                <span>
+                  {isBusy
+                    ? t.generating
+                    : hasResult
+                      ? t.multiStudyRegenerate
+                      : t.multiStudyGenerate}
+                </span>
               </button>
-            )}
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={onRun}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-            >
-              {hasResult ? (
-                <RefreshCw
-                  aria-hidden="true"
-                  className={`h-3.5 w-3.5 ${isBusy ? "animate-spin" : ""}`}
-                />
-              ) : (
-                <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {isBusy
-                  ? t.generating
-                  : hasResult
-                    ? t.multiStudyRegenerate
-                    : t.multiStudyGenerate}
-              </span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1538,6 +1823,7 @@ export function WorkspaceCore({
                 registerAppendMessages={registerChatAppend}
                 onMessageCountChange={setChatMessageCount}
                 isVisible={workspaceMode === "pdf" && aiOpen}
+                notificationHref={buildWorkspaceHref("chat", undefined, singleCheckedDoc.id)}
               />
             </div>
           </div>
@@ -1554,6 +1840,7 @@ export function WorkspaceCore({
           onJumpToDocumentPage={handleMultiDocJump}
           onMessageCountChange={setChatMessageCount}
           isVisible={workspaceMode === "pdf" && aiOpen}
+          notificationHref={buildWorkspaceHref("chat")}
         />
       );
     }
@@ -1570,6 +1857,7 @@ export function WorkspaceCore({
         registerAppendMessages={registerChatAppend}
         onMessageCountChange={setChatMessageCount}
         isVisible={workspaceMode === "pdf" && aiOpen}
+        notificationHref={buildWorkspaceHref("chat", undefined, doc.id)}
       />
     );
   };
@@ -2170,14 +2458,15 @@ export function WorkspaceCore({
                 renderZeroSourcesReminder("mint")
               ) : isMultiDocScope ? (
                 <FolderStudyPackView
-                  key={multiPackKey}
+                  key={`${multiPackKey}:${studySubTab}`}
                   pack={multiPack}
-                  sources={selectedFolderSources}
                   selectedCount={selectedIds.length}
-                  loading={multiPackLoading}
+                  loadingTarget={multiPackLoadingTarget}
                   error={multiPackError}
-                  onGenerate={(force) => void handleGenerateFolderStudyPack(force)}
+                  initialSubTab={studySubTab}
+                  onGenerate={(options) => void handleGenerateFolderStudyPack(options)}
                   onJumpToSource={handleMultiDocJump}
+                  onRecordExam={handleRecordFolderExam}
                 />
               ) : doc ? (
                 <div className="min-h-0 flex-1 overflow-hidden">
@@ -2203,13 +2492,18 @@ export function WorkspaceCore({
                       </div>
                     ) : (
                       <StudyPackPanel
-                        key={initialPack?.id ?? doc.id}
+                        key={`${initialPack?.id ?? doc.id}:${studySubTab}`}
                         documentId={doc.id}
+                        documentTitle={doc.title}
                         pageCount={doc.page_count}
                         tocJson={doc.toc_json}
                         initialPack={initialPack}
                         initialCard={initialCard}
+                        initialSubTab={studySubTab}
                         readOnly={isSharedReadOnly}
+                        buildNotificationHref={(subTab) =>
+                          buildWorkspaceHref("pack", subTab, doc.id)
+                        }
                         onSelectCitation={handleSelectCitation}
                         onSelectPage={handleJumpToPdfPage}
                       />

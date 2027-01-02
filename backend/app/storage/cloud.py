@@ -718,16 +718,32 @@ class CloudRepository:
         return StoredStudyPack(**row) if row else None
 
     def latest_pack(self, user_id: str, document_id: str) -> StoredStudyPack | None:
-        row = first(self.client.table("study_packs").select("*").eq("user_id", user_id).eq(
+        rows = self.client.table("study_packs").select("*").eq("user_id", user_id).eq(
             "document_id", document_id
-        ).order("created_at", desc=True).limit(1).execute().data)
-        return StoredStudyPack(**row) if row else None
+        ).order("created_at", desc=True).limit(10).execute().data
+        for row in rows:
+            if int(row.get("start_page") or 0) > 0:
+                return StoredStudyPack(**row)
+        return None
 
     def create_pack(self, user_id: str, **content) -> StoredStudyPack:
         row = self.client.table("study_packs").insert({
             **content, "user_id": user_id, "edit_token": str(uuid4()), "is_public": False,
         }).execute().data[0]
         return StoredStudyPack(**row)
+
+    def update_pack(self, pack_id: str, user_id: str, changes: dict) -> StoredStudyPack | None:
+        if not changes:
+            return self.pack(pack_id, user_id)
+        row = first(
+            self.client.table("study_packs")
+            .update(changes)
+            .eq("id", pack_id)
+            .eq("user_id", user_id)
+            .execute()
+            .data
+        )
+        return StoredStudyPack(**row) if row else None
 
     def publish_pack(self, pack_id: str, user_id: str, is_public: bool) -> bool:
         return bool(self.client.table("study_packs").update({"is_public": is_public}).eq(
@@ -766,12 +782,99 @@ class CloudRepository:
             "card_index,status,review_count,last_reviewed_at"
         ).eq("user_id", user_id).eq("pack_id", pack_id).execute().data
 
-    def save_attempt(self, user_id: str, pack: StoredStudyPack, answers: list[int]) -> dict:
-        score = sum(answer == quiz["answer_idx"] for answer, quiz in zip(answers, pack.quizzes, strict=True))
+    def save_attempt(self, user_id: str, pack: StoredStudyPack, answers: list) -> dict:
+        from app.services.study_ai import grade_quiz_question
+
+        score = sum(
+            1 for answer, quiz in zip(answers, pack.quizzes, strict=True) if grade_quiz_question(quiz, answer)
+        )
         return self.client.table("quiz_attempts").insert({
             "user_id": user_id, "pack_id": pack.id, "score": score,
             "total_questions": len(pack.quizzes), "answers_json": answers,
         }).execute().data[0]
+
+    def save_exam_attempt(
+        self,
+        user_id: str,
+        pack_id: str,
+        *,
+        score: int,
+        total_questions: int,
+        answers_payload: list,
+    ) -> dict:
+        return self.client.table("quiz_attempts").insert({
+            "user_id": user_id,
+            "pack_id": pack_id,
+            "score": score,
+            "total_questions": total_questions,
+            "answers_json": answers_payload,
+        }).execute().data[0]
+
+    def record_folder_exam_attempt(
+        self,
+        user_id: str,
+        *,
+        anchor_document_id: str,
+        folder_name: str,
+        mode: str,
+        score: int,
+        total_questions: int,
+        document_ids: list[str],
+        locale: str = "en",
+    ) -> dict:
+        """
+        Persist a multi-document exam score into existing `quiz_attempts` (0 new SQL tables).
+        Reuses at most 1 lightweight anchor row (`start_page=0, end_page=0`) per folder/title.
+        """
+        prefix = "Tổng hợp" if locale == "vi" else "Workspace"
+        anchor_title = f"{prefix} · {folder_name}"[:140]
+        existing = first(
+            self.client.table("study_packs")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("document_id", anchor_document_id)
+            .eq("start_page", 0)
+            .eq("end_page", 0)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if existing:
+            pack_id = existing["id"]
+            if existing.get("title") != anchor_title:
+                self.client.table("study_packs").update({"title": anchor_title}).eq(
+                    "id", pack_id
+                ).eq("user_id", user_id).execute()
+        else:
+            created = self.create_pack(
+                user_id,
+                document_id=anchor_document_id,
+                title=anchor_title,
+                start_page=0,
+                end_page=0,
+                summary_md="",
+                flashcards=[],
+                quizzes=[],
+                locale="vi" if locale == "vi" else "en",
+            )
+            pack_id = created.id
+
+        attempt = self.save_exam_attempt(
+            user_id,
+            pack_id,
+            score=score,
+            total_questions=total_questions,
+            answers_payload=[
+                {
+                    "mode": mode,
+                    "scope": "folder",
+                    "document_ids": document_ids,
+                    "score": score,
+                    "total": total_questions,
+                }
+            ],
+        )
+        return {**attempt, "study_packs": {"title": anchor_title}}
 
     async def history(self, user_id: str) -> dict:
         chats = self.client.table("chat_sessions").select(
@@ -784,7 +887,7 @@ class CloudRepository:
             "pack_id,card_index,study_packs!inner(document_id,title,user_id,is_public,flashcards)"
         ).eq("user_id", user_id).eq("status", "review").order("last_reviewed_at", desc=True).limit(50)
         packs = self.client.table("study_packs").select(
-            "id,document_id,title,is_public,created_at"
+            "id,document_id,title,start_page,is_public,created_at"
         ).eq("user_id", user_id).order("created_at", desc=True).limit(100)
         counts = {
             status: self.client.table("flashcard_progress").select(
@@ -817,7 +920,11 @@ class CloudRepository:
                 status: result.count or 0 for status, result in zip(counts, totals, strict=True)
             },
             "flashcards_to_review": cards_to_review,
-            "study_packs": pack_rows.data,
+            "study_packs": [
+                {k: v for k, v in row.items() if k != "start_page"}
+                for row in pack_rows.data
+                if int(row.get("start_page") or 1) > 0
+            ],
         }
 
     # --- Study Groups & Slide Notes ---

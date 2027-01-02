@@ -102,6 +102,34 @@ def build_folder_chat_system_prompt(locale: str = "en") -> str:
     )
 
 
+def _question_types_instructions(
+    question_types: list[str],
+    *,
+    is_folder: bool = False,
+) -> str:
+    doc_field = '"doc_index": 1, ' if is_folder else ""
+    parts: list[str] = []
+    if "single" in question_types:
+        parts.append(
+            f'- `type: "single"` (Single-choice MCQ): {{{doc_field}"type": "single", "question": "conceptual question", '
+            '"options": ["opt A", "opt B", "opt C", "opt D"], "answer_idx": 0, '
+            '"explanation": "concise 1-2 sentence explanation grounded in source", "page": 1, "quote": "exact 6-14 word verbatim quote"}'
+        )
+    if "multiple" in question_types:
+        parts.append(
+            f'- `type: "multiple"` (Select all that apply, 4-5 options, at least 2 correct): {{{doc_field}"type": "multiple", "question": "conceptual multi-select question", '
+            '"options": ["opt 1", "opt 2", "opt 3", "opt 4"], "answer_indices": [0, 2], '
+            '"explanation": "concise 1-2 sentence explanation", "page": 1, "quote": "exact 6-14 word verbatim quote"}'
+        )
+    if "short" in question_types:
+        parts.append(
+            f'- `type: "short"` (Short answer): {{{doc_field}"type": "short", "question": "concise conceptual short-answer question", '
+            '"sample_answer": "concise ideal answer", "accepted_answers": ["short answer 1", "synonym or keyword phrase 2"], '
+            '"explanation": "concise 1-2 sentence explanation", "page": 1, "quote": "exact 6-14 word verbatim quote"}'
+        )
+    return "\n".join(parts)
+
+
 def build_study_pack_prompt(
     *,
     title: str,
@@ -109,8 +137,12 @@ def build_study_pack_prompt(
     end_page: int,
     locale: str,
     excerpt: str,
+    target: str = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[str] | None = None,
 ) -> str:
-    """Build a structured JSON prompt to generate a grounded Study Pack (summary + 4-6 flashcards + 4-5 quizzes)."""
+    """Build a structured JSON prompt for flexible Study Pack generation (flashcards / questions / both)."""
     lang_name = "Vietnamese" if locale == "vi" else "English"
     cite_example = f"[tr. {start_page}]" if locale == "vi" else f"[p. {start_page}]"
     summary_heading = (
@@ -118,26 +150,56 @@ def build_study_pack_prompt(
         if locale == "vi"
         else f"## Summary ({start_page}–{end_page})"
     )
+    active_types = [t for t in (question_types or ["single", "multiple", "short"]) if t in {"single", "multiple", "short"}]
+    if not active_types:
+        active_types = ["single"]
+
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+
+    schema_lines = [
+        "{",
+        f'  "summary_md": "Markdown string starting with \'{summary_heading}\', concise bullet points with page citations like {cite_example}",',
+    ]
+    if need_cards:
+        schema_lines.append(
+            '  "flashcards": [{"q": "concise conceptual question", "a": "clear grounded answer", "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}],'
+        )
+    if need_questions:
+        schema_lines.append('  "quizzes": [ ...question objects matching allowed types below... ]')
+    schema_lines.append("}")
+    schema_block = "\n".join(schema_lines)
+
+    rules: list[str] = []
+    if need_cards:
+        rules.append(
+            f"- Generate {flashcard_count} distinct, high-value flashcards (or slightly fewer only if the excerpt has very little text). Keep answers concise (1–2 sentences) so they work well both for flip-review and 4-choice exam mode."
+        )
+    if need_questions:
+        rules.append(
+            f"- Generate {question_count} conceptual review questions testing real understanding (NEVER ask which page a quote is on), evenly distributed across these ALLOWED types ONLY: {', '.join(active_types)}."
+        )
+        rules.append("Allowed question schemas:\n" + _question_types_instructions(active_types, is_folder=False))
+        rules.append(
+            "- For `short` questions, `accepted_answers` MUST contain 2–4 concise acceptable phrases/keywords (1–6 words each) suitable for automatic exact/normalized grading without AI."
+        )
+        rules.append("- EVERY question MUST include a clear, concise 1–2 sentence `explanation`.")
+    rules.extend(
+        [
+            f"- Every `page` MUST be an integer between {start_page} and {end_page}.",
+            "- Every `quote` MUST be copied verbatim (6–14 words) from `[Page N]` in its ORIGINAL PDF language so our PDF highlighter locates it accurately.",
+            f"- Write all user-facing text (`summary_md`, questions, answers, options, explanations) in natural {lang_name}.",
+        ]
+    )
+
     return (
-        f"You are SylloKite, an academic study assistant. Generate a comprehensive exam-prep Study Pack in {lang_name} "
-        f"for \"{title}\" covering pages {start_page}–{end_page}, grounded STRICTLY in the excerpts below.\n"
+        f"You are SylloKite, an academic study assistant. Generate exam-prep study materials in {lang_name} "
+        f'for "{title}" covering pages {start_page}–{end_page}, grounded STRICTLY in the excerpts below.\n'
         "Return ONLY valid JSON with exact top-level keys:\n"
-        "{\n"
-        f'  "summary_md": "Markdown string starting with \'{summary_heading}\', bullet points with page citations like {cite_example}",\n'
-        '  "flashcards": [\n'
-        '    {"q": "concise conceptual question", "a": "clear grounded answer", "page": 1, "quote": "exact 6-14 word verbatim substring from [Page N] in original PDF language"}\n'
-        "  ],\n"
-        '  "quizzes": [\n'
-        '    {"question": "conceptual multiple-choice question (NEVER ask which page a quote is on)", "options": ["option 1", "option 2", "option 3", "option 4"], "answer_idx": 0, "explanation": "concise explanation referencing the page", "page": 1, "quote": "exact 6-14 word verbatim substring from [Page N] in original PDF language"}\n'
-        "  ]\n"
-        "}\n"
+        f"{schema_block}\n\n"
         "Strict rules:\n"
-        f"- Generate 4 to 6 high-value flashcards (or fewer only if the selected range has very little text).\n"
-        f"- Generate 4 to 5 conceptual multiple-choice quiz questions testing real understanding (each MUST have 4 distinct plausible options and a valid integer answer_idx 0..3).\n"
-        f"- Every `page` MUST be an integer between {start_page} and {end_page}.\n"
-        "- Every `quote` MUST be copied verbatim (6–14 words) from the corresponding `[Page N]` text in its ORIGINAL PDF language so our PDF highlighter locates it accurately.\n"
-        f"- Write `summary_md`, flashcard `q`/`a`, and quiz `question`/`options`/`explanation` in natural {lang_name}.\n\n"
-        f"DOCUMENT EXCERPTS (Pages {start_page}–{end_page}):\n{excerpt}"
+        + "\n".join(rules)
+        + f"\n\nDOCUMENT EXCERPTS (Pages {start_page}–{end_page}):\n{excerpt}"
     )
 
 
@@ -202,31 +264,64 @@ def build_folder_study_pack_prompt(
     docs_index: str,
     excerpt: str,
     locale: str,
+    target: str = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[str] | None = None,
 ) -> str:
-    """Prompt for cross-document Study Pack JSON (synthesis summary + 6-8 flashcards + 5-6 quizzes)."""
+    """Prompt for flexible cross-document Study Pack JSON (flashcards / 3-type questions / both)."""
     lang_name = "Vietnamese" if locale == "vi" else "English"
     page_tag = "tr." if locale == "vi" else "p."
     cite_example = f"[1 · {page_tag} 2]"
+    active_types = [t for t in (question_types or ["single", "multiple", "short"]) if t in {"single", "multiple", "short"}]
+    if not active_types:
+        active_types = ["single"]
+
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+
+    schema_lines = [
+        "{",
+        f'  "title": "concise synthesized study pack title in {lang_name}",',
+        f'  "summary": "Markdown overview with key cross-document takeaways citing sources like {cite_example}",',
+    ]
+    if need_cards:
+        schema_lines.append(
+            '  "flashcards": [{"q": "concise conceptual question", "a": "clear grounded answer", "doc_index": 1, "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}],'
+        )
+    if need_questions:
+        schema_lines.append('  "quizzes": [ ...question objects matching allowed types below... ]')
+    schema_lines.append("}")
+    schema_block = "\n".join(schema_lines)
+
+    rules: list[str] = []
+    if need_cards:
+        rules.append(
+            f"- Generate {flashcard_count} distinct, high-value flashcards distributed across the selected documents. Keep answers concise (1–2 sentences) so they work well both for flip-review and 4-choice exam mode."
+        )
+    if need_questions:
+        rules.append(
+            f"- Generate {question_count} conceptual review questions spanning the selected documents (NEVER ask which page a quote is on), evenly distributed across these ALLOWED types ONLY: {', '.join(active_types)}."
+        )
+        rules.append("Allowed question schemas:\n" + _question_types_instructions(active_types, is_folder=True))
+        rules.append(
+            "- For `short` questions, `accepted_answers` MUST contain 2–4 concise acceptable phrases/keywords (1–6 words each) suitable for automatic normalized grading."
+        )
+        rules.append("- EVERY question MUST include a clear, concise 1–2 sentence `explanation`.")
+    rules.extend(
+        [
+            "- Every `doc_index` MUST be a valid 1-based integer `K` from `[DOC_K | ...]`, and every `page` MUST be a valid integer page number from that document.",
+            "- Every `quote` MUST be copied verbatim (6–14 words) from that excerpt in its ORIGINAL PDF language.",
+            f"- Write `title`, `summary`, flashcard `q`/`a`, and quiz text/explanations in natural {lang_name}.",
+        ]
+    )
+
     return (
-        f"You are SylloKite, an expert academic tutor. Generate a unified multi-document Study Pack in {lang_name} "
+        f"You are SylloKite, an expert academic tutor. Generate unified multi-document study materials in {lang_name} "
         f'synthesizing the selected PDFs in workspace "{folder_name}", grounded strictly in the excerpts below.\n'
         "Return ONLY valid JSON with exact top-level keys:\n"
-        "{\n"
-        f'  "title": "concise synthesized study pack title in {lang_name}",\n'
-        f'  "summary": "Markdown overview with key cross-document takeaways citing sources like {cite_example}",\n'
-        '  "flashcards": [\n'
-        '    {"q": "concise conceptual question", "a": "clear grounded answer", "doc_index": 1, "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}\n'
-        "  ],\n"
-        '  "quizzes": [\n'
-        '    {"question": "conceptual multiple-choice question testing real understanding (NEVER ask which page a quote is on)", "options": ["option 1", "option 2", "option 3", "option 4"], "answer_idx": 0, "explanation": "concise explanation citing the concept and document", "doc_index": 1, "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}\n'
-        "  ]\n"
-        "}\n\n"
+        f"{schema_block}\n\n"
         "Strict rules:\n"
-        "- Generate 6 to 8 high-value flashcards distributed across the selected documents.\n"
-        "- Generate 5 to 6 conceptual multiple-choice quiz questions (each MUST have 4 distinct plausible options and a valid integer `answer_idx` 0..3).\n"
-        "- Every `doc_index` MUST be a valid 1-based integer `K` from `[DOC_K | ...]`, and every `page` MUST be a valid integer page number from that document.\n"
-        "- Every `quote` MUST be copied verbatim (6–14 words) from that excerpt in its ORIGINAL PDF language.\n"
-        f"- Write `title`, `summary`, flashcard `q`/`a`, and quiz `question`/`options`/`explanation` in natural {lang_name}.\n\n"
-        f"{docs_index}\n\n"
-        f"DOCUMENT EXCERPTS:\n{excerpt}"
+        + "\n".join(rules)
+        + f"\n\n{docs_index}\n\nDOCUMENT EXCERPTS:\n{excerpt}"
     )

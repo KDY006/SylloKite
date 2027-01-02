@@ -307,3 +307,93 @@ def test_folder_study_offline_fallbacks_and_byok_bypass(tmp_path) -> None:
         assert len(p_body["quizzes"]) >= 1
         assert p_body["flashcards"][0]["citation"]["document_id"] == doc1["id"]
         assert 0 <= p_body["quizzes"][0]["answer_idx"] < len(p_body["quizzes"][0]["options"])
+
+
+def test_folder_study_pack_independent_targets_3_types_and_exam_attempt(tmp_path) -> None:
+    test_app, backend, owner, _other, _current_user = _make_test_app(
+        tmp_path,
+        gemini_api_key="",
+    )
+    folder = backend.seed_folder(user_id=owner.id, name="Database Systems")
+    doc1 = backend.seed_document(
+        user_id=owner.id,
+        folder_id=folder["id"],
+        title="Lecture 1 - SQL.pdf",
+        pages=[
+            "Primary keys uniquely identify every row inside a relational table.",
+            "Foreign keys enforce referential integrity between related tables.",
+        ],
+    )
+    doc2 = backend.seed_document(
+        user_id=owner.id,
+        folder_id=folder["id"],
+        title="Lecture 2 - Indexing.pdf",
+        pages=[
+            "B-tree indexes accelerate range queries and equality lookups on sorted keys.",
+            "ACID transactions guarantee atomicity, consistency, isolation, and durability.",
+        ],
+    )
+    selected = [doc1["id"], doc2["id"]]
+
+    with TestClient(test_app) as client:
+        # Independent flashcards only
+        fc_res = client.post(
+            f"/api/folders/{folder['id']}/study-pack",
+            json={
+                "document_ids": selected,
+                "target": "flashcards",
+                "flashcard_count": 5,
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert fc_res.status_code == 200
+        fc_body = fc_res.json()
+        assert len(fc_body["flashcards"]) == 4
+        assert fc_body["quizzes"] == []
+
+        # Independent questions only with 3 types
+        q_res = client.post(
+            f"/api/folders/{folder['id']}/study-pack",
+            json={
+                "document_ids": selected,
+                "target": "questions",
+                "question_count": 5,
+                "question_types": ["single", "multiple", "short"],
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert q_res.status_code == 200
+        q_body = q_res.json()
+        assert q_body["flashcards"] == []
+        assert len(q_body["quizzes"]) == 4
+        assert {q["type"] for q in q_body["quizzes"]} == {"single", "multiple", "short"}
+
+        # Record 2 folder exam attempts -> reuses 1 single lightweight anchor row in study_packs
+        ex1 = client.post(
+            f"/api/folders/{folder['id']}/exam-attempts",
+            json={
+                "document_ids": selected,
+                "mode": "flashcards_exam",
+                "score": 4,
+                "total_questions": 4,
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert ex1.status_code == 201
+        assert ex1.json()["score"] == 4
+        assert "Database Systems" in ex1.json()["study_packs"]["title"]
+
+        ex2 = client.post(
+            f"/api/folders/{folder['id']}/exam-attempts",
+            json={
+                "document_ids": selected,
+                "mode": "questions",
+                "score": 3,
+                "total_questions": 4,
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert ex2.status_code == 201
+        assert len(backend.study_packs) == 1
+        assert backend.study_packs[0]["start_page"] == 0
+        assert len(backend.quiz_attempts) == 2

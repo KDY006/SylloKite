@@ -6,6 +6,7 @@ import type {
   DocumentInsights,
   DocumentMeta,
   DocumentSummaryResponse,
+  ExamAnswerValue,
   Folder,
   FolderChatHistoryItem,
   FolderChatResponse,
@@ -17,6 +18,7 @@ import type {
   MindmapNode,
   NoteRect,
   Profile,
+  QuestionType,
   QuizAttempt,
   SlideNote,
   SlideNoteColor,
@@ -24,6 +26,7 @@ import type {
   StudyGroupSummary,
   StudyHistory,
   StudyPack,
+  StudyPackTarget,
 } from "./types";
 import { browserAuth } from "./supabase/browser";
 import type { messages } from "./messages";
@@ -297,7 +300,14 @@ export async function generateFolderMindmap(
 
 export async function generateFolderStudyPack(
   folderId: string,
-  params: { document_ids: string[]; force?: boolean },
+  params: {
+    document_ids: string[];
+    force?: boolean;
+    target?: StudyPackTarget;
+    flashcard_count?: number;
+    question_count?: number;
+    question_types?: QuestionType[];
+  },
   locale: Locale = "en",
 ): Promise<FolderStudyPackResponse> {
   const res = await accountFetch(
@@ -308,6 +318,14 @@ export async function generateFolderStudyPack(
       body: JSON.stringify({
         document_ids: params.document_ids,
         force: Boolean(params.force),
+        ...(params.target ? { target: params.target } : {}),
+        ...(typeof params.flashcard_count === "number"
+          ? { flashcard_count: params.flashcard_count }
+          : {}),
+        ...(typeof params.question_count === "number"
+          ? { question_count: params.question_count }
+          : {}),
+        ...(params.question_types?.length ? { question_types: params.question_types } : {}),
       }),
     },
     true,
@@ -317,11 +335,37 @@ export async function generateFolderStudyPack(
   return data;
 }
 
+export async function recordFolderExamAttempt(
+  folderId: string,
+  params: {
+    document_ids: string[];
+    mode: "questions" | "flashcards_exam";
+    score: number;
+    total_questions: number;
+  },
+  locale: Locale = "en",
+): Promise<QuizAttempt> {
+  const res = await accountFetch(
+    `/api/folders/${encodeURIComponent(folderId)}/exam-attempts`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify(params),
+    },
+    true,
+  );
+  return handleJson<QuizAttempt>(res);
+}
+
 export async function generateStudyPack(params: {
   document_id: string;
   start_page: number;
   end_page: number;
   regenerate?: boolean;
+  target?: StudyPackTarget;
+  flashcard_count?: number;
+  question_count?: number;
+  question_types?: QuestionType[];
 }, locale: Locale = "en"): Promise<StudyPack> {
   const res = await accountFetch("/api/study-packs/generate", {
     method: "POST",
@@ -456,8 +500,17 @@ export const fetchLatestPack = (id: string) => privateJson<StudyPack | null>(`/a
 export const fetchProgress = (id: string) => privateJson<CardProgress[]>(`/api/packs/${id}/progress`);
 export const saveProgress = (id: string, index: number, status: CardProgress["status"]) =>
   privateJson<CardProgress>(`/api/packs/${id}/flashcards/${index}/progress`, jsonBody("PUT", { status }));
-export const saveQuiz = (id: string, answers: number[]) =>
-  privateJson<QuizAttempt>(`/api/packs/${id}/quiz-attempts`, jsonBody("POST", { answers }));
+export const saveQuiz = (
+  id: string,
+  payload:
+    | ExamAnswerValue[]
+    | { mode: "questions"; answers: ExamAnswerValue[] }
+    | { mode: "flashcards_exam"; score: number; total_questions: number },
+) =>
+  privateJson<QuizAttempt>(
+    `/api/packs/${id}/quiz-attempts`,
+    jsonBody("POST", Array.isArray(payload) ? { mode: "questions", answers: payload } : payload),
+  );
 export const setPackSharing = (id: string, isPublic: boolean) =>
   privateJson<{ is_public: boolean }>(`/api/packs/${id}/visibility`, jsonBody("PUT", { is_public: isPublic }));
 export const updateProfilePreferences = (values: Partial<Pick<Profile, "preferred_locale" | "preferred_theme">>) =>

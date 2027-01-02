@@ -77,6 +77,15 @@ class InMemoryCloud:
     def read_shared_pack(self, pack_id):
         return self.pack(pack_id, public_only=True)
 
+    def update_pack(self, pack_id, user_id, changes):
+        pack = self.account(user_id).study_packs.get(pack_id)
+        if not pack:
+            return None
+        for key, value in changes.items():
+            if hasattr(pack, key):
+                setattr(pack, key, value)
+        return pack
+
     def delete_pack(self, pack_id, user_id):
         return self.account(user_id).study_packs.pop(pack_id, None) is not None
 
@@ -84,8 +93,22 @@ class InMemoryCloud:
         return {"id": user_id, "is_demo": True}
 
     def save_attempt(self, user_id, pack, answers):
-        score = sum(quiz["answer_idx"] == answer for quiz, answer in zip(pack.quizzes, answers))
-        result = {"user_id": user_id, "score": score, "total_questions": len(answers)}
+        from app.services.study_ai import grade_quiz_question
+
+        score = sum(1 for quiz, answer in zip(pack.quizzes, answers) if grade_quiz_question(quiz, answer))
+        result = {"user_id": user_id, "pack_id": pack.id, "score": score, "total_questions": len(answers)}
+        self.attempts.append(result)
+        return result
+
+    def save_exam_attempt(self, user_id, pack_id, *, score, total_questions, answers_payload):
+        result = {
+            "id": str(uuid4()),
+            "user_id": user_id,
+            "pack_id": pack_id,
+            "score": score,
+            "total_questions": total_questions,
+            "answers_json": answers_payload,
+        }
         self.attempts.append(result)
         return result
 

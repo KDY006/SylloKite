@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 import random
 import re
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pymupdf
 
@@ -423,6 +424,82 @@ def generate_chat_reply(
     return answer, citations, True, fallback_reason
 
 
+StudyPackTarget = Literal["flashcards", "questions", "both"]
+QuestionType = Literal["single", "multiple", "short"]
+ALL_QUESTION_TYPES: tuple[QuestionType, ...] = ("single", "multiple", "short")
+MAX_FLASHCARD_COUNT = 20
+MIN_FLASHCARD_COUNT = 5
+MAX_QUESTION_COUNT = 15
+MIN_QUESTION_COUNT = 5
+
+
+def _normalize_question_types(raw: list[str] | None) -> list[QuestionType]:
+    picked: list[QuestionType] = []
+    for item in raw or ALL_QUESTION_TYPES:
+        if item in ALL_QUESTION_TYPES and item not in picked:
+            picked.append(item)  # type: ignore[arg-type]
+    return picked or ["single"]
+
+
+def normalize_short_answer(text: str) -> str:
+    """Normalize a short-answer string: NFKC, lowercase, strip punctuation, collapse spaces."""
+    nfkc = unicodedata.normalize("NFKC", str(text or "")).lower()
+    cleaned = re.sub(r"[^\w\s]", " ", nfkc, flags=re.UNICODE)
+    return " ".join(cleaned.split())
+
+
+def _strip_diacritics(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "d"))
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def grade_short_answer(
+    submitted: str,
+    accepted_answers: list[str] | None,
+    sample_answer: str = "",
+) -> bool:
+    """Deterministic zero-AI grader for short-answer questions (case/punctuation/accent tolerant)."""
+    norm_user = normalize_short_answer(submitted)
+    if not norm_user:
+        return False
+    fold_user = _strip_diacritics(norm_user)
+    candidates = [a for a in (accepted_answers or []) if str(a or "").strip()]
+    if sample_answer.strip():
+        candidates.append(sample_answer.strip())
+    for candidate in candidates:
+        norm_cand = normalize_short_answer(candidate)
+        if not norm_cand:
+            continue
+        if norm_user == norm_cand:
+            return True
+        if len(fold_user) >= 2 and fold_user == _strip_diacritics(norm_cand):
+            return True
+    return False
+
+
+def grade_quiz_question(quiz: dict[str, Any], submitted: Any) -> bool:
+    """Grade single-choice, multi-select, or short-answer question authoritatively without AI."""
+    q_type = str(quiz.get("type") or "single")
+    if q_type == "multiple":
+        if not isinstance(submitted, list):
+            return False
+        expected = sorted({int(i) for i in (quiz.get("answer_indices") or []) if isinstance(i, int)})
+        actual = sorted({int(i) for i in submitted if isinstance(i, int) and not isinstance(i, bool)})
+        return bool(expected) and actual == expected
+    if q_type == "short":
+        if not isinstance(submitted, str):
+            return False
+        return grade_short_answer(
+            submitted,
+            quiz.get("accepted_answers") or [],
+            str(quiz.get("sample_answer") or ""),
+        )
+    # Default: single-choice (backwards-compatible with legacy questions missing `type`)
+    if isinstance(submitted, bool) or not isinstance(submitted, int):
+        return False
+    return submitted == int(quiz.get("answer_idx", -1))
+
+
 def _shuffle_quiz_options(options: list[str], answer_idx: int) -> tuple[list[str], int]:
     """Randomly permute quiz options while preserving the exact correct answer index."""
     tagged = [(opt, idx == answer_idx) for idx, opt in enumerate(options)]
@@ -432,6 +509,117 @@ def _shuffle_quiz_options(options: list[str], answer_idx: int) -> tuple[list[str
     return new_options, new_idx
 
 
+def _shuffle_multiple_options(
+    options: list[str],
+    answer_indices: list[int],
+) -> tuple[list[str], list[int]]:
+    """Randomly permute multi-select options while preserving exact sorted correct indices."""
+    correct_set = {i for i in answer_indices if 0 <= i < len(options)}
+    tagged = [(opt, idx in correct_set) for idx, opt in enumerate(options)]
+    random.shuffle(tagged)
+    new_options = [opt for opt, _ in tagged]
+    new_indices = [idx for idx, (_, is_correct) in enumerate(tagged) if is_correct]
+    return new_options, new_indices
+
+
+def _parse_quiz_item(
+    raw_q: dict[str, Any],
+    *,
+    allowed_types: list[QuestionType],
+    default_explanation: str,
+) -> dict[str, Any] | None:
+    """Parse & normalize a single/multiple/short quiz question from Gemini JSON."""
+    q_text = str(raw_q.get("question") or "").strip()
+    if not q_text:
+        return None
+    explanation = str(raw_q.get("explanation") or "").strip() or default_explanation
+    raw_type = str(raw_q.get("type") or "").strip().lower()
+    if raw_type not in ALL_QUESTION_TYPES:
+        if isinstance(raw_q.get("answer_indices"), list):
+            raw_type = "multiple"
+        elif raw_q.get("sample_answer") or raw_q.get("accepted_answers"):
+            raw_type = "short"
+        else:
+            raw_type = "single"
+    if raw_type not in allowed_types:
+        # Still accept valid single if only fallback matches; otherwise skip disallowed type
+        if len(allowed_types) == 1 and raw_type != allowed_types[0]:
+            return None
+
+    if raw_type == "short":
+        sample_answer = str(raw_q.get("sample_answer") or raw_q.get("answer") or "").strip()
+        raw_accepted = raw_q.get("accepted_answers")
+        accepted: list[str] = []
+        if isinstance(raw_accepted, list):
+            for item in raw_accepted[:6]:
+                cleaned = str(item or "").strip()
+                if cleaned and cleaned not in accepted:
+                    accepted.append(cleaned)
+        if not sample_answer and accepted:
+            sample_answer = accepted[0]
+        if not sample_answer:
+            return None
+        if not accepted:
+            accepted = [sample_answer]
+        return {
+            "type": "short",
+            "question": q_text,
+            "sample_answer": sample_answer,
+            "accepted_answers": accepted[:4],
+            "explanation": explanation,
+        }
+
+    raw_opts = raw_q.get("options")
+    if not isinstance(raw_opts, list):
+        return None
+    max_opts = 5 if raw_type == "multiple" else 4
+    options = [str(opt).strip() for opt in raw_opts if str(opt).strip()][:max_opts]
+    if len(options) < 2:
+        return None
+
+    if raw_type == "multiple":
+        raw_indices = raw_q.get("answer_indices")
+        valid_indices: list[int] = []
+        if isinstance(raw_indices, list):
+            for item in raw_indices:
+                try:
+                    idx_val = int(item)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx_val < len(options) and idx_val not in valid_indices:
+                    valid_indices.append(idx_val)
+        if len(valid_indices) < 2:
+            # Ensure at least 2 correct choices for multiple-select
+            if len(options) >= 2:
+                valid_indices = sorted(set(valid_indices + [0, 1]))[:2]
+            else:
+                return None
+        shuffled_opts, shuffled_indices = _shuffle_multiple_options(options, valid_indices)
+        return {
+            "type": "multiple",
+            "question": q_text,
+            "options": shuffled_opts,
+            "answer_indices": shuffled_indices,
+            "explanation": explanation,
+        }
+
+    # Single choice
+    try:
+        ans_idx = int(raw_q.get("answer_idx", 0))
+    except (TypeError, ValueError):
+        ans_idx = 0
+    if not (0 <= ans_idx < len(options)):
+        ans_idx = 0
+    shuffled_opts, shuffled_idx = _shuffle_quiz_options(options, ans_idx)
+    return {
+        "type": "single",
+        "question": q_text,
+        "options": shuffled_opts,
+        "answer_idx": shuffled_idx,
+        "explanation": explanation,
+    }
+
+
 def _fallback_study_pack_content(
     doc: StoredDocument,
     *,
@@ -439,13 +627,29 @@ def _fallback_study_pack_content(
     end_page: int,
     language: StudyLanguage,
     pdf_path: Path,
+    target: StudyPackTarget = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[QuestionType] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    active_types = _normalize_question_types(question_types)
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+    is_vi = language.locale == "vi"
+
     scoped_chunks = [
         c for c in doc.chunks if start_page <= c["page_number"] <= end_page and c["content"].strip()
     ]
-    bullets = []
-    flashcards = []
-    selected_chunks = scoped_chunks[:4]
+    bullets: list[str] = []
+    flashcards: list[dict[str, Any]] = []
+    quizzes: list[dict[str, Any]] = []
+
+    card_cap = max(1, min(MAX_FLASHCARD_COUNT, flashcard_count))
+    quiz_cap = max(1, min(MAX_QUESTION_COUNT, question_count))
+    needed_chunks = max(card_cap if need_cards else 0, quiz_cap if need_questions else 0, 4)
+    selected_chunks = scoped_chunks[:needed_chunks]
+
+    chunk_meta: list[tuple[int, list[str], dict[str, Any]]] = []
     if selected_chunks:
         with pymupdf.open(str(pdf_path)) as pdf_doc:
             for idx, ch in enumerate(selected_chunks):
@@ -456,42 +660,94 @@ def _fallback_study_pack_content(
                     ch["page_number"],
                     snippet,
                     citation_id=f"fc_{idx + 1}",
+                    has_visual=bool(ch.get("has_visual", False)),
                     pdf_doc=pdf_doc,
                 )
                 page = ch["page_number"]
-                excerpt = " ".join(words[:24]) + ("…" if len(words) > 24 else "")
-                bullets.append(f"- **{language.page.format(page=page)}:** {excerpt}")
-                flashcards.append(
-                    {
-                        "q": language.flashcard_question.format(page=page),
-                        "a": " ".join(words[:22]) + ("..." if len(words) > 22 else ""),
-                        "page": ch["page_number"],
-                        "citation": cit,
-                    }
-                )
+                if idx < 6:
+                    excerpt = " ".join(words[:24]) + ("…" if len(words) > 24 else "")
+                    bullets.append(f"- **{language.page.format(page=page)}:** {excerpt}")
+                chunk_meta.append((page, words, cit))
+
+    if need_cards:
+        for page, words, cit in chunk_meta[:card_cap]:
+            flashcards.append(
+                {
+                    "q": language.flashcard_question.format(page=page),
+                    "a": " ".join(words[:22]) + ("..." if len(words) > 22 else ""),
+                    "page": page,
+                    "citation": cit,
+                }
+            )
 
     summary_md = f"## {language.summary} ({start_page}–{end_page})\n\n" + (
         "\n".join(bullets) if bullets else language.no_text
     )
-    quizzes = []
-    if flashcards:
-        first_card = flashcards[0]
-        page = first_card["page"]
-        other_page = page + 1 if page < doc.page_count else page - 1
-        options = [language.page.format(page=page)]
-        if other_page > 0:
-            options.append(language.page.format(page=other_page))
-        options.extend([language.appendix_only, language.not_covered])
-        quizzes.append(
-            {
-                "question": language.quiz_question.format(quote=first_card["citation"]["quote"]),
-                "options": options,
-                "answer_idx": 0,
-                "explanation": language.explanation.format(page=page),
-                "page": page,
-                "citation": first_card["citation"],
-            }
-        )
+
+    if need_questions and chunk_meta:
+        # Keep 1 question when single chunk, scale cleanly up to min(len(chunk_meta), quiz_cap)
+        q_total = min(len(chunk_meta), quiz_cap)
+        for idx in range(q_total):
+            page, words, cit = chunk_meta[idx]
+            q_type = active_types[idx % len(active_types)]
+            key_phrase = " ".join(words[: min(4, len(words))]).strip(".,;:!?") or f"Page {page}"
+            if q_type == "multiple":
+                opts = [
+                    " ".join(words[: min(8, len(words))]),
+                    f"{language.page.format(page=page)}: {key_phrase}",
+                    language.appendix_only,
+                    language.not_covered,
+                ]
+                shuffled_opts, shuffled_indices = _shuffle_multiple_options(opts, [0, 1])
+                quizzes.append(
+                    {
+                        "type": "multiple",
+                        "question": (
+                            f"Những nhận định nào sau đây khớp với nội dung ở trang {page}?"
+                            if is_vi
+                            else f"Which statements accurately match the content on page {page}?"
+                        ),
+                        "options": shuffled_opts,
+                        "answer_indices": shuffled_indices,
+                        "explanation": language.explanation.format(page=page),
+                        "page": page,
+                        "citation": {**cit, "id": f"qz_{idx + 1}"},
+                    }
+                )
+            elif q_type == "short":
+                short_kw = " ".join(words[: min(3, len(words))]).strip(".,;:!?") or key_phrase
+                quizzes.append(
+                    {
+                        "type": "short",
+                        "question": (
+                            f"Từ khóa hoặc cụm mở đầu trọng tâm được nhắc ở trang {page} là gì?"
+                            if is_vi
+                            else f"What key term or opening concept is introduced on page {page}?"
+                        ),
+                        "sample_answer": key_phrase,
+                        "accepted_answers": list(dict.fromkeys([key_phrase, short_kw])),
+                        "explanation": language.explanation.format(page=page),
+                        "page": page,
+                        "citation": {**cit, "id": f"qz_{idx + 1}"},
+                    }
+                )
+            else:
+                other_page = page + 1 if page < doc.page_count else page - 1
+                options = [language.page.format(page=page)]
+                if other_page > 0:
+                    options.append(language.page.format(page=other_page))
+                options.extend([language.appendix_only, language.not_covered])
+                quizzes.append(
+                    {
+                        "type": "single",
+                        "question": language.quiz_question.format(quote=cit["quote"]),
+                        "options": options,
+                        "answer_idx": 0,
+                        "explanation": language.explanation.format(page=page),
+                        "page": page,
+                        "citation": {**cit, "id": f"qz_{idx + 1}"},
+                    }
+                )
     return summary_md, flashcards, quizzes
 
 
@@ -506,12 +762,23 @@ def generate_study_pack_content(
     model: str,
     fallback_model: str = "",
     on_api_call: Callable[[], None] | None = None,
+    target: StudyPackTarget = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[QuestionType] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], bool]:
     """
-    Generate summary_md, 4-6 flashcards, and 4-5 shuffled-option quizzes via Gemini when api_key is set.
-    Falls back cleanly to the deterministic Stage-1 builder when api_key is absent or Gemini fails.
+    Generate summary_md, flashcards (up to 20), and 3-type review questions (up to 15) via Gemini.
+    Supports independent generation via `target="flashcards" | "questions" | "both"`.
+    Falls back cleanly to the deterministic offline builder when api_key is absent or Gemini fails.
     Returns (summary_md, flashcards, quizzes, ai_fallback).
     """
+    active_types = _normalize_question_types(question_types)
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+    card_cap = max(MIN_FLASHCARD_COUNT, min(MAX_FLASHCARD_COUNT, int(flashcard_count)))
+    quiz_cap = max(MIN_QUESTION_COUNT, min(MAX_QUESTION_COUNT, int(question_count)))
+
     if api_key:
         excerpt = build_range_excerpt(
             doc,
@@ -527,6 +794,10 @@ def generate_study_pack_content(
                 end_page=end_page,
                 locale=language.locale,
                 excerpt=excerpt,
+                target=target,
+                flashcard_count=card_cap,
+                question_count=quiz_cap,
+                question_types=list(active_types),
             )
             raw, used_fallback = call_gemini_text(
                 api_key,
@@ -555,68 +826,54 @@ def generate_study_pack_content(
                     flashcards: list[dict[str, Any]] = []
                     quizzes: list[dict[str, Any]] = []
                     with pymupdf.open(str(pdf_path)) as pdf_doc:
-                        for raw_fc in (parsed.get("flashcards") or [])[:6]:
-                            if not isinstance(raw_fc, dict):
-                                continue
-                            q = str(raw_fc.get("q") or "").strip()
-                            a = str(raw_fc.get("a") or "").strip()
-                            if not q or not a:
-                                continue
-                            page_num = clamp_in_range(raw_fc.get("page", start_page))
-                            quote = " ".join(str(raw_fc.get("quote") or "").split())[:200]
-                            cit = locate_citation(
-                                pdf_path=pdf_path,
-                                page_number=page_num,
-                                quote=quote,
-                                citation_id=f"fc_{len(flashcards) + 1}",
-                                has_visual=page_num in visual_pages,
-                                pdf_doc=pdf_doc,
-                            )
-                            flashcards.append({"q": q, "a": a, "page": page_num, "citation": cit})
+                        if need_cards:
+                            for raw_fc in (parsed.get("flashcards") or [])[:card_cap]:
+                                if not isinstance(raw_fc, dict):
+                                    continue
+                                q = str(raw_fc.get("q") or "").strip()
+                                a = str(raw_fc.get("a") or "").strip()
+                                if not q or not a:
+                                    continue
+                                page_num = clamp_in_range(raw_fc.get("page", start_page))
+                                quote = " ".join(str(raw_fc.get("quote") or "").split())[:200]
+                                cit = locate_citation(
+                                    pdf_path=pdf_path,
+                                    page_number=page_num,
+                                    quote=quote,
+                                    citation_id=f"fc_{len(flashcards) + 1}",
+                                    has_visual=page_num in visual_pages,
+                                    pdf_doc=pdf_doc,
+                                )
+                                flashcards.append({"q": q, "a": a, "page": page_num, "citation": cit})
 
-                        for raw_q in (parsed.get("quizzes") or [])[:5]:
-                            if not isinstance(raw_q, dict):
-                                continue
-                            q_text = str(raw_q.get("question") or "").strip()
-                            raw_opts = raw_q.get("options")
-                            if not q_text or not isinstance(raw_opts, list):
-                                continue
-                            options = [str(opt).strip() for opt in raw_opts if str(opt).strip()][:4]
-                            if len(options) < 2:
-                                continue
-                            try:
-                                ans_idx = int(raw_q.get("answer_idx", 0))
-                            except (TypeError, ValueError):
-                                ans_idx = 0
-                            if not (0 <= ans_idx < len(options)):
-                                ans_idx = 0
-                            shuffled_opts, shuffled_idx = _shuffle_quiz_options(options, ans_idx)
-                            page_num = clamp_in_range(raw_q.get("page", start_page))
-                            quote = " ".join(str(raw_q.get("quote") or "").split())[:200]
-                            explanation = (
-                                str(raw_q.get("explanation") or "").strip()
-                                or language.explanation.format(page=page_num)
-                            )
-                            cit = locate_citation(
-                                pdf_path=pdf_path,
-                                page_number=page_num,
-                                quote=quote,
-                                citation_id=f"qz_{len(quizzes) + 1}",
-                                has_visual=page_num in visual_pages,
-                                pdf_doc=pdf_doc,
-                            )
-                            quizzes.append(
-                                {
-                                    "question": q_text,
-                                    "options": shuffled_opts,
-                                    "answer_idx": shuffled_idx,
-                                    "explanation": explanation,
-                                    "page": page_num,
-                                    "citation": cit,
-                                }
-                            )
+                        if need_questions:
+                            for raw_q in (parsed.get("quizzes") or [])[:quiz_cap]:
+                                if not isinstance(raw_q, dict):
+                                    continue
+                                page_num = clamp_in_range(raw_q.get("page", start_page))
+                                item = _parse_quiz_item(
+                                    raw_q,
+                                    allowed_types=active_types,
+                                    default_explanation=language.explanation.format(page=page_num),
+                                )
+                                if not item:
+                                    continue
+                                quote = " ".join(str(raw_q.get("quote") or "").split())[:200]
+                                cit = locate_citation(
+                                    pdf_path=pdf_path,
+                                    page_number=page_num,
+                                    quote=quote,
+                                    citation_id=f"qz_{len(quizzes) + 1}",
+                                    has_visual=page_num in visual_pages,
+                                    pdf_doc=pdf_doc,
+                                )
+                                quizzes.append({**item, "page": page_num, "citation": cit})
 
-                    if summary_md and flashcards and quizzes:
+                    cards_ok = (not need_cards) or bool(flashcards)
+                    quizzes_ok = (not need_questions) or bool(quizzes)
+                    if cards_ok and quizzes_ok:
+                        if not summary_md:
+                            summary_md = f"## {language.summary} ({start_page}–{end_page})"
                         return summary_md, flashcards, quizzes, False
 
                 logger.warning(
@@ -630,6 +887,10 @@ def generate_study_pack_content(
         end_page=end_page,
         language=language,
         pdf_path=pdf_path,
+        target=target,
+        flashcard_count=card_cap,
+        question_count=quiz_cap,
+        question_types=active_types,
     )
     return summary_md, flashcards, quizzes, True
 
@@ -1303,7 +1564,18 @@ def _fallback_folder_study_pack(
     folder_name: str,
     docs: list[StoredDocument],
     language: StudyLanguage,
+    *,
+    target: StudyPackTarget = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[QuestionType] | None = None,
 ) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    active_types = _normalize_question_types(question_types)
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+    card_cap = max(MIN_FLASHCARD_COUNT, min(MAX_FLASHCARD_COUNT, int(flashcard_count)))
+    quiz_cap = max(MIN_QUESTION_COUNT, min(MAX_QUESTION_COUNT, int(question_count)))
+
     is_vi = language.locale == "vi"
     title = (
         f"Bộ ôn tập tổng hợp · {folder_name}"
@@ -1313,20 +1585,20 @@ def _fallback_folder_study_pack(
     summary = _fallback_folder_summary(folder_name, docs, language)
 
     flashcards: list[dict[str, Any]] = []
-    candidate_pages: list[tuple[StoredDocument, int, str, str]] = []
+    candidate_pages: list[tuple[StoredDocument, int, str, str, list[str]]] = []
     for doc in docs:
         pages = _page_texts(doc)
-        for page_num, text in pages[:3]:
+        for page_num, text in pages[:5]:
             heading = _page_heading(text, page_num, language.locale)
             words = " ".join(text.split()).split()
             if not words:
                 continue
             quote = " ".join(words[: min(12, len(words))])
             answer_snippet = " ".join(words[:28]) + ("…" if len(words) > 28 else "")
-            candidate_pages.append((doc, page_num, heading, answer_snippet))
-            if len(flashcards) < 8:
+            candidate_pages.append((doc, page_num, heading, answer_snippet, words))
+            if need_cards and len(flashcards) < card_cap:
                 q_text = (
-                    f"Nội dung trọng tâm của mục \"{heading}\" trong \"{doc.title}\" là gì?"
+                    f'Nội dung trọng tâm của mục "{heading}" trong "{doc.title}" là gì?'
                     if is_vi
                     else f'What is the key idea of "{heading}" in "{doc.title}"?'
                 )
@@ -1344,43 +1616,85 @@ def _fallback_folder_study_pack(
                 )
 
     quizzes: list[dict[str, Any]] = []
-    doc_titles = [doc.title for doc in docs]
-    for idx, (doc, page_num, heading, answer_snippet) in enumerate(candidate_pages[:5]):
-        distractors = [t for t in doc_titles if t != doc.title][:3]
-        while len(distractors) < 3:
-            distractors.append(
-                f"Tài liệu bổ sung {len(distractors) + 1}"
-                if is_vi
-                else f"Supplementary lecture {len(distractors) + 1}"
-            )
-        options = [doc.title, *distractors[:3]]
-        shuffled_opts, shuffled_idx = _shuffle_quiz_options(options, 0)
-        q_text = (
-            f'Chủ đề "{heading}" được trình bày trực tiếp trong tài liệu nào dưới đây?'
-            if is_vi
-            else f'Which selected document directly covers "{heading}"?'
-        )
-        explanation = (
-            f'Nội dung "{heading}" nằm trong "{doc.title}" (tr. {page_num}): {answer_snippet}'
-            if is_vi
-            else f'"{heading}" appears in "{doc.title}" (p. {page_num}): {answer_snippet}'
-        )
-        quizzes.append(
-            {
-                "question": q_text,
-                "options": shuffled_opts,
-                "answer_idx": shuffled_idx,
-                "explanation": explanation,
-                "citation": {
-                    "document_id": doc.id,
-                    "document_title": doc.title,
-                    "page": page_num,
-                    "quote": " ".join(answer_snippet.split()[:12]),
-                },
+    if need_questions:
+        doc_titles = [doc.title for doc in docs]
+        for idx, (doc, page_num, heading, answer_snippet, words) in enumerate(candidate_pages[:quiz_cap]):
+            q_type = active_types[idx % len(active_types)]
+            citation = {
+                "document_id": doc.id,
+                "document_title": doc.title,
+                "page": page_num,
+                "quote": " ".join(words[: min(12, len(words))]),
             }
-        )
-        if idx >= 4:
-            break
+            explanation = (
+                f'Nội dung "{heading}" nằm trong "{doc.title}" (tr. {page_num}): {answer_snippet}'
+                if is_vi
+                else f'"{heading}" appears in "{doc.title}" (p. {page_num}): {answer_snippet}'
+            )
+            if q_type == "multiple":
+                other_title = next((t for t in doc_titles if t != doc.title), "Other PDF")
+                opts = [
+                    " ".join(words[: min(9, len(words))]),
+                    f'{doc.title}: {heading}',
+                    f'{other_title}: {language.appendix_only}',
+                    language.not_covered,
+                ]
+                shuffled_opts, shuffled_indices = _shuffle_multiple_options(opts, [0, 1])
+                quizzes.append(
+                    {
+                        "type": "multiple",
+                        "question": (
+                            f'Những ý nào sau đây phản ánh đúng nội dung của "{heading}"?'
+                            if is_vi
+                            else f'Which statements accurately describe "{heading}"?'
+                        ),
+                        "options": shuffled_opts,
+                        "answer_indices": shuffled_indices,
+                        "explanation": explanation,
+                        "citation": citation,
+                    }
+                )
+            elif q_type == "short":
+                kw = " ".join(words[: min(3, len(words))]).strip(".,;:!?") or heading
+                quizzes.append(
+                    {
+                        "type": "short",
+                        "question": (
+                            f'Từ khóa trọng tâm mở đầu mục "{heading}" trong "{doc.title}" là gì?'
+                            if is_vi
+                            else f'What core term opens "{heading}" in "{doc.title}"?'
+                        ),
+                        "sample_answer": kw,
+                        "accepted_answers": list(dict.fromkeys([kw, heading[:48].strip()])),
+                        "explanation": explanation,
+                        "citation": citation,
+                    }
+                )
+            else:
+                distractors = [t for t in doc_titles if t != doc.title][:3]
+                while len(distractors) < 3:
+                    distractors.append(
+                        f"Tài liệu bổ sung {len(distractors) + 1}"
+                        if is_vi
+                        else f"Supplementary lecture {len(distractors) + 1}"
+                    )
+                options = [doc.title, *distractors[:3]]
+                shuffled_opts, shuffled_idx = _shuffle_quiz_options(options, 0)
+                q_text = (
+                    f'Chủ đề "{heading}" được trình bày trực tiếp trong tài liệu nào dưới đây?'
+                    if is_vi
+                    else f'Which selected document directly covers "{heading}"?'
+                )
+                quizzes.append(
+                    {
+                        "type": "single",
+                        "question": q_text,
+                        "options": shuffled_opts,
+                        "answer_idx": shuffled_idx,
+                        "explanation": explanation,
+                        "citation": citation,
+                    }
+                )
 
     return title, summary, flashcards, quizzes
 
@@ -1394,11 +1708,22 @@ def generate_folder_study_pack(
     model: str,
     fallback_model: str = "",
     on_api_call: Callable[[], None] | None = None,
+    target: StudyPackTarget = "both",
+    flashcard_count: int = 10,
+    question_count: int = 10,
+    question_types: list[QuestionType] | None = None,
 ) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]], bool, str | None]:
     """
-    Generate a multi-document Study Pack (6-8 flashcards + 5-6 shuffled quizzes) strictly from document_chunks.
+    Generate a flexible multi-document Study Pack (up to 20 flashcards, up to 15 3-type questions)
+    strictly from document_chunks (0 pymupdf.open calls).
     Returns (title, summary, flashcards, quizzes, ai_fallback, fallback_reason).
     """
+    active_types = _normalize_question_types(question_types)
+    need_cards = target in {"flashcards", "both"}
+    need_questions = target in {"questions", "both"}
+    card_cap = max(MIN_FLASHCARD_COUNT, min(MAX_FLASHCARD_COUNT, int(flashcard_count)))
+    quiz_cap = max(MIN_QUESTION_COUNT, min(MAX_QUESTION_COUNT, int(question_count)))
+
     error_code: str | None = "missing_api_key" if not api_key else None
     doc_by_id = {doc.id: doc for doc in docs}
 
@@ -1410,6 +1735,10 @@ def generate_folder_study_pack(
                 docs_index=docs_index,
                 excerpt=excerpt,
                 locale=language.locale,
+                target=target,
+                flashcard_count=card_cap,
+                question_count=quiz_cap,
+                question_types=list(active_types),
             )
             raw, used_fallback, call_error_code = call_gemini_text_with_reason(
                 api_key,
@@ -1436,94 +1765,89 @@ def generate_folder_study_pack(
                     ).strip()
 
                     flashcards: list[dict[str, Any]] = []
-                    for raw_fc in (parsed.get("flashcards") or [])[:8]:
-                        if not isinstance(raw_fc, dict):
-                            continue
-                        q = str(raw_fc.get("q") or "").strip()
-                        a = str(raw_fc.get("a") or "").strip()
-                        if not q or not a:
-                            continue
-                        target_doc = (
-                            _resolve_doc_reference(
-                                raw_fc.get("doc_index"),
-                                raw_fc.get("document_id"),
-                                docs,
-                                doc_by_id,
+                    if need_cards:
+                        for raw_fc in (parsed.get("flashcards") or [])[:card_cap]:
+                            if not isinstance(raw_fc, dict):
+                                continue
+                            q = str(raw_fc.get("q") or "").strip()
+                            a = str(raw_fc.get("a") or "").strip()
+                            if not q or not a:
+                                continue
+                            target_doc = (
+                                _resolve_doc_reference(
+                                    raw_fc.get("doc_index"),
+                                    raw_fc.get("document_id"),
+                                    docs,
+                                    doc_by_id,
+                                )
+                                or docs[0]
                             )
-                            or docs[0]
-                        )
-                        page_num = _clamp_page(
-                            raw_fc.get("page", 1),
-                            max(1, int(target_doc.page_count or 1)),
-                        )
-                        quote = " ".join(str(raw_fc.get("quote") or "").split())[:200]
-                        flashcards.append(
-                            {
-                                "q": q,
-                                "a": a,
-                                "citation": {
-                                    "document_id": target_doc.id,
-                                    "document_title": target_doc.title,
-                                    "page": page_num,
-                                    "quote": quote,
-                                },
-                            }
-                        )
+                            page_num = _clamp_page(
+                                raw_fc.get("page", 1),
+                                max(1, int(target_doc.page_count or 1)),
+                            )
+                            quote = " ".join(str(raw_fc.get("quote") or "").split())[:200]
+                            flashcards.append(
+                                {
+                                    "q": q,
+                                    "a": a,
+                                    "citation": {
+                                        "document_id": target_doc.id,
+                                        "document_title": target_doc.title,
+                                        "page": page_num,
+                                        "quote": quote,
+                                    },
+                                }
+                            )
 
                     quizzes: list[dict[str, Any]] = []
-                    for raw_q in (parsed.get("quizzes") or [])[:6]:
-                        if not isinstance(raw_q, dict):
-                            continue
-                        q_text = str(raw_q.get("question") or "").strip()
-                        raw_opts = raw_q.get("options")
-                        if not q_text or not isinstance(raw_opts, list):
-                            continue
-                        options = [str(opt).strip() for opt in raw_opts if str(opt).strip()][:4]
-                        if len(options) < 2:
-                            continue
-                        try:
-                            ans_idx = int(raw_q.get("answer_idx", 0))
-                        except (TypeError, ValueError):
-                            ans_idx = 0
-                        if not (0 <= ans_idx < len(options)):
-                            ans_idx = 0
-                        shuffled_opts, shuffled_idx = _shuffle_quiz_options(options, ans_idx)
-
-                        target_doc = (
-                            _resolve_doc_reference(
-                                raw_q.get("doc_index"),
-                                raw_q.get("document_id"),
-                                docs,
-                                doc_by_id,
+                    if need_questions:
+                        for raw_q in (parsed.get("quizzes") or [])[:quiz_cap]:
+                            if not isinstance(raw_q, dict):
+                                continue
+                            target_doc = (
+                                _resolve_doc_reference(
+                                    raw_q.get("doc_index"),
+                                    raw_q.get("document_id"),
+                                    docs,
+                                    doc_by_id,
+                                )
+                                or docs[0]
                             )
-                            or docs[0]
-                        )
-                        page_num = _clamp_page(
-                            raw_q.get("page", 1),
-                            max(1, int(target_doc.page_count or 1)),
-                        )
-                        quote = " ".join(str(raw_q.get("quote") or "").split())[:200]
-                        explanation = str(raw_q.get("explanation") or "").strip() or (
-                            f"Xem lại {target_doc.title} (tr. {page_num})."
-                            if is_vi
-                            else f"Review {target_doc.title} (p. {page_num})."
-                        )
-                        quizzes.append(
-                            {
-                                "question": q_text,
-                                "options": shuffled_opts,
-                                "answer_idx": shuffled_idx,
-                                "explanation": explanation,
-                                "citation": {
-                                    "document_id": target_doc.id,
-                                    "document_title": target_doc.title,
-                                    "page": page_num,
-                                    "quote": quote,
-                                },
-                            }
-                        )
+                            page_num = _clamp_page(
+                                raw_q.get("page", 1),
+                                max(1, int(target_doc.page_count or 1)),
+                            )
+                            default_exp = (
+                                f"Xem lại {target_doc.title} (tr. {page_num})."
+                                if is_vi
+                                else f"Review {target_doc.title} (p. {page_num})."
+                            )
+                            item = _parse_quiz_item(
+                                raw_q,
+                                allowed_types=active_types,
+                                default_explanation=default_exp,
+                            )
+                            if not item:
+                                continue
+                            quote = " ".join(str(raw_q.get("quote") or "").split())[:200]
+                            quizzes.append(
+                                {
+                                    **item,
+                                    "citation": {
+                                        "document_id": target_doc.id,
+                                        "document_title": target_doc.title,
+                                        "page": page_num,
+                                        "quote": quote,
+                                    },
+                                }
+                            )
 
-                    if summary_md and flashcards and quizzes:
+                    cards_ok = (not need_cards) or bool(flashcards)
+                    quizzes_ok = (not need_questions) or bool(quizzes)
+                    if cards_ok and quizzes_ok:
+                        if not summary_md:
+                            summary_md = _fallback_folder_summary(folder_name, docs, language)
                         return pack_title, summary_md, flashcards, quizzes, False, None
 
                 error_code = "invalid_json"
@@ -1532,6 +1856,14 @@ def generate_folder_study_pack(
                     model,
                 )
 
-    title, summary, flashcards, quizzes = _fallback_folder_study_pack(folder_name, docs, language)
+    title, summary, flashcards, quizzes = _fallback_folder_study_pack(
+        folder_name,
+        docs,
+        language,
+        target=target,
+        flashcard_count=card_cap,
+        question_count=quiz_cap,
+        question_types=active_types,
+    )
     fallback_reason = format_fallback_reason(error_code, language.locale)
     return title, summary, flashcards, quizzes, True, fallback_reason

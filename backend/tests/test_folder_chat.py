@@ -34,6 +34,8 @@ class FakeFolderChatSupabase:
         self.documents: list[dict] = []
         self.chunks: list[dict] = []
         self.usage_counters: dict[str, dict] = {}
+        self.study_packs: list[dict] = []
+        self.quiz_attempts: list[dict] = []
 
     def seed_folder(self, *, user_id: str, name: str, color: str = "sky") -> dict:
         now = _now_iso()
@@ -176,6 +178,48 @@ class FakeFolderChatSupabase:
                 existing.update(body)
                 self.usage_counters[bk] = existing
                 return httpx.Response(200, json=[existing])
+
+        if path.endswith("/rest/v1/study_packs"):
+            if request.method == "GET":
+                rows = [r for r in self.study_packs if self._matches(r, params)]
+                return httpx.Response(200, json=self._apply_order_and_range(rows, params, range_header))
+            if request.method == "POST":
+                body = json.loads(request.content.decode("utf-8"))
+                items = body if isinstance(body, list) else [body]
+                created = []
+                for item in items:
+                    row = {
+                        "id": item.get("id") or str(uuid4()),
+                        "created_at": _now_iso(),
+                        "view_count": 0,
+                        **item,
+                    }
+                    self.study_packs.append(row)
+                    created.append(row)
+                return httpx.Response(201, json=created)
+            if request.method == "PATCH":
+                body = json.loads(request.content.decode("utf-8"))
+                updated = []
+                for r in self.study_packs:
+                    if self._matches(r, params):
+                        r.update(body)
+                        updated.append(r)
+                return httpx.Response(200, json=updated)
+
+        if path.endswith("/rest/v1/quiz_attempts"):
+            if request.method == "POST":
+                body = json.loads(request.content.decode("utf-8"))
+                items = body if isinstance(body, list) else [body]
+                created = []
+                for item in items:
+                    row = {
+                        "id": str(uuid4()),
+                        "completed_at": _now_iso(),
+                        **item,
+                    }
+                    self.quiz_attempts.append(row)
+                    created.append(row)
+                return httpx.Response(201, json=created)
 
         return httpx.Response(404, json={"message": f"Unhandled mock route: {request.method} {path}"})
 

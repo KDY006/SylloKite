@@ -5,6 +5,8 @@ import { AlertTriangle, RotateCcw, Send, Sparkles, Trash2 } from "lucide-react";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { StudyMarkdown } from "@/components/StudyMarkdown";
+import { useStudyTools } from "@/components/StudyToolsProvider";
+import { accountCopy } from "@/lib/account-copy";
 import {
   getApiError,
   getErrorText,
@@ -30,6 +32,7 @@ export interface WorkspaceMultiChatProps {
   onJumpToDocumentPage: (documentId: string, page: number) => void;
   onMessageCountChange?: (count: number) => void;
   isVisible?: boolean;
+  notificationHref?: string;
 }
 
 export function WorkspaceMultiChat({
@@ -40,8 +43,11 @@ export function WorkspaceMultiChat({
   onJumpToDocumentPage,
   onMessageCountChange,
   isVisible = true,
+  notificationHref,
 }: WorkspaceMultiChatProps) {
   const { locale, t } = usePreferences();
+  const { addNotification } = useStudyTools();
+  const copy = accountCopy[locale];
   const storageKey = `syllokite_folder_chat_${folderId}`;
 
   const [messages, setMessages] = useState<FolderChatMessage[]>(() => {
@@ -62,8 +68,21 @@ export function WorkspaceMultiChat({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const isVisibleRef = useRef(isVisible);
   const didScrollInitialRef = useRef(false);
   const prevMessageCountRef = useRef(messages.length);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    isVisibleRef.current = isVisible;
+  }, [isVisible]);
 
   // Persist up to 20 messages per Workspace in localStorage (0 DB bytes)
   useEffect(() => {
@@ -104,6 +123,9 @@ export function WorkspaceMultiChat({
     }
     setLoading(true);
 
+    const notifyHref =
+      notificationHref ?? `/workspace/folder/${encodeURIComponent(folderId)}?mode=chat`;
+
     try {
       const res = await sendFolderChat(
         folderId,
@@ -122,11 +144,53 @@ export function WorkspaceMultiChat({
         ai_fallback: res.ai_fallback,
         fallback_reason: res.fallback_reason,
       };
-      setMessages((prev) => [...prev.slice(-(MAX_STORED_MESSAGES - 1)), assistantMsg]);
+      if (mountedRef.current) {
+        setMessages((prev) => [...prev.slice(-(MAX_STORED_MESSAGES - 1)), assistantMsg]);
+      } else {
+        // Persist reply into localStorage even if user navigated away before response arrived
+        try {
+          const raw = window.localStorage.getItem(storageKey);
+          const prev = raw ? (JSON.parse(raw) as FolderChatMessage[]) : [];
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify([...prev.slice(-(MAX_STORED_MESSAGES - 1)), assistantMsg]),
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
+      const userAway =
+        !mountedRef.current ||
+        !isVisibleRef.current ||
+        (typeof document !== "undefined" && document.hidden);
+      if (userAway) {
+        addNotification({
+          type: "reminder",
+          title: copy.notifChatReplyTitle,
+          message: copy.notifChatReplyBody(folderName),
+          href: notifyHref,
+        });
+      }
     } catch (err) {
-      setError(getApiError(err, "chatError"));
+      if (mountedRef.current) {
+        setError(getApiError(err, "chatError"));
+      }
+      const userAway =
+        !mountedRef.current ||
+        !isVisibleRef.current ||
+        (typeof document !== "undefined" && document.hidden);
+      if (userAway) {
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskChat, folderName),
+          href: notifyHref,
+        });
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

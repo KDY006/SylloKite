@@ -30,6 +30,8 @@ function WorkspaceLegacyContent() {
 
   const groupId = searchParams.get("groupId")?.trim() || null;
   const packId = searchParams.get("pack")?.trim() || null;
+  const modeParam = searchParams.get("mode")?.trim() || null;
+  const tabParam = searchParams.get("tab")?.trim() || null;
   const rawCard = Number(searchParams.get("card"));
   const initialCardIndex = Number.isInteger(rawCard) && rawCard >= 0 ? rawCard : 0;
   const rawPageParam = searchParams.get("page")?.trim() || "";
@@ -55,6 +57,8 @@ function WorkspaceLegacyContent() {
           if (initialPage && initialPage >= 1) nextParams.set("page", String(initialPage));
           if (packId) nextParams.set("pack", packId);
           if (packId && initialCardIndex > 0) nextParams.set("card", String(initialCardIndex));
+          if (modeParam) nextParams.set("mode", modeParam);
+          if (tabParam) nextParams.set("tab", tabParam);
           router.replace(`/workspace/folder/${encodeURIComponent(data.folder_id)}?${nextParams.toString()}`);
           return;
         }
@@ -68,7 +72,7 @@ function WorkspaceLegacyContent() {
     return () => {
       active = false;
     };
-  }, [groupId, id, initialCardIndex, initialPage, packId, router]);
+  }, [groupId, id, initialCardIndex, initialPage, modeParam, packId, router, tabParam]);
 
   if (error) {
     return (

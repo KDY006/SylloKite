@@ -1,12 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, Download, FileText, Layers, Printer, RotateCcw, Share2, Trash2 } from "lucide-react";
-import { HandCheckIcon, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
-import { MarkdownSummary } from "@/components/MarkdownSummary";
-import { usePreferences } from "@/components/Preferences";
-import { useStudyTools } from "@/components/StudyToolsProvider";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Layers,
+  Printer,
+  RefreshCw,
+  Share2,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { useAccountId } from "@/components/AccountNav";
+import { HandCheckIcon, PaperclipIcon, WashiTape } from "@/components/JournalDecor";
+import { usePreferences } from "@/components/Preferences";
+import { StudyExamSession, type ExamCompletionPayload } from "@/components/StudyExamSession";
+import { StudyQuestionList } from "@/components/StudyQuestionList";
+import { useStudyTools } from "@/components/StudyToolsProvider";
 import { accountCopy } from "@/lib/account-copy";
 import {
   deleteStudyPack,
@@ -19,41 +34,58 @@ import {
   setPackSharing,
   type ErrorMessage,
 } from "@/lib/api";
-import { exportFlashcardsCsv, exportSummaryMarkdown } from "@/lib/export";
-import type { CardProgress, Citation, QuizAttempt, StudyPack, TocEntry } from "@/lib/types";
+import { exportFlashcardsCsv } from "@/lib/export";
+import {
+  buildFlashcardExamQuestions,
+  type UnifiedFlashcard,
+  type UnifiedStudyQuestion,
+} from "@/lib/study-exam";
+import type {
+  CardProgress,
+  Citation,
+  QuestionType,
+  StudyPack,
+  TocEntry,
+} from "@/lib/types";
 
 interface StudyPackPanelProps {
   documentId: string;
+  documentTitle?: string;
   pageCount: number;
   tocJson: TocEntry[];
   initialPack?: StudyPack | null;
   initialCard?: number;
+  initialSubTab?: "flashcards" | "questions";
   readOnly?: boolean;
+  buildNotificationHref?: (subTab: "flashcards" | "questions") => string | undefined;
   onSelectCitation: (citation: Citation) => void;
   onSelectPage?: (page: number) => void;
 }
 
 const SINGLE_PAGE_TITLE_RE = /^(?:slide|page|trang)\s*#?\d+\b/i;
+const CARD_COUNT_PRESETS = [5, 10, 15, 20] as const;
+const QUESTION_COUNT_PRESETS = [5, 10, 15] as const;
 
-function extractMajorChapters(tocJson: TocEntry[], pageCount: number): Array<{
-  title: string;
-  startPage: number;
-  endPage: number;
-}> {
+function extractMajorChapters(
+  tocJson: TocEntry[],
+  pageCount: number,
+): Array<{ title: string; startPage: number; endPage: number }> {
   if (!tocJson.length || pageCount <= 0) return [];
   const topLevel = tocJson
-    .filter((entry) => entry.level <= 1 && entry.title.trim() && !SINGLE_PAGE_TITLE_RE.test(entry.title.trim()))
+    .filter(
+      (entry) =>
+        entry.level <= 1 &&
+        entry.title.trim() &&
+        !SINGLE_PAGE_TITLE_RE.test(entry.title.trim()),
+    )
     .sort((a, b) => a.page - b.page);
 
-  // Deduplicate entries pointing to the same page
   const unique: TocEntry[] = [];
   for (const entry of topLevel) {
     if (!unique.length || unique[unique.length - 1].page !== entry.page) {
       unique.push(entry);
     }
   }
-
-  // Only treat as real chapters if there are at least 2 entries with meaningful page spans (>= 3 pages avg)
   if (unique.length < 2) return [];
   let totalSpan = 0;
   for (let i = 0; i < unique.length; i++) {
@@ -64,7 +96,10 @@ function extractMajorChapters(tocJson: TocEntry[], pageCount: number): Array<{
 
   return unique.slice(0, 4).map((entry, idx) => {
     const nextPage = idx + 1 < unique.length ? unique[idx + 1].page - 1 : pageCount;
-    const boundedEnd = Math.min(pageCount, Math.max(entry.page, Math.min(nextPage, entry.page + 39)));
+    const boundedEnd = Math.min(
+      pageCount,
+      Math.max(entry.page, Math.min(nextPage, entry.page + 39)),
+    );
     return {
       title: entry.title.trim(),
       startPage: entry.page,
@@ -75,23 +110,48 @@ function extractMajorChapters(tocJson: TocEntry[], pageCount: number): Array<{
 
 export function StudyPackPanel({
   documentId,
+  documentTitle,
   pageCount,
   tocJson,
   initialPack = null,
   initialCard = 0,
+  initialSubTab = "flashcards",
   readOnly = false,
+  buildNotificationHref,
   onSelectCitation,
-  onSelectPage,
 }: StudyPackPanelProps) {
   const { locale, t } = usePreferences();
   const { addNotification } = useStudyTools();
   const accountId = useAccountId();
   const copy = accountCopy[locale];
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const [generatedPack, setGeneratedPack] = useState<StudyPack | null>(initialPack);
   const pack = readOnly ? initialPack : generatedPack;
-  const [startPage, setStartPage] = useState(1);
-  const [endPage, setEndPage] = useState(Math.min(40, pageCount || 40));
-  const [loading, setLoading] = useState(false);
+
+  const wholeDocEnd = Math.min(Math.max(1, pageCount || 1), 40);
+  const [startPage, setStartPage] = useState(initialPack?.start_page ?? 1);
+  const [endPage, setEndPage] = useState(
+    initialPack?.end_page ? Math.min(pageCount || initialPack.end_page, initialPack.end_page) : wholeDocEnd,
+  );
+
+  const [activeTab, setActiveTab] = useState<"flashcards" | "questions">(initialSubTab);
+  const [cardCount, setCardCount] = useState<number>(10);
+  const [questionCount, setQuestionCount] = useState<number>(10);
+  const [questionTypes, setQuestionTypes] = useState<QuestionType[]>([
+    "single",
+    "multiple",
+    "short",
+  ]);
+
+  const [loadingTarget, setLoadingTarget] = useState<"flashcards" | "questions" | null>(null);
   const [error, setError] = useState<ErrorMessage | "">("");
   const [copied, setCopied] = useState(false);
 
@@ -99,10 +159,11 @@ export function StudyPackPanel({
   const [cardFilter, setCardFilter] = useState<"all" | "review">("all");
   const [flipped, setFlipped] = useState(false);
   const [mastered, setMastered] = useState<Record<number, "mastered" | "review">>({});
-  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
-  const [attempt, setAttempt] = useState<QuizAttempt | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<"saveFailed" | "visibilityFailed" | null>(null);
+
+  const [examMode, setExamMode] = useState<"flashcards" | "questions" | null>(null);
+  const [examSessionQuestions, setExamSessionQuestions] = useState<UnifiedStudyQuestion[]>([]);
 
   const canSave = Boolean(accountId && !readOnly);
   const packId = pack?.id;
@@ -128,10 +189,25 @@ export function StudyPackPanel({
     };
   }, [canSave, packId]);
 
-  const handleGenerate = async (regenerate = false) => {
-    setLoading(true);
+  const toggleQuestionType = (type: QuestionType) => {
+    setQuestionTypes((prev) => {
+      if (prev.includes(type)) {
+        if (prev.length <= 1) return prev; // always keep at least 1 selected
+        return prev.filter((item) => item !== type);
+      }
+      return [...prev, type];
+    });
+  };
+
+  const handleGenerate = async (target: "flashcards" | "questions", regenerate: boolean) => {
+    const label = documentTitle || pack?.title || "PDF";
+    const notifyHref =
+      buildNotificationHref?.(target) ??
+      `/workspace/${encodeURIComponent(documentId)}?mode=pack&tab=${target}`;
+    setLoadingTarget(target);
     setError("");
     setSaveError(null);
+    setExamMode(null);
     try {
       const result = await generateStudyPack(
         {
@@ -139,26 +215,54 @@ export function StudyPackPanel({
           start_page: startPage,
           end_page: endPage,
           regenerate,
+          target,
+          flashcard_count: cardCount,
+          question_count: questionCount,
+          question_types: questionTypes,
         },
-        locale
+        locale,
       );
-      setGeneratedPack(result);
-      setCardIdx(0);
-      setCardFilter("all");
-      setFlipped(false);
-      setMastered({});
-      setQuizAnswers({});
-      setAttempt(null);
-      addNotification({
-        type: "document",
-        title: copy.notifPackReadyTitle,
-        message: copy.notifPackReadyBody(result.start_page, result.end_page),
-        href: `/workspace/${documentId}?pack=${result.id}`,
-      });
+      if (mountedRef.current) {
+        setGeneratedPack(result);
+        if (target === "flashcards") {
+          setCardIdx(0);
+          setCardFilter("all");
+          setFlipped(false);
+          setMastered({});
+        }
+      }
+      if (target === "flashcards") {
+        addNotification({
+          type: "document",
+          title: copy.notifFlashcardsReadyTitle,
+          message: copy.notifFlashcardsSingleBody(result.flashcards.length, label),
+          href: notifyHref,
+        });
+      } else {
+        addNotification({
+          type: "document",
+          title: copy.notifQuestionsReadyTitle,
+          message: copy.notifQuestionsSingleBody(result.quizzes.length, label),
+          href: notifyHref,
+        });
+      }
     } catch (err) {
-      setError(getApiError(err, "packError"));
+      if (mountedRef.current) {
+        setError(getApiError(err, "packError"));
+      }
+      addNotification({
+        type: "warning",
+        title: copy.notifAiErrorTitle,
+        message: copy.notifAiErrorBody(
+          target === "flashcards" ? copy.notifTaskFlashcards : copy.notifTaskQuestions,
+          label,
+        ),
+        href: notifyHref,
+      });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoadingTarget(null);
+      }
     }
   };
 
@@ -182,6 +286,7 @@ export function StudyPackPanel({
     try {
       await deleteStudyPack(pack.id);
       setGeneratedPack(null);
+      setExamMode(null);
     } catch (err) {
       setError(getApiError(err, "deleteError"));
     } finally {
@@ -218,538 +323,728 @@ export function StudyPackPanel({
     }
   }
 
-  async function submitQuiz() {
-    if (
-      !pack ||
-      !canSave ||
-      saving ||
-      attempt ||
-      Object.keys(quizAnswers).length !== pack.quizzes.length
-    ) {
-      return;
-    }
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const answers = pack.quizzes.map((_, index) => quizAnswers[index]);
-      const saved = await saveQuiz(pack.id, answers);
-      setAttempt(saved);
-      addNotification({
-        type: "quiz",
-        title: copy.notifQuizDoneTitle,
-        message: copy.notifQuizDoneBody(saved.score, saved.total_questions),
-        href: "/history",
-      });
-    } catch {
-      setSaveError("saveFailed");
-    } finally {
-      setSaving(false);
-    }
-  }
+  const flashcards = useMemo(() => pack?.flashcards ?? [], [pack?.flashcards]);
+  const quizzes = useMemo(() => pack?.quizzes ?? [], [pack?.quizzes]);
 
-  const visibleCardIndices = pack
-    ? pack.flashcards
-        .map((_, idx) => idx)
-        .filter((idx) => (cardFilter === "review" ? mastered[idx] === "review" : true))
-    : [];
+  const unifiedFlashcards: UnifiedFlashcard[] = useMemo(
+    () =>
+      flashcards.map((fc) => ({
+        q: fc.q,
+        a: fc.a,
+        sourceLabel: `${t.viewSource} ${t.pageCitation(fc.page)}`,
+        jump: () => onSelectCitation(fc.citation),
+      })),
+    [flashcards, onSelectCitation, t],
+  );
+
+  const unifiedQuestions: UnifiedStudyQuestion[] = useMemo(
+    () =>
+      quizzes.map((q) => ({
+        type: q.type ?? "single",
+        question: q.question,
+        options: q.options,
+        answer_idx: q.answer_idx,
+        answer_indices: q.answer_indices,
+        sample_answer: q.sample_answer,
+        accepted_answers: q.accepted_answers,
+        explanation: q.explanation,
+        sourceLabel: `${t.viewSource} ${t.pageCitation(q.page)}`,
+        jump: () => onSelectCitation(q.citation),
+      })),
+    [quizzes, onSelectCitation, t],
+  );
+
+  const openFlashcardsExam = () => {
+    if (unifiedFlashcards.length < 4) return;
+    setExamSessionQuestions(buildFlashcardExamQuestions(unifiedFlashcards));
+    setExamMode("flashcards");
+  };
+
+  const openQuestionsExam = () => {
+    if (unifiedQuestions.length < 1) return;
+    setExamSessionQuestions(unifiedQuestions);
+    setExamMode("questions");
+  };
+
+  const handleExamComplete = async (payload: ExamCompletionPayload): Promise<boolean> => {
+    addNotification({
+      type: "quiz",
+      title: copy.notifQuizDoneTitle,
+      message: copy.notifQuizDoneBody(payload.score, payload.total),
+      href: "/history",
+    });
+
+    if (!canSave || !pack) return false;
+    try {
+      if (examMode === "flashcards") {
+        await saveQuiz(pack.id, {
+          mode: "flashcards_exam",
+          score: payload.score,
+          total_questions: payload.total,
+        });
+      } else {
+        const sanitized = payload.answers.map((val, idx) => {
+          const q = quizzes[idx];
+          if (!q) return val;
+          const qType = q.type ?? "single";
+          if (qType === "single") {
+            const maxOpt = Math.max(1, (q.options ?? []).length);
+            return typeof val === "number" && val >= 0 && val < maxOpt ? val : 0;
+          }
+          return val;
+        });
+        // Only send exact answers array when all single-choice answers are valid; otherwise fall back to score recording
+        const hasUnansweredSingle = payload.answers.some(
+          (val, idx) => (quizzes[idx]?.type ?? "single") === "single" && val === -1,
+        );
+        if (hasUnansweredSingle) {
+          await saveQuiz(pack.id, {
+            mode: "flashcards_exam",
+            score: payload.score,
+            total_questions: payload.total,
+          });
+        } else {
+          await saveQuiz(pack.id, { mode: "questions", answers: sanitized });
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const visibleCardIndices = flashcards
+    .map((_, idx) => idx)
+    .filter((idx) => (cardFilter === "review" ? mastered[idx] === "review" : true));
   const activePos = Math.max(0, Math.min(cardIdx, Math.max(0, visibleCardIndices.length - 1)));
   const actualCardIdx = visibleCardIndices[activePos] ?? 0;
+  const activeCard = flashcards[actualCardIdx] ?? null;
 
   const masteredCount = Object.values(mastered).filter((v) => v === "mastered").length;
   const reviewCount = Object.values(mastered).filter((v) => v === "review").length;
 
-  const allQuizAnswered = pack ? Object.keys(quizAnswers).length === pack.quizzes.length : false;
-  const localCorrectCount =
-    pack && allQuizAnswered
-      ? pack.quizzes.reduce((acc, q, idx) => acc + (quizAnswers[idx] === q.answer_idx ? 1 : 0), 0)
-      : 0;
-
-  const SectionHeading = readOnly ? "h2" : "h3";
-  const wholeDocEnd = Math.min(Math.max(1, pageCount || 1), 40);
   const isWholeDocSelected = startPage === 1 && endPage === wholeDocEnd;
   const majorChapters = extractMajorChapters(tocJson, pageCount);
+  const isGenerating = loadingTarget !== null;
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-canvas/70 px-4 py-5 sm:px-8 sm:py-6">
-      <div className="mx-auto w-full max-w-4xl">
-      {!readOnly && (
-        <div className="paper-card p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-1.5 font-display text-xl tracking-wide text-ink">
-              <Layers aria-hidden="true" className="h-4 w-4 text-accent" />
-              {t.packGenerator}
-            </h3>
-            <span className="tabular-nums text-xs text-subtle">{t.packLimit}</span>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setStartPage(1);
-                setEndPage(wholeDocEnd);
-              }}
-              className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                isWholeDocSelected
-                  ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-2xs"
-                  : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
-              }`}
-            >
-              <span>{t.summaryWholeDocument}</span>
-              <span className="font-mono text-[11px] tabular-nums opacity-85">
-                (1–{wholeDocEnd})
-              </span>
-            </button>
-
-            {majorChapters.map((chapter, idx) => {
-              const active =
-                startPage === chapter.startPage && endPage === chapter.endPage;
-              return (
-                <button
-                  key={`${chapter.startPage}-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    setStartPage(chapter.startPage);
-                    setEndPage(chapter.endPage);
-                  }}
-                  className={`inline-flex min-h-8 max-w-[240px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
-                    active
-                      ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-2xs"
-                      : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
-                  }`}
-                >
-                  <span className="truncate">{chapter.title}</span>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-80">
-                    ({chapter.startPage}–{chapter.endPage})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-3.5 flex flex-wrap items-end gap-3">
-            <div>
-              <label htmlFor="pack-start-page" className="block text-xs font-medium text-muted">
-                {t.startPage}
-              </label>
-              <input
-                id="pack-start-page"
-                type="number"
-                min={1}
-                max={pageCount}
-                value={startPage}
-                onChange={(e) => setStartPage(Number(e.target.value) || 1)}
-                className="mt-1 w-22 rounded-xl border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink focus:border-accent"
-              />
+      <div className="mx-auto w-full max-w-4xl space-y-5">
+        {/* Top Pack Header & Page Scope (when not readOnly) */}
+        {!readOnly ? (
+          <div className="no-print paper-card p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers aria-hidden="true" className="h-4 w-4 text-accent" />
+                <h2 className="font-display text-2xl tracking-wide text-ink">
+                  {pack ? pack.title : t.aiTabStudyPack}
+                </h2>
+              </div>
+              <span className="tabular-nums text-xs text-subtle">{t.packLimit}</span>
             </div>
-            <div>
-              <label htmlFor="pack-end-page" className="block text-xs font-medium text-muted">
-                {t.endPage}
-              </label>
-              <input
-                id="pack-end-page"
-                type="number"
-                min={1}
-                max={pageCount}
-                value={endPage}
-                onChange={(e) => setEndPage(Number(e.target.value) || pageCount)}
-                className="mt-1 w-22 rounded-xl border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink focus:border-accent"
-              />
+
+            {/* Compact Page Range Row */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStartPage(1);
+                  setEndPage(wholeDocEnd);
+                }}
+                className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  isWholeDocSelected
+                    ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-2xs"
+                    : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
+                }`}
+              >
+                <span>{t.summaryWholeDocument}</span>
+                <span className="font-mono text-[11px] tabular-nums opacity-85">
+                  (1–{wholeDocEnd})
+                </span>
+              </button>
+
+              {majorChapters.map((chapter, idx) => {
+                const active =
+                  startPage === chapter.startPage && endPage === chapter.endPage;
+                return (
+                  <button
+                    key={`${chapter.startPage}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setStartPage(chapter.startPage);
+                      setEndPage(chapter.endPage);
+                    }}
+                    className={`inline-flex min-h-8 max-w-[220px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      active
+                        ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-2xs"
+                        : "border-line bg-paper-alt text-muted hover:border-line-strong hover:text-ink"
+                    }`}
+                  >
+                    <span className="truncate">{chapter.title}</span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums opacity-80">
+                      ({chapter.startPage}–{chapter.endPage})
+                    </span>
+                  </button>
+                );
+              })}
+
+              <div className="ml-auto flex items-center gap-1.5 text-xs">
+                <label htmlFor="pack-start-page" className="font-medium text-muted">
+                  {t.summaryFromPage}
+                </label>
+                <input
+                  id="pack-start-page"
+                  type="number"
+                  min={1}
+                  max={pageCount}
+                  value={startPage}
+                  onChange={(e) => setStartPage(Number(e.target.value) || 1)}
+                  className="w-16 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
+                />
+                <span aria-hidden="true" className="text-subtle">
+                  →
+                </span>
+                <label htmlFor="pack-end-page" className="font-medium text-muted">
+                  {t.summaryToPage}
+                </label>
+                <input
+                  id="pack-end-page"
+                  type="number"
+                  min={1}
+                  max={pageCount}
+                  value={endPage}
+                  onChange={(e) => setEndPage(Number(e.target.value) || pageCount)}
+                  className="w-16 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
+                />
+              </div>
             </div>
-            <button
-              type="button"
-              disabled={loading || saving}
-              onClick={() => handleGenerate(false)}
-              className="min-h-9 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-            >
-              {loading ? t.generating : t.generatePack}
-            </button>
+
+            {/* Utility row (Share / Export / Print / Delete) when pack exists */}
+            {pack && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-line pt-3">
+                <span className="tabular-nums text-xs text-subtle">
+                  {t.pageRange(pack.start_page, pack.end_page)}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {pack.is_public && (
+                    <button
+                      type="button"
+                      onClick={handleCopyShareLink}
+                      className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent transition hover:bg-accent-hover"
+                    >
+                      {copied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                      {copied ? t.copied : t.copyLink}
+                    </button>
+                  )}
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={changeSharing}
+                      className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-medium text-muted transition hover:text-ink disabled:opacity-50"
+                    >
+                      {pack.is_public ? copy.unpublish : copy.publish}
+                    </button>
+                  )}
+                  {flashcards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportFlashcardsCsv(pack.title, pack.flashcards, t.pageNumber)
+                      }
+                      className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-medium text-muted transition hover:text-ink"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Anki .csv</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-medium text-muted transition hover:text-ink"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>{t.print}</span>
+                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleDelete}
+                      aria-label={t.deletePack}
+                      title={t.deletePack}
+                      className="inline-flex min-h-7 items-center justify-center rounded-lg border border-danger-line bg-danger-soft px-2 py-1 text-danger transition hover:brightness-95 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      )}
-
-      {error && (
-        <p role="alert" className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
-          {getErrorText(error, t)}
-        </p>
-      )}
-      {saveError && (
-        <p role="alert" className="mt-3 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
-          {copy[saveError]}
-        </p>
-      )}
-
-      {!pack ? (
-        <div className="sticky-note mt-6 p-6 text-center text-sm text-muted">
-          <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
-          <p className="font-display text-lg text-ink">{t.packIntro}</p>
-        </div>
-      ) : (
-        <div className="mt-5 space-y-6">
+        ) : pack ? (
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-dashed border-line pb-4">
             <div>
-              {readOnly ? (
-                <h1 className="font-display text-3xl tracking-wide text-ink">
-                  {pack.title}
-                </h1>
-              ) : (
-                <h2 className="font-display text-2xl tracking-wide text-ink">
-                  {pack.title}
-                </h2>
-              )}
+              <h1 className="font-display text-3xl tracking-wide text-ink">{pack.title}</h1>
               <p className="mt-1 tabular-nums text-xs text-subtle">
                 {t.pageRange(pack.start_page, pack.end_page)}
                 {typeof pack.view_count === "number" ? ` · ${t.views(pack.view_count)}` : ""}
               </p>
             </div>
-
             <div className="no-print flex flex-wrap items-center gap-2">
-              {(pack.is_public || readOnly) && (
-                <button
-                  type="button"
-                  onClick={handleCopyShareLink}
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent transition hover:bg-accent-hover"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
-                  {copied ? t.copied : t.copyLink}
-                </button>
-              )}
-
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={changeSharing}
-                  disabled={saving || loading}
-                  className="min-h-8 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-accent transition hover:bg-inset disabled:opacity-50"
-                >
-                  {pack.is_public ? copy.unpublish : copy.publish}
-                </button>
-              )}
-
-              <div className="inline-flex overflow-hidden rounded-lg border border-line bg-surface">
-                <button
-                  type="button"
-                  onClick={() => exportFlashcardsCsv(pack.title, pack.flashcards, t.pageNumber)}
-                  className="inline-flex min-h-8 items-center gap-1 px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <Download aria-hidden="true" className="h-3.5 w-3.5" />
-                  Anki .CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => exportSummaryMarkdown(pack.title, pack.summary_md)}
-                  className="inline-flex min-h-8 items-center gap-1 border-l border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <FileText aria-hidden="true" className="h-3.5 w-3.5" />
-                  .MD
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex min-h-8 items-center gap-1 border-l border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                >
-                  <Printer aria-hidden="true" className="h-3.5 w-3.5" />
-                  {t.print}
-                </button>
-              </div>
-
-              {canManage && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={saving || loading}
-                  aria-label={t.deletePack}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-danger-line text-danger transition hover:bg-danger-soft disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-accent-line bg-accent-soft px-2.5 py-1 text-xs font-semibold text-accent transition hover:bg-accent-hover"
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
+                {copied ? t.copied : t.copyLink}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-paper-alt px-2.5 py-1 text-xs font-medium text-muted transition hover:text-ink"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                {t.print}
+              </button>
             </div>
           </div>
+        ) : null}
 
-          {(copied || (canManage && !pack.is_public)) && (
-            <p className="rounded-xl bg-inset px-3.5 py-2 text-xs text-muted">{t.shareNote}</p>
-          )}
+        {error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          >
+            {getErrorText(error, t)}
+          </p>
+        )}
+        {saveError && (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger-line bg-danger-soft px-3.5 py-2.5 text-xs text-danger"
+          >
+            {copy[saveError]}
+          </p>
+        )}
 
-          {/* Summary — Warm Study Note Sheet */}
-          <section className="relative rounded-2xl bg-warning-soft/75 p-4 sm:p-5">
-            <WashiTape variant="yellow" className="-top-2.5 right-8 rotate-2" />
-            <SectionHeading className="font-display text-lg tracking-wide text-hl-yellow-ink">
-              {t.summary}
-            </SectionHeading>
-            <div className="mt-2">
-              <MarkdownSummary content={pack.summary_md} onSelectPage={onSelectPage} />
-            </div>
-          </section>
-
-          {/* Flashcards */}
-          {pack.flashcards.length > 0 && (
-            <section
-              className="space-y-3 border-t border-dashed border-line pt-5"
-              onKeyDown={(e) => {
-                if (e.key === "ArrowLeft" && activePos > 0) {
-                  setCardIdx(activePos - 1);
-                  setFlipped(false);
-                } else if (e.key === "ArrowRight" && activePos < visibleCardIndices.length - 1) {
-                  setCardIdx(activePos + 1);
-                  setFlipped(false);
-                }
-              }}
+        {/* Active Timed Exam Mode */}
+        {examMode ? (
+          <StudyExamSession
+            sourceKind={examMode}
+            questions={examSessionQuestions}
+            onClose={() => setExamMode(null)}
+            onRebuildQuestions={
+              examMode === "flashcards"
+                ? () => buildFlashcardExamQuestions(unifiedFlashcards)
+                : () => unifiedQuestions
+            }
+            onComplete={handleExamComplete}
+          />
+        ) : (
+          <>
+            {/* 2 Independent Sub-tabs: Flashcards | Review Questions */}
+            <div
+              role="tablist"
+              className="no-print flex flex-wrap items-center gap-2 border-b border-line pb-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <SectionHeading className="font-display text-lg tracking-wide text-ink">
-                    {t.flashcards}{" "}
-                    <span className="font-mono text-xs tabular-nums text-subtle">
-                      ({visibleCardIndices.length ? activePos + 1 : 0} / {visibleCardIndices.length})
-                    </span>
-                  </SectionHeading>
-                  {(masteredCount > 0 || reviewCount > 0) && (
-                    <span className="tabular-nums text-xs text-subtle">
-                      <span className="font-medium text-success">
-                        {masteredCount} {t.mastered.toLowerCase()}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "flashcards"}
+                onClick={() => setActiveTab("flashcards")}
+                className={`inline-flex min-h-9 items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-semibold transition ${
+                  activeTab === "flashcards"
+                    ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink shadow-2xs"
+                    : "border-line bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                <span>{t.studyTabFlashcards}</span>
+                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                  {flashcards.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "questions"}
+                onClick={() => setActiveTab("questions")}
+                className={`inline-flex min-h-9 items-center gap-2 rounded-xl border px-4 py-1.5 text-xs font-semibold transition ${
+                  activeTab === "questions"
+                    ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                    : "border-line bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                <span>{t.studyTabQuestions}</span>
+                <span className="rounded-full bg-surface/80 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                  {quizzes.length}
+                </span>
+              </button>
+            </div>
+
+            {/* SUB-TAB 1: FLASHCARDS */}
+            {activeTab === "flashcards" && (
+              <div className="space-y-4">
+                <div className="no-print paper-card flex flex-wrap items-center justify-between gap-3 p-4">
+                  {!readOnly ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-muted">
+                        {t.studyCardCountLabel}:
                       </span>
-                      {" · "}
-                      <span className="font-medium text-warning">
-                        {reviewCount} {t.review.toLowerCase()}
-                      </span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="no-print flex items-center gap-2">
-                  <div className="inline-flex rounded-lg bg-inset p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardFilter("all");
-                        setCardIdx(0);
-                        setFlipped(false);
-                      }}
-                      className={`rounded-md px-2 py-1 font-medium ${
-                        cardFilter === "all" ? "bg-surface text-ink shadow-2xs" : "text-muted"
-                      }`}
-                    >
-                      {t.allCards}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardFilter("review");
-                        setCardIdx(0);
-                        setFlipped(false);
-                      }}
-                      className={`rounded-md px-2 py-1 font-medium ${
-                        cardFilter === "review" ? "bg-surface text-warning shadow-2xs" : "text-muted"
-                      }`}
-                    >
-                      {t.needsReviewFilter}
-                    </button>
-                  </div>
-
-                  {visibleCardIndices.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectCitation(pack.flashcards[actualCardIdx].citation)}
-                      className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-                    >
-                      {t.viewSource} {t.pageCitation(pack.flashcards[actualCardIdx].page)}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {visibleCardIndices.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-line p-6 text-center text-xs text-subtle">
-                  {t.noReviewCards}
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setFlipped((f) => !f)}
-                    className={`relative w-full cursor-pointer rounded-2xl p-6 text-center transition ${
-                      flipped
-                        ? "bg-hl-mint/65 hover:bg-hl-mint/85"
-                        : "bg-hl-sky/55 hover:bg-hl-sky/75"
-                    }`}
-                  >
-                    <PaperclipIcon className="pointer-events-none absolute right-4 top-3.5 h-4 w-4 rotate-12 text-subtle/75" />
-                    <span
-                      className={`font-display text-sm tracking-wide ${
-                        flipped ? "text-hl-mint-ink" : "text-hl-sky-ink"
-                      }`}
-                    >
-                      {flipped ? t.answerFlip : t.questionFlip}
-                    </span>
-                    <p className="mx-auto mt-2.5 max-w-[54ch] text-sm font-medium leading-relaxed text-ink">
-                      {flipped ? pack.flashcards[actualCardIdx].a : pack.flashcards[actualCardIdx].q}
-                    </p>
-                  </button>
-
-                  <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex gap-2">
+                      <div className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5">
+                        {CARD_COUNT_PRESETS.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setCardCount(n)}
+                            className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition ${
+                              cardCount === n
+                                ? "bg-hl-mint text-hl-mint-ink shadow-2xs"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
-                        onClick={() => void markCard(actualCardIdx, "mastered")}
-                        disabled={saving || loading}
-                        className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1 font-medium transition ${
-                          mastered[actualCardIdx] === "mastered"
-                            ? "stamp-mastered border-hl-mint-line bg-hl-mint font-semibold text-hl-mint-ink"
-                            : "border-transparent bg-inset text-muted hover:text-ink"
-                        }`}
+                        disabled={isGenerating}
+                        onClick={() =>
+                          void handleGenerate("flashcards", flashcards.length > 0)
+                        }
+                        className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
                       >
-                        {mastered[actualCardIdx] === "mastered" && (
-                          <HandCheckIcon className="h-3.5 w-3.5 shrink-0" />
+                        {flashcards.length > 0 ? (
+                          <RefreshCw
+                            aria-hidden="true"
+                            className={`h-3.5 w-3.5 ${
+                              loadingTarget === "flashcards" ? "animate-spin" : ""
+                            }`}
+                          />
+                        ) : (
+                          <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
                         )}
-                        {t.mastered}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void markCard(actualCardIdx, "review")}
-                        disabled={saving || loading}
-                        className={`min-h-8 rounded-lg border px-3 py-1 font-medium transition ${
-                          mastered[actualCardIdx] === "review"
-                            ? "border-hl-yellow-line bg-hl-yellow font-semibold text-hl-yellow-ink"
-                            : "border-transparent bg-inset text-muted hover:text-ink"
-                        }`}
-                      >
-                        {t.review}
+                        <span>
+                          {loadingTarget === "flashcards"
+                            ? t.generating
+                            : flashcards.length > 0
+                              ? t.studyRegenerateCards
+                              : t.studyGenerateCards}
+                        </span>
                       </button>
                     </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={activePos <= 0}
-                        onClick={() => {
-                          setCardIdx(activePos - 1);
-                          setFlipped(false);
-                        }}
-                        className="min-h-8 rounded-lg border border-line px-3 py-1 font-medium text-muted transition hover:bg-inset disabled:opacity-40"
-                      >
-                        {t.previous}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={activePos >= visibleCardIndices.length - 1}
-                        onClick={() => {
-                          setCardIdx(activePos + 1);
-                          setFlipped(false);
-                        }}
-                        className="min-h-8 rounded-lg border border-line px-3 py-1 font-medium text-muted transition hover:bg-inset disabled:opacity-40"
-                      >
-                        {t.next}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
-          )}
+                  ) : (
+                    <span className="text-xs font-semibold text-muted">
+                      {t.studyTabFlashcards} ({flashcards.length})
+                    </span>
+                  )}
 
-          {/* Quizzes */}
-          {pack.quizzes.length > 0 && (
-            <section className="space-y-4 border-t border-dashed border-line pt-5 pb-4">
-              <div className="flex items-center justify-between gap-2">
-                <SectionHeading className="font-display text-lg tracking-wide text-ink">
-                  {t.quickQuiz}{" "}
-                  <span className="font-sans text-xs font-medium text-subtle">
-                    ({t.questions(pack.quizzes.length)})
-                  </span>
-                </SectionHeading>
-                {Object.keys(quizAnswers).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuizAnswers({});
-                      setAttempt(null);
-                    }}
-                    className="no-print inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
-                  >
-                    <RotateCcw aria-hidden="true" className="h-3 w-3" />
-                    {t.retakeQuiz}
-                  </button>
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      disabled={flashcards.length < 4 || isGenerating}
+                      onClick={openFlashcardsExam}
+                      title={flashcards.length < 4 ? t.studyExamNeedFourCards : undefined}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-mint-line bg-hl-mint px-3.5 py-1.5 text-xs font-semibold text-hl-mint-ink transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{t.studyStartExam}</span>
+                    </button>
+                    {flashcards.length > 0 && flashcards.length < 4 && (
+                      <span className="text-[11px] text-subtle">{t.studyExamNeedFourCards}</span>
+                    )}
+                  </div>
+                </div>
+
+                {flashcards.length === 0 ? (
+                  <div className="sticky-note mx-auto mt-4 max-w-md p-6 text-center">
+                    <WashiTape variant="mint" className="-top-2.5 left-1/2 -translate-x-1/2" />
+                    <p className="font-display text-xl text-ink">{t.studyTabFlashcards}</p>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                      {t.studyFlashcardsEmpty}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardFilter("all");
+                            setCardIdx(0);
+                            setFlipped(false);
+                          }}
+                          className={`rounded-lg px-3 py-1 font-semibold transition ${
+                            cardFilter === "all"
+                              ? "bg-surface text-ink shadow-2xs"
+                              : "text-muted hover:text-ink"
+                          }`}
+                        >
+                          {t.allCards} ({flashcards.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardFilter("review");
+                            setCardIdx(0);
+                            setFlipped(false);
+                          }}
+                          className={`rounded-lg px-3 py-1 font-semibold transition ${
+                            cardFilter === "review"
+                              ? "bg-surface text-ink shadow-2xs"
+                              : "text-muted hover:text-ink"
+                          }`}
+                        >
+                          {t.needsReviewFilter} ({reviewCount})
+                        </button>
+                      </div>
+                      <span className="font-mono text-[11px] text-subtle">
+                        {t.mastered}: {masteredCount}/{flashcards.length}
+                      </span>
+                    </div>
+
+                    {activeCard ? (
+                      <div className="paper-card relative p-6 sm:p-7">
+                        <PaperclipIcon className="pointer-events-none absolute -top-2.5 right-6 h-6 w-6 text-subtle/70" />
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-full border border-line bg-paper-alt px-2.5 py-0.5 font-mono text-[11px] font-semibold text-muted">
+                              {activePos + 1} / {visibleCardIndices.length}
+                            </span>
+                            {mastered[actualCardIdx] === "mastered" && (
+                              <span className="stamp-mastered inline-flex items-center gap-1 rounded-full border border-hl-mint-line bg-hl-mint px-2.5 py-0.5 text-[11px] font-semibold text-hl-mint-ink">
+                                <HandCheckIcon className="h-3 w-3" />
+                                {t.mastered}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSelectCitation(activeCard.citation)}
+                            className="inline-flex items-center gap-1 rounded-full border border-hl-sky-line bg-hl-sky px-2.5 py-1 font-mono text-[11px] font-semibold text-hl-sky-ink transition hover:brightness-95"
+                          >
+                            <BookOpen aria-hidden="true" className="h-3 w-3" />
+                            <span>
+                              {t.viewSource} {t.pageCitation(activeCard.page)}
+                            </span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setFlipped((f) => !f)}
+                          className="flex min-h-[190px] w-full flex-col justify-between rounded-2xl border border-dashed border-line-strong bg-canvas/80 p-6 text-left transition hover:border-accent"
+                        >
+                          <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-subtle">
+                            {flipped ? t.answerFlip : t.questionFlip}
+                          </span>
+                          <p className="my-4 text-base font-medium leading-relaxed text-ink">
+                            {flipped ? activeCard.a : activeCard.q}
+                          </p>
+                          <span className="text-[11px] text-subtle">
+                            {flipped ? t.answerFlip : t.questionFlip}
+                          </span>
+                        </button>
+
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={visibleCardIndices.length <= 1}
+                              onClick={() => {
+                                setCardIdx(
+                                  (prev) =>
+                                    (prev - 1 + visibleCardIndices.length) %
+                                    visibleCardIndices.length,
+                                );
+                                setFlipped(false);
+                              }}
+                              className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-paper-alt px-3 text-xs font-semibold text-ink transition hover:bg-inset disabled:opacity-45"
+                            >
+                              <ChevronLeft aria-hidden="true" className="h-4 w-4" />
+                              <span>{t.previous}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={visibleCardIndices.length <= 1}
+                              onClick={() => {
+                                setCardIdx((prev) => (prev + 1) % visibleCardIndices.length);
+                                setFlipped(false);
+                              }}
+                              className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-paper-alt px-3 text-xs font-semibold text-ink transition hover:bg-inset disabled:opacity-45"
+                            >
+                              <span>{t.next}</span>
+                              <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void markCard(actualCardIdx, "review")}
+                              className={`inline-flex h-9 items-center rounded-xl border px-3 text-xs font-semibold transition ${
+                                mastered[actualCardIdx] === "review"
+                                  ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+                                  : "border-line bg-paper-alt text-muted hover:text-ink"
+                              }`}
+                            >
+                              {t.review}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void markCard(actualCardIdx, "mastered")}
+                              className={`inline-flex h-9 items-center gap-1 rounded-xl border px-3 text-xs font-semibold transition ${
+                                mastered[actualCardIdx] === "mastered"
+                                  ? "border-hl-mint-line bg-hl-mint text-hl-mint-ink"
+                                  : "border-line bg-paper-alt text-muted hover:text-ink"
+                              }`}
+                            >
+                              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5" />
+                              <span>{t.mastered}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="paper-card p-6 text-center text-xs text-muted">
+                        {t.noReviewCards}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
+            )}
 
-              <div className="divide-y divide-line">
-              {pack.quizzes.map((q, qIdx) => {
-                const chosen = quizAnswers[qIdx];
-                const isAnswered = typeof chosen === "number";
-                return (
-                  <div key={qIdx} className="py-4 text-sm first:pt-1 last:pb-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-medium leading-snug text-ink">
-                        <span className="font-mono text-subtle">{qIdx + 1}.</span> {q.question}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => onSelectCitation(q.citation)}
-                        className="no-print inline-flex min-h-7 shrink-0 items-center rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink transition hover:brightness-95"
-                      >
-                        {t.pageCitation(q.page)}
-                      </button>
-                    </div>
-                    <div className="mt-3 space-y-1.5">
-                      {q.options.map((opt, optIdx) => {
-                        let style = "border-line text-ink hover:bg-canvas";
-                        if (isAnswered) {
-                          if (optIdx === q.answer_idx) {
-                            style = "border-success-line bg-success-soft text-success font-medium";
-                          } else if (optIdx === chosen) {
-                            style = "border-danger-line bg-danger-soft text-danger";
+            {/* SUB-TAB 2: REVIEW QUESTIONS */}
+            {activeTab === "questions" && (
+              <div className="space-y-4">
+                <div className="no-print paper-card space-y-3 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {!readOnly ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-muted">
+                          {t.studyQuestionCountLabel}:
+                        </span>
+                        <div className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5">
+                          {QUESTION_COUNT_PRESETS.map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setQuestionCount(n)}
+                              className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition ${
+                                questionCount === n
+                                  ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                                  : "text-muted hover:text-ink"
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() =>
+                            void handleGenerate("questions", quizzes.length > 0)
                           }
-                        }
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                        >
+                          {quizzes.length > 0 ? (
+                            <RefreshCw
+                              aria-hidden="true"
+                              className={`h-3.5 w-3.5 ${
+                                loadingTarget === "questions" ? "animate-spin" : ""
+                              }`}
+                            />
+                          ) : (
+                            <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {loadingTarget === "questions"
+                              ? t.generating
+                              : quizzes.length > 0
+                                ? t.studyRegenerateQuestions
+                                : t.studyGenerateQuestions}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-semibold text-muted">
+                        {t.studyTabQuestions} ({quizzes.length})
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={quizzes.length < 1 || isGenerating}
+                      onClick={openQuestionsExam}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-mint-line bg-hl-mint px-3.5 py-1.5 text-xs font-semibold text-hl-mint-ink transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{t.studyStartExam}</span>
+                    </button>
+                  </div>
+
+                  {!readOnly && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-dashed border-line pt-2.5 text-xs">
+                      <span className="font-semibold text-muted">
+                        {t.studyQuestionTypesLabel}:
+                      </span>
+                      {(
+                        [
+                          { id: "single", label: t.studyTypeSingle },
+                          { id: "multiple", label: t.studyTypeMultiple },
+                          { id: "short", label: t.studyTypeShort },
+                        ] as const
+                      ).map((item) => {
+                        const checked = questionTypes.includes(item.id);
                         return (
-                          <button
-                            key={optIdx}
-                            type="button"
-                            disabled={saving || Boolean(attempt)}
-                            onClick={() => setQuizAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
-                            className={`min-h-9 w-full rounded-xl border px-3 py-2 text-left text-xs leading-relaxed transition ${style}`}
+                          <label
+                            key={item.id}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                              checked
+                                ? "border-hl-yellow-line bg-hl-yellow/80 text-hl-yellow-ink"
+                                : "border-line bg-paper-alt text-muted hover:text-ink"
+                            }`}
                           >
-                            {opt}
-                          </button>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleQuestionType(item.id)}
+                              className="h-3.5 w-3.5 accent-primary"
+                            />
+                            <span>{item.label}</span>
+                          </label>
                         );
                       })}
                     </div>
-                    {isAnswered && (
-                      <p className="mt-2.5 text-xs leading-relaxed text-muted">
-                        <strong className="text-ink">{t.explanation}:</strong> {q.explanation}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-              </div>
-
-              {allQuizAnswered && (
-                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hl-mint-line bg-hl-mint/65 px-4 py-3">
-                  <p
-                    role="status"
-                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-hl-mint-ink"
-                  >
-                    <HandCheckIcon className="h-4 w-4 shrink-0" />
-                    {attempt
-                      ? `${copy.score}: ${attempt.score}/${attempt.total_questions}`
-                      : t.localScore(localCorrectCount, pack.quizzes.length)}
-                  </p>
-                  {canSave && !attempt && (
-                    <button
-                      type="button"
-                      onClick={() => void submitQuiz()}
-                      disabled={saving || loading}
-                      className="min-h-8 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-                    >
-                      {copy.saveQuiz}
-                    </button>
                   )}
                 </div>
-              )}
-            </section>
-          )}
-        </div>
-      )}
+
+                {quizzes.length === 0 ? (
+                  <div className="sticky-note mx-auto mt-4 max-w-md p-6 text-center">
+                    <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
+                    <p className="font-display text-xl text-ink">{t.studyTabQuestions}</p>
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                      {t.studyQuestionsEmpty}
+                    </p>
+                  </div>
+                ) : (
+                  <StudyQuestionList
+                    key={`${pack?.id ?? documentId}-${quizzes.length}`}
+                    questions={unifiedQuestions}
+                  />
+                )}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

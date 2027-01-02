@@ -80,6 +80,10 @@ class GenerateStudyPackRequest(BaseModel):
     end_page: int = Field(default=30, ge=1)
     title: str | None = None
     regenerate: bool = False
+    target: Literal["flashcards", "questions", "both"] = "both"
+    flashcard_count: int = Field(default=10, ge=5, le=20)
+    question_count: int = Field(default=10, ge=5, le=15)
+    question_types: list[Literal["single", "multiple", "short"]] | None = None
 
 
 class VisionRequest(BaseModel):
@@ -427,12 +431,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if account is None:
             raise signed_in_required()
         repo = cloud_for(request)
-        if not body.regenerate:
-            cached_pack = repo.find_pack(account.id, doc.id, body.start_page, end_page, language.locale)
-            if cached_pack:
+        existing_pack = repo.find_pack(account.id, doc.id, body.start_page, end_page, language.locale)
+        if not body.regenerate and existing_pack:
+            has_requested_content = (
+                (body.target == "both" and (bool(existing_pack.flashcards) or bool(existing_pack.quizzes)))
+                or (body.target == "flashcards" and bool(existing_pack.flashcards))
+                or (body.target == "questions" and bool(existing_pack.quizzes))
+            )
+            if has_requested_content:
                 return {
-                    **pack_content(cached_pack, language.locale),
-                    "share_url": f"/pack/{cached_pack.id}" if cached_pack.is_public else None,
+                    **pack_content(existing_pack, language.locale),
+                    "share_url": f"/pack/{existing_pack.id}" if existing_pack.is_public else None,
                     "cached": True,
                     "ai_fallback": False,
                 }
@@ -454,7 +463,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             model=cfg.gemini_model_fast,
             fallback_model=cfg.gemini_model_fallback,
             on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
+            target=body.target,
+            flashcard_count=body.flashcard_count,
+            question_count=body.question_count,
+            question_types=body.question_types,
         )
+
+        # Update existing pack in-place when generating flashcards or questions independently (0 DB bloat)
+        if existing_pack and hasattr(repo, "update_pack"):
+            changes: dict = {}
+            if body.target in ("flashcards", "both"):
+                changes["flashcards"] = flashcards
+            if body.target in ("questions", "both"):
+                changes["quizzes"] = quizzes
+            if summary_md and (body.target == "both" or not existing_pack.summary_md):
+                changes["summary_md"] = summary_md
+            updated = repo.update_pack(existing_pack.id, account.id, changes)
+            if updated is not None:
+                return {
+                    **pack_content(updated, language.locale),
+                    "share_url": f"/pack/{updated.id}" if updated.is_public else None,
+                    "cached": False,
+                    "ai_fallback": ai_fallback,
+                }
 
         pack = repo.create_pack(
             account.id,

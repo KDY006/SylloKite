@@ -6,6 +6,8 @@ import { useAccountId } from "@/components/AccountNav";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { StudyMarkdown } from "@/components/StudyMarkdown";
+import { useStudyTools } from "@/components/StudyToolsProvider";
+import { accountCopy } from "@/lib/account-copy";
 import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
 import type { ChatMessage, Citation } from "@/lib/types";
 
@@ -17,6 +19,7 @@ interface ChatPanelProps {
   registerAppendMessages?: (docId: string, fn: ((msgs: ChatMessage[]) => void) | null) => void;
   onMessageCountChange?: (count: number) => void;
   isVisible?: boolean;
+  notificationHref?: string;
 }
 
 export function ChatPanel({
@@ -27,8 +30,11 @@ export function ChatPanel({
   registerAppendMessages,
   onMessageCountChange,
   isVisible = true,
+  notificationHref,
 }: ChatPanelProps) {
   const { locale, t } = usePreferences();
+  const { addNotification } = useStudyTools();
+  const copy = accountCopy[locale];
   const accountId = useAccountId();
   const storageKey = `syllokite_chat_${documentId}`;
   const [input, setInput] = useState("");
@@ -36,9 +42,22 @@ export function ChatPanel({
   const [loading, setLoading] = useState(false);
   const [historyReady, setHistoryReady] = useState(!accountId);
   const [error, setError] = useState<ErrorMessage | "">("");
+  const mountedRef = useRef(true);
+  const isVisibleRef = useRef(isVisible);
   const didScrollInitialHistoryRef = useRef(false);
   const prevMessageCountRef = useRef(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    isVisibleRef.current = isVisible;
+  }, [isVisible]);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === "undefined" || accountId) return [];
     try {
@@ -111,6 +130,9 @@ export function ChatPanel({
     }
     setLoading(true);
 
+    const notifyHref =
+      notificationHref ?? `/workspace/${encodeURIComponent(documentId)}?mode=chat`;
+
     try {
       const res = await sendChat(documentId, trimmed, locale);
       const assistantMsg: ChatMessage = {
@@ -121,11 +143,41 @@ export function ChatPanel({
         ai_fallback: res.ai_fallback,
         fallback_reason: res.fallback_reason,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
+      if (mountedRef.current) {
+        setMessages((prev) => [...prev, assistantMsg]);
+      }
+      const userAway =
+        !mountedRef.current ||
+        !isVisibleRef.current ||
+        (typeof document !== "undefined" && document.hidden);
+      if (userAway) {
+        addNotification({
+          type: "reminder",
+          title: copy.notifChatReplyTitle,
+          message: copy.notifChatReplyBody(documentTitle),
+          href: notifyHref,
+        });
+      }
     } catch (err) {
-      setError(getApiError(err, "chatError"));
+      if (mountedRef.current) {
+        setError(getApiError(err, "chatError"));
+      }
+      const userAway =
+        !mountedRef.current ||
+        !isVisibleRef.current ||
+        (typeof document !== "undefined" && document.hidden);
+      if (userAway) {
+        addNotification({
+          type: "warning",
+          title: copy.notifAiErrorTitle,
+          message: copy.notifAiErrorBody(copy.notifTaskChat, documentTitle),
+          href: notifyHref,
+        });
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

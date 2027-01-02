@@ -298,7 +298,7 @@ const vi: GuideContent = {
         "Đọc PDF: luôn gắn với tệp bạn đang mở xem, tối đa hóa chiều rộng hiển thị slide, giữ nguyên màu giấy tài liệu kể cả ở chế độ Tối; có nhập số trang, Vừa chiều rộng, phóng to/thu nhỏ, Toàn màn hình và nút Ghi chú (N) mở nhanh danh sách ghi chú của tệp hiện tại.",
         "Tóm tắt: tự thích ứng theo số ô tick — tick 1 tệp để tóm tắt Toàn tài liệu hoặc Theo khoảng trang (Từ trang → Đến trang); tick 2–8 tệp để bấm Tạo tổng hợp xuyên tài liệu kèm nhãn [1 · tr. X] bấm chuyển file nhảy trang và nút Sao chép.",
         "Mindmap: sơ đồ tư duy tương tác (kéo để di chuyển, cuộn để thu phóng, nút Vừa khung); khi tick 2–8 tệp sẽ hợp nhất thành 1 sơ đồ chung với nhãn Tên file · tr. X trên mỗi nhánh để bấm mở đúng tài liệu gốc.",
-        "Bộ ôn tập: tick 1 tệp để tạo Tóm tắt, Thẻ ghi nhớ và Trắc nghiệm nhanh (tối đa 40 trang mỗi bộ, có nút Bật liên kết chia sẻ); tick 2–8 tệp để tạo bộ tổng hợp 6–8 thẻ ghi nhớ & 5–6 câu trắc nghiệm kèm nút Xem nguồn [Tên file · tr. X] và tự lưu nhanh ngay trên máy.",
+        "Bộ ôn tập: gồm 2 tab con tạo độc lập cho cả 1 tệp hoặc tổng hợp 2–8 tệp — Thẻ ghi nhớ (chọn 5, 10, 15 hoặc tối đa 20 thẻ) và Câu hỏi ôn tập (chọn 5, 10 hoặc tối đa 15 câu với 3 dạng: Trắc nghiệm 1 đáp án, Chọn nhiều đáp án, Trả lời ngắn kèm giải thích ngắn gọn & nút Xem nguồn). Cả hai đều có nút Bắt đầu kiểm tra (5p / 10p / 15p, 0 lượt AI — tự biến Thẻ ghi nhớ thành trắc nghiệm 4 chọn 1, ẩn đáp án đến khi Nộp bài) và lưu điểm thẳng vào Tiến độ học tập.",
       ],
     },
     {
@@ -344,7 +344,7 @@ const vi: GuideContent = {
       bullets: [
         "Đồng hồ học tập chạy liên tục kể cả khi bạn chuyển trang: hỗ trợ mốc 5p, 10p, 15p, 25p, 30p, 45p và Nghỉ 5p.",
         "Mục tiêu học tập mỗi ngày tùy chọn gọn trong Cài đặt tài khoản (15p, 30p, 45p, 60p, 90p, 120p) cùng 3 kiểu âm báo dài ~15 giây (Chuông gió dịu, Giai điệu ấm, Báo thức cổ điển) có nút Nghe thử và nút Tắt chuông tức thì trên thông báo.",
-        "Biểu tượng Chuông thông báo ở góc trên phải lưu lịch sử thông báo gần đây (hoàn thành Pomodoro, đạt mục tiêu ngày, tải PDF, tạo Bộ ôn tập, hoàn thành Quiz).",
+        "Biểu tượng Chuông thông báo ở góc trên phải và thông báo nổi góc dưới phải tự động báo khi hoàn thành Pomodoro, đạt mục tiêu ngày, tải PDF, hoàn thành bài kiểm tra, hoặc khi AI tạo xong Tóm tắt, Mindmap, Thẻ ghi nhớ, Câu hỏi ôn tập hay trả lời xong câu hỏi lúc bạn rời khung chat — bấm vào thông báo để quay lại đúng kết quả.",
         "Trang Tiến độ học tập hiển thị biểu đồ Xu hướng điểm trắc nghiệm, biểu đồ tròn Tiến độ thẻ ghi nhớ và danh sách Đang học dở.",
       ],
       action: {
@@ -375,7 +375,7 @@ const vi: GuideContent = {
       },
       {
         title: "Tạo bộ ôn tập (1 file hoặc tổng hợp 2–8 file)",
-        detail: "Sinh Thẻ ghi nhớ và câu hỏi Trắc nghiệm nhanh kèm giải thích và nút mở lại đúng trang nguồn.",
+        detail: "Tạo độc lập Thẻ ghi nhớ (tối đa 20 thẻ) và Câu hỏi ôn tập (tối đa 15 câu gồm Trắc nghiệm 1 đáp án, Chọn nhiều đáp án, Trả lời ngắn) kèm giải thích và nút Xem nguồn.",
       },
     ],
     freeHeading: "Miễn phí 100% — KHÔNG tốn lượt AI",
@@ -384,7 +384,7 @@ const vi: GuideContent = {
       "Đọc PDF toàn chiều rộng, phóng to/thu nhỏ, nhập số trang & Toàn màn hình",
       "Ghi chú tô sáng 4 màu cá nhân, bảng Ghi chú (N) & Ghi chú nhóm",
       "Tạo Nhóm học, chia sẻ tài liệu và xem lại Tóm tắt / Mindmap / Bộ ôn tập đã lưu",
-      "Ôn lại Thẻ ghi nhớ, làm lại Trắc nghiệm nhanh & chia sẻ liên kết công khai",
+      "Ôn lại Thẻ ghi nhớ, làm bài kiểm tra tính giờ (Bắt đầu kiểm tra — tự biến Thẻ ghi nhớ thành trắc nghiệm 4 chọn 1 hoặc làm đề từ Câu hỏi ôn tập, 0 lượt AI) & chia sẻ liên kết công khai",
       "Đồng hồ học tập Pomodoro, Thông báo, Tab Đang học & Tiến độ học tập",
     ],
     personalKeyHeading: "Dùng Khóa API Gemini cá nhân (không lo hết lượt chung)",
@@ -632,7 +632,7 @@ const en: GuideContent = {
         "Read PDF: always stays anchored to the PDF you are viewing, maximizes slide width while keeping original white paper pages even in Dark mode, and provides page jump, Fit width, zoom, Fullscreen, and Notes (N) right on the toolbar.",
         "Summary: adapts automatically to your checked sources — tick 1 PDF for Whole document or Page range (From → To); tick 2–8 PDFs to click Generate synthesis with clickable [1 · p. X] cross-file jumps and one-click Copy.",
         "Mindmap: interactive concept map (drag to pan, scroll to zoom, Fit to view); with 2–8 checked PDFs it unifies concepts across files with File · p. X tags on nodes so clicking opens the exact source slide.",
-        "Study Pack: tick 1 PDF for Summary, Flashcards, and Quick quiz (up to 40 pages per pack, with Publish share link); tick 2–8 PDFs for a unified 6–8 flashcard & 5–6 quiz synthesis with View source [File · p. X] buttons saved locally for fast reopening.",
+        "Study Pack: organized into 2 independent sub-tabs for both 1 PDF and 2–8 checked PDFs — Flashcards (5, 10, 15, or up to 20 cards) and Review questions (5, 10, or up to 15 questions across 3 formats: Single choice, Multiple select, and Short answer with concise explanations & View source links). Both include Start timed exam (5m / 10m / 15m, 0 AI calls — auto-converting Flashcards into 4-choice quizzes, hiding answers until Submit exam) and save scores straight to Study progress.",
       ],
     },
     {
@@ -678,7 +678,7 @@ const en: GuideContent = {
       bullets: [
         "Study timer keeps running as you switch pages: presets for 5m, 10m, 15m, 25m, 30m, 45m plus a 5m break.",
         "Pick your Daily study goal in Account settings (15m, 30m, 45m, 60m, 90m, 120m) and choose from 3 ~15-second alarm melodies (Gentle chimes, Warm melody, Classic alarm) with Preview and instant Stop alarm on the notification.",
-        "The Notification bell in the top-right keeps recent updates (completed Pomodoro, daily goal reached, PDF uploaded, Study Pack ready, Quiz completed).",
+        "The Notification bell in the top-right and bottom-right toast alerts keep you updated automatically when a Pomodoro ends, you hit your daily goal, upload a PDF, finish a timed exam, or when AI finishes generating a Summary, Mindmap, Flashcards, Review questions, or replies while you are away from chat — click any notification to jump right back to the result.",
         "Study progress shows your Quiz score trend chart, Flashcard mastery donut, and Continue studying cards.",
       ],
       action: {
@@ -706,7 +706,7 @@ const en: GuideContent = {
       },
       {
         title: "Create study pack (1 PDF or 2–8 PDFs)",
-        detail: "Builds Flashcards and randomized Quick quiz questions with explanations and source page links.",
+        detail: "Independently generates Flashcards (up to 20 cards) and Review questions (up to 15 questions across Single choice, Multiple select, and Short answer) with explanations and View source buttons.",
       },
     ],
     freeHeading: "100% Free — NEVER uses AI requests",
@@ -715,7 +715,7 @@ const en: GuideContent = {
       "Full-width PDF reading, zoom, page jump & Fullscreen",
       "Personal 4-color highlight notes, Notes (N) drawer & Group slide notes",
       "Creating Study groups, sharing PDFs, and viewing saved Summaries / Mindmaps / Study Packs",
-      "Reviewing Flashcards, retaking Quick quizzes & opening public Study Pack links",
+      "Reviewing Flashcards, taking timed exams (Start timed exam — auto-converts Flashcards into 4-choice quizzes or tests your Review questions with 0 AI calls) & opening public Study Pack links",
       "Pomodoro Study timer, Notifications, Resume tab & Study progress charts",
     ],
     personalKeyHeading: "Connect a Personal Gemini API key (unlimited personal quota)",

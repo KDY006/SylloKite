@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Header, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from app.core.auth import CurrentAccount
 from app.core.config import Settings
@@ -27,6 +27,20 @@ router = APIRouter(prefix="/api")
 class FolderStudyRequest(BaseModel):
     document_ids: list[UUID] | None = None
     force: bool = False
+
+
+class FolderStudyPackRequest(FolderStudyRequest):
+    target: Literal["flashcards", "questions", "both"] = "both"
+    flashcard_count: int = Field(default=10, ge=5, le=20)
+    question_count: int = Field(default=10, ge=5, le=15)
+    question_types: list[Literal["single", "multiple", "short"]] | None = None
+
+
+class FolderExamAttemptRequest(BaseModel):
+    document_ids: list[UUID] | None = None
+    mode: Literal["questions", "flashcards_exam"] = "questions"
+    score: int = Field(ge=0, le=100)
+    total_questions: int = Field(ge=1, le=100)
 
 
 class FolderStudySource(BaseModel):
@@ -64,9 +78,13 @@ class FolderStudyFlashcard(BaseModel):
 
 
 class FolderStudyQuizQuestion(BaseModel):
+    type: Literal["single", "multiple", "short"] = "single"
     question: str
-    options: list[str]
-    answer_idx: int
+    options: list[str] | None = None
+    answer_idx: int | None = None
+    answer_indices: list[int] | None = None
+    sample_answer: str | None = None
+    accepted_answers: list[str] | None = None
     explanation: str
     citation: FolderStudyCitation
 
@@ -213,7 +231,7 @@ def synthesize_folder_mindmap(
 @router.post("/folders/{folder_id}/study-pack", response_model=FolderStudyPackResponse)
 def synthesize_folder_study_pack(
     folder_id: UUID,
-    body: FolderStudyRequest,
+    body: FolderStudyPackRequest,
     request: Request,
     account: CurrentAccount,
     accept_language: str = Header(default="en"),
@@ -238,6 +256,10 @@ def synthesize_folder_study_pack(
         model=settings.gemini_model_fast,
         fallback_model=settings.gemini_model_fallback,
         on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
+        target=body.target,
+        flashcard_count=body.flashcard_count,
+        question_count=body.question_count,
+        question_types=body.question_types,
     )
     return {
         "title": title,
@@ -248,3 +270,40 @@ def synthesize_folder_study_pack(
         "ai_fallback": ai_fallback,
         "fallback_reason": fallback_reason,
     }
+
+
+@router.post("/folders/{folder_id}/exam-attempts", status_code=201)
+def record_folder_exam_attempt(
+    folder_id: UUID,
+    body: FolderExamAttemptRequest,
+    request: Request,
+    account: CurrentAccount,
+    accept_language: str = Header(default="en"),
+) -> dict[str, Any]:
+    if body.score > body.total_questions:
+        raise HTTPException(422, "Score cannot exceed total_questions.")
+    repo = repo_for(request)
+    folder = repo.folder(str(folder_id), account.id)
+    if not folder:
+        raise ApiProblem(404, "Folder not found.", "folder_not_found")
+
+    requested_ids = (
+        list(dict.fromkeys(str(doc_id) for doc_id in body.document_ids))
+        if body.document_ids is not None
+        else None
+    )
+    docs = repo.folder_documents(str(folder_id), account.id, requested_ids)
+    if not docs:
+        raise ApiProblem(400, "No valid PDF documents found in this folder.", "empty_folder_chat")
+
+    language = study_language(accept_language)
+    return repo.record_folder_exam_attempt(
+        account.id,
+        anchor_document_id=docs[0].id,
+        folder_name=str(folder.get("name") or "Workspace"),
+        mode=body.mode,
+        score=body.score,
+        total_questions=body.total_questions,
+        document_ids=[doc.id for doc in docs[:MAX_FOLDER_STUDY_DOCS]],
+        locale=language.locale,
+    )

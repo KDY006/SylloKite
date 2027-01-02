@@ -147,6 +147,35 @@ const en = {
   notifInvalidPdfBody: "Please drop a valid .pdf file.",
   notifPackReadyTitle: "Study pack created",
   notifPackReadyBody: (s: number, e: number) => `Summary, flashcards, and quiz ready for pages ${s}–${e}.`,
+  notifSummaryReadyTitle: "Summary ready",
+  notifSummarySingleBody: (name: string) => `Study notes for “${name}” are ready to read.`,
+  notifSummaryMultiBody: (count: number, workspace: string) =>
+    `Synthesized summary from ${count} PDFs in “${workspace}” is ready.`,
+  notifMindmapReadyTitle: "Mindmap ready",
+  notifMindmapSingleBody: (name: string) => `Interactive mindmap for “${name}” is ready.`,
+  notifMindmapMultiBody: (count: number, workspace: string) =>
+    `Unified mindmap from ${count} PDFs in “${workspace}” is ready.`,
+  notifFlashcardsReadyTitle: "Flashcards ready",
+  notifFlashcardsSingleBody: (cards: number, name: string) =>
+    `${cards} flashcards created for “${name}”.`,
+  notifFlashcardsMultiBody: (cards: number, docs: number, workspace: string) =>
+    `${cards} flashcards synthesized from ${docs} PDFs in “${workspace}”.`,
+  notifQuestionsReadyTitle: "Review questions ready",
+  notifQuestionsSingleBody: (questions: number, name: string) =>
+    `${questions} review questions created for “${name}”.`,
+  notifQuestionsMultiBody: (questions: number, docs: number, workspace: string) =>
+    `${questions} review questions synthesized from ${docs} PDFs in “${workspace}”.`,
+  notifChatReplyTitle: "SylloKite AI replied",
+  notifChatReplyBody: (name: string) =>
+    `SylloKite AI finished answering your question in “${name}”.`,
+  notifAiErrorTitle: "AI request interrupted",
+  notifAiErrorBody: (task: string, name: string) =>
+    `Could not finish ${task} for “${name}”. Open the workspace to retry.`,
+  notifTaskSummary: "Summary",
+  notifTaskMindmap: "Mindmap",
+  notifTaskFlashcards: "Flashcards",
+  notifTaskQuestions: "Review questions",
+  notifTaskChat: "Q&A",
   notifQuizDoneTitle: "Quiz completed",
   notifQuizDoneBody: (score: number, total: number) => `You scored ${score}/${total}. Progress saved.`,
   studyTimerSettingsHeading: "Study timer & alerts",
@@ -360,6 +389,35 @@ const vi: typeof en = {
   notifInvalidPdfBody: "Vui lòng thả tệp có định dạng .pdf hợp lệ.",
   notifPackReadyTitle: "Đã tạo bộ ôn tập",
   notifPackReadyBody: (s: number, e: number) => `Tóm tắt, thẻ ghi nhớ và trắc nghiệm cho trang ${s}–${e} đã sẵn sàng.`,
+  notifSummaryReadyTitle: "Đã tạo Tóm tắt xong",
+  notifSummarySingleBody: (name: string) => `Bản tóm tắt ôn thi cho “${name}” đã sẵn sàng.`,
+  notifSummaryMultiBody: (count: number, workspace: string) =>
+    `Bản tóm tắt tổng hợp từ ${count} tài liệu trong “${workspace}” đã sẵn sàng.`,
+  notifMindmapReadyTitle: "Đã vẽ Mindmap xong",
+  notifMindmapSingleBody: (name: string) => `Sơ đồ tư duy cho “${name}” đã sẵn sàng.`,
+  notifMindmapMultiBody: (count: number, workspace: string) =>
+    `Sơ đồ tư duy tổng hợp từ ${count} tài liệu trong “${workspace}” đã sẵn sàng.`,
+  notifFlashcardsReadyTitle: "Đã tạo Thẻ ghi nhớ xong",
+  notifFlashcardsSingleBody: (cards: number, name: string) =>
+    `Đã tạo xong ${cards} thẻ ghi nhớ cho “${name}”.`,
+  notifFlashcardsMultiBody: (cards: number, docs: number, workspace: string) =>
+    `Đã tạo xong ${cards} thẻ ghi nhớ từ ${docs} tài liệu trong “${workspace}”.`,
+  notifQuestionsReadyTitle: "Đã tạo Câu hỏi ôn tập xong",
+  notifQuestionsSingleBody: (questions: number, name: string) =>
+    `Đã tạo xong ${questions} câu hỏi ôn tập cho “${name}”.`,
+  notifQuestionsMultiBody: (questions: number, docs: number, workspace: string) =>
+    `Đã tạo xong ${questions} câu hỏi ôn tập từ ${docs} tài liệu trong “${workspace}”.`,
+  notifChatReplyTitle: "SylloKite AI đã trả lời",
+  notifChatReplyBody: (name: string) =>
+    `SylloKite AI đã trả lời xong câu hỏi của bạn trong “${name}”.`,
+  notifAiErrorTitle: "Tác vụ AI bị gián đoạn",
+  notifAiErrorBody: (task: string, name: string) =>
+    `Chưa thể hoàn tất ${task} cho “${name}”. Bấm để quay lại và thử lại.`,
+  notifTaskSummary: "Tóm tắt",
+  notifTaskMindmap: "Mindmap",
+  notifTaskFlashcards: "Thẻ ghi nhớ",
+  notifTaskQuestions: "Câu hỏi ôn tập",
+  notifTaskChat: "Hỏi đáp",
   notifQuizDoneTitle: "Hoàn thành trắc nghiệm",
   notifQuizDoneBody: (score: number, total: number) => `Bạn đạt ${score}/${total} câu đúng. Tiến độ đã được lưu.`,
   studyTimerSettingsHeading: "Đồng hồ học tập & âm báo",

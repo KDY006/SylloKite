@@ -524,3 +524,97 @@ def test_fallback_chat_reply_recognizes_page_number_without_keyword_overlap(tmp_
         body_en = res_en.json()
         assert "Backpropagation" in body_en["answer"]
         assert body_en["citations"][0]["page"] == 2
+
+
+def test_study_pack_independent_targets_merge_in_place_and_3_question_types(tmp_path, monkeypatch) -> None:
+    test_app, repo, owner = _build_client(tmp_path, monkeypatch, gemini_api_key="")
+    pdf_bytes = _make_pdf_bytes(
+        [
+            "Semantic HTML elements describe document meaning rather than visual style.",
+            "CSS Flexbox aligns items along a primary axis with flexible spacing.",
+            "JavaScript closures retain access to lexical scope after outer functions return.",
+            "REST APIs expose stateless resources over standard HTTP methods.",
+            "PostgreSQL Row Level Security isolates rows per authenticated user.",
+        ]
+    )
+
+    with TestClient(test_app) as client:
+        doc_id = client.post(
+            "/api/documents/upload",
+            files={"file": ("fullstack.pdf", pdf_bytes, "application/pdf")},
+        ).json()["document_id"]
+
+        # Step 1: Generate ONLY flashcards (target="flashcards")
+        fc_res = client.post(
+            "/api/study-packs/generate",
+            json={
+                "document_id": doc_id,
+                "start_page": 1,
+                "end_page": 5,
+                "target": "flashcards",
+                "flashcard_count": 5,
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert fc_res.status_code == 200
+        fc_pack = fc_res.json()
+        assert len(fc_pack["flashcards"]) == 5
+        assert fc_pack["quizzes"] == []
+        pack_id = fc_pack["id"]
+
+        # Step 2: Generate ONLY questions (target="questions", 3 types) -> merges into SAME pack row (0 DB bloat!)
+        q_res = client.post(
+            "/api/study-packs/generate",
+            json={
+                "document_id": doc_id,
+                "start_page": 1,
+                "end_page": 5,
+                "target": "questions",
+                "question_count": 5,
+                "question_types": ["single", "multiple", "short"],
+            },
+            headers={"Accept-Language": "vi"},
+        )
+        assert q_res.status_code == 200
+        merged_pack = q_res.json()
+        assert merged_pack["id"] == pack_id
+        assert len(merged_pack["flashcards"]) == 5
+        assert len(merged_pack["quizzes"]) == 5
+        assert {q["type"] for q in merged_pack["quizzes"]} == {"single", "multiple", "short"}
+        doc_packs = [
+            p for p in repo.account(owner.id).study_packs.values() if p.document_id == doc_id
+        ]
+        assert len(doc_packs) == 1
+
+        # Step 3: Submit mixed 3-type answers to POST /api/packs/{pack_id}/quiz-attempts
+        answers = []
+        for q in merged_pack["quizzes"]:
+            if q["type"] == "multiple":
+                answers.append(q["answer_indices"])
+            elif q["type"] == "short":
+                answers.append(q["sample_answer"].upper() + "!")
+            else:
+                answers.append(q["answer_idx"])
+
+        attempt_res = client.post(
+            f"/api/packs/{pack_id}/quiz-attempts",
+            json={"mode": "questions", "answers": answers},
+        )
+        assert attempt_res.status_code == 201
+        assert attempt_res.json()["score"] == 5
+        assert attempt_res.json()["total_questions"] == 5
+
+        # Step 4: Submit flashcard exam score (mode="flashcards_exam")
+        fc_exam_res = client.post(
+            f"/api/packs/{pack_id}/quiz-attempts",
+            json={"mode": "flashcards_exam", "score": 4, "total_questions": 5},
+        )
+        assert fc_exam_res.status_code == 201
+        assert fc_exam_res.json()["score"] == 4
+        assert fc_exam_res.json()["total_questions"] == 5
+
+
+def test_grade_short_answer_normalization() -> None:
+    assert study_ai.grade_short_answer("  Đệ quy!! ", ["đệ quy", "recursion"]) is True
+    assert study_ai.grade_short_answer("de quy", ["đệ quy"]) is True
+    assert study_ai.grade_short_answer("totally wrong", ["đệ quy"]) is False

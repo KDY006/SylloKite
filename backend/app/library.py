@@ -30,8 +30,14 @@ class MarkCard(BaseModel):
     status: Literal["review", "mastered"]
 
 
+QuizAnswerValue = int | list[int] | str
+
+
 class QuizAnswers(BaseModel):
-    answers: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=100)
+    answers: list[QuizAnswerValue] | None = Field(default=None, max_length=100)
+    mode: Literal["questions", "flashcards_exam"] = "questions"
+    score: int | None = Field(default=None, ge=0, le=100)
+    total_questions: int | None = Field(default=None, ge=1, le=100)
 
 
 class PackVisibility(BaseModel):
@@ -301,10 +307,52 @@ def post_quiz_attempt(
     pack_id: UUID, body: QuizAnswers, request: Request, account: CurrentAccount, repo: Cloud,
 ) -> dict:
     pack = pack_for_learning(repo, request, pack_id, account.id)
-    if len(body.answers) != len(pack.quizzes) or any(
-        answer >= len(quiz["options"]) for answer, quiz in zip(body.answers, pack.quizzes)
-    ):
+    if body.mode == "flashcards_exam":
+        if body.score is None or body.total_questions is None or body.score > body.total_questions:
+            raise HTTPException(422, "Provide valid score and total_questions for flashcard exam.")
+        max_allowed = max(len(pack.flashcards), 20)
+        if body.total_questions > max_allowed:
+            raise HTTPException(422, "total_questions exceeds the flashcards in this pack.")
+        if hasattr(repo, "save_exam_attempt"):
+            return repo.save_exam_attempt(
+                account.id,
+                pack.id,
+                score=body.score,
+                total_questions=body.total_questions,
+                answers_payload=[
+                    {
+                        "mode": "flashcards_exam",
+                        "score": body.score,
+                        "total": body.total_questions,
+                    }
+                ],
+            )
+        return {
+            "pack_id": pack.id,
+            "score": body.score,
+            "total_questions": body.total_questions,
+        }
+
+    if body.answers is None or len(body.answers) != len(pack.quizzes):
         raise HTTPException(422, "Provide one valid answer for every quiz question.")
+
+    for answer, quiz in zip(body.answers, pack.quizzes, strict=True):
+        q_type = str(quiz.get("type") or "single")
+        if q_type == "multiple":
+            opts_len = len(quiz.get("options") or [])
+            if not isinstance(answer, list) or any(
+                isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= opts_len
+                for idx in answer
+            ):
+                raise HTTPException(422, "Provide valid option indices for multi-select questions.")
+        elif q_type == "short":
+            if not isinstance(answer, str):
+                raise HTTPException(422, "Provide a text answer for short-answer questions.")
+        else:
+            opts_len = len(quiz.get("options") or [])
+            if isinstance(answer, bool) or not isinstance(answer, int) or answer < 0 or answer >= opts_len:
+                raise HTTPException(422, "Provide one valid answer for every quiz question.")
+
     return repo.save_attempt(account.id, pack, body.answers)
 
 

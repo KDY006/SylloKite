@@ -40,10 +40,18 @@ export interface Flashcard {
   citation: Citation;
 }
 
+export type StudyPackTarget = "flashcards" | "questions" | "both";
+export type QuestionType = "single" | "multiple" | "short";
+export type ExamAnswerValue = number | number[] | string;
+
 export interface QuizQuestion {
+  type?: QuestionType;
   question: string;
-  options: string[];
-  answer_idx: number;
+  options?: string[];
+  answer_idx?: number;
+  answer_indices?: number[];
+  sample_answer?: string;
+  accepted_answers?: string[];
   explanation: string;
   page: number;
   citation: Citation;
@@ -324,9 +332,13 @@ export interface FolderStudyFlashcard {
 }
 
 export interface FolderStudyQuizQuestion {
+  type?: QuestionType;
   question: string;
-  options: string[];
-  answer_idx: number;
+  options?: string[];
+  answer_idx?: number;
+  answer_indices?: number[];
+  sample_answer?: string;
+  accepted_answers?: string[];
   explanation: string;
   citation: FolderStudyCitation;
 }
