@@ -44,5 +44,5 @@ Thumbs.db
 
 # Local docs & AI context (keep public GitHub repo 100% English per Cosmo Hacks rules)
 /docs/local/
-AGENTS.md
-CONTEXT.md
+/AGENTS.md
+/CONTEXT.md
