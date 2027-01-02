@@ -34,6 +34,7 @@ from app.study_tools.prompts import (
     build_folder_mindmap_prompt,
     build_folder_study_pack_prompt,
     build_folder_summary_prompt,
+    build_study_coach_prompt,
     build_study_pack_prompt,
 )
 
@@ -1867,3 +1868,329 @@ def generate_folder_study_pack(
     )
     fallback_reason = format_fallback_reason(error_code, language.locale)
     return title, summary, flashcards, quizzes, True, fallback_reason
+
+
+VALID_COACH_ACTIONS = {"review_cards", "retake_quiz", "focus_timer", "open_workspace"}
+
+
+def _build_coach_metrics_text(
+    *,
+    history: dict[str, Any],
+    folders: list[dict[str, Any]],
+    focus_minutes_today: int,
+    daily_goal_minutes: int,
+    streak_days: int,
+    focus_days_14d: int,
+) -> str:
+    attempts = [a for a in (history.get("quiz_attempts") or []) if int(a.get("total_questions") or 0) > 0]
+    pcts = [round((int(a.get("score") or 0) / int(a.get("total_questions") or 1)) * 100) for a in attempts]
+    avg_pct = round(sum(pcts) / len(pcts)) if pcts else None
+    best_pct = max(pcts) if pcts else None
+
+    fc_sum = history.get("flashcard_summary") or {}
+    mastered = int(fc_sum.get("mastered") or 0)
+    review = int(fc_sum.get("review") or 0)
+    total_fc = mastered + review
+    fc_pct = round((mastered / total_fc) * 100) if total_fc > 0 else None
+
+    lines: list[str] = [
+        f"Workspaces ({len(folders)}): " + (", ".join(str(f.get("name") or "")[:50] for f in folders[:8]) or "None"),
+        f"Study packs: {len(history.get('study_packs') or [])} | Q&A sessions: {len(history.get('chat_sessions') or [])}",
+        f"Pomodoro focus today: {focus_minutes_today}/{daily_goal_minutes} min | Streak: {streak_days} days | Active days (14d): {focus_days_14d}",
+    ]
+    if total_fc > 0:
+        lines.append(f"Flashcards: {mastered} mastered, {review} need review ({fc_pct}% mastery)")
+    else:
+        lines.append("Flashcards: 0 tracked yet")
+
+    if attempts:
+        lines.append(f"Quizzes ({len(attempts)} attempts): avg {avg_pct}%, best {best_pct}%")
+        lines.append("Recent quizzes (latest first):")
+        for a in attempts[:8]:
+            title = str((a.get("study_packs") or {}).get("title") or "Study pack")[:80]
+            sc = int(a.get("score") or 0)
+            tot = int(a.get("total_questions") or 1)
+            pct = round((sc / tot) * 100)
+            lines.append(f"  - {title}: {sc}/{tot} ({pct}%) on {str(a.get('completed_at') or '')[:10]}")
+    else:
+        lines.append("Quizzes: 0 attempts yet")
+
+    review_cards = history.get("flashcards_to_review") or []
+    if review_cards:
+        lines.append("Top flashcards marked for review:")
+        for card in review_cards[:6]:
+            q_text = str(card.get("question") or "")[:90]
+            pack_title = str(card.get("pack_title") or "")[:60]
+            lines.append(f"  - [{pack_title}] {q_text}")
+
+    return "\n".join(lines)[:4000]
+
+
+def _fallback_study_coach_advice(
+    *,
+    history: dict[str, Any],
+    folders: list[dict[str, Any]],
+    focus_minutes_today: int,
+    daily_goal_minutes: int,
+    streak_days: int,
+    locale: str,
+) -> dict[str, Any]:
+    is_vi = locale == "vi"
+    attempts = [a for a in (history.get("quiz_attempts") or []) if int(a.get("total_questions") or 0) > 0]
+    fc_sum = history.get("flashcard_summary") or {}
+    mastered = int(fc_sum.get("mastered") or 0)
+    review = int(fc_sum.get("review") or 0)
+    total_fc = mastered + review
+    review_cards = history.get("flashcards_to_review") or []
+    packs = history.get("study_packs") or []
+
+    weak_attempt = None
+    lowest_pct = 101
+    for a in attempts[:10]:
+        pct = round((int(a.get("score") or 0) / int(a.get("total_questions") or 1)) * 100)
+        if pct < lowest_pct:
+            lowest_pct = pct
+            weak_attempt = a
+
+    strengths: list[str] = []
+    if streak_days >= 2:
+        strengths.append(
+            f"Bạn đang giữ chuỗi {streak_days} ngày học liên tiếp rất đều đặn."
+            if is_vi
+            else f"You are maintaining a consistent {streak_days}-day study streak."
+        )
+    if mastered > 0:
+        strengths.append(
+            f"Đã nắm vững {mastered}/{total_fc} thẻ ghi nhớ."
+            if is_vi
+            else f"You have already mastered {mastered}/{total_fc} flashcards."
+        )
+    if attempts:
+        best_pct = max(
+            round((int(a.get("score") or 0) / int(a.get("total_questions") or 1)) * 100)
+            for a in attempts
+        )
+        strengths.append(
+            f"Điểm kiểm tra cao nhất đạt {best_pct}% sau {len(attempts)} lượt làm bài."
+            if is_vi
+            else f"Your highest quiz score reached {best_pct}% across {len(attempts)} attempts."
+        )
+    if not strengths:
+        strengths.append(
+            "Bạn đã sẵn sàng bắt đầu lộ trình ôn tập chủ động ngay trên SylloKite."
+            if is_vi
+            else "You are all set to build an active recall routine in SylloKite."
+        )
+
+    priorities: list[dict[str, str]] = []
+    if review > 0:
+        target_pack = str(review_cards[0].get("pack_title") or "") if review_cards else ""
+        priorities.append(
+            {
+                "title": (
+                    f"Ôn lại {review} thẻ ghi nhớ đang chờ"
+                    if is_vi
+                    else f"Review your {review} pending flashcards"
+                ),
+                "reason": (
+                    "Lật lại các thẻ khó trước khi ngủ hoặc đầu buổi học giúp tăng tốc độ nhớ lâu rõ rệt."
+                    if is_vi
+                    else "Revisiting marked cards early strengthens long-term retention fastest."
+                ),
+                "action_type": "review_cards",
+                "target_label": target_pack[:80],
+            }
+        )
+
+    if weak_attempt is not None and lowest_pct < 75:
+        weak_title = str((weak_attempt.get("study_packs") or {}).get("title") or "")[:80]
+        priorities.append(
+            {
+                "title": (
+                    f"Làm lại bài kiểm tra để kéo mốc {lowest_pct}% lên trên 75%"
+                    if is_vi
+                    else f"Retake the quiz to lift {lowest_pct}% above 75%"
+                ),
+                "reason": (
+                    f"Kết quả gần nhất ở “{weak_title}” còn dưới ngưỡng vững 75%."
+                    if is_vi
+                    else f"Your recent score on “{weak_title}” is still below the 75% mastery mark."
+                ),
+                "action_type": "retake_quiz",
+                "target_label": weak_title,
+            }
+        )
+
+    if focus_minutes_today < daily_goal_minutes:
+        rem = daily_goal_minutes - focus_minutes_today
+        priorities.append(
+            {
+                "title": (
+                    f"Hoàn thành thêm {rem} phút tập trung hôm nay"
+                    if is_vi
+                    else f"Log {rem} more focused minutes today"
+                ),
+                "reason": (
+                    f"Bạn đã học {focus_minutes_today}/{daily_goal_minutes} phút theo mục tiêu ngày."
+                    if is_vi
+                    else f"You are at {focus_minutes_today}/{daily_goal_minutes} minutes toward today's goal."
+                ),
+                "action_type": "focus_timer",
+                "target_label": "",
+            }
+        )
+
+    if not priorities:
+        ws_name = str(folders[0].get("name") or "")[:80] if folders else (str(packs[0].get("title") or "")[:80] if packs else "")
+        priorities.append(
+            {
+                "title": (
+                    "Mở Workspace và làm 1 lượt kiểm tra tính giờ 5 phút"
+                    if is_vi
+                    else "Open a Workspace and run a 5-minute timed check"
+                ),
+                "reason": (
+                    "Kiểm tra ngắn giúp phát hiện nhanh lỗ hổng kiến thức mà đọc lướt thường bỏ sót."
+                    if is_vi
+                    else "A short timed check surfaces hidden gaps much faster than passive rereading."
+                ),
+                "action_type": "open_workspace",
+                "target_label": ws_name,
+            }
+        )
+
+    if weak_attempt is not None and lowest_pct < 75:
+        headline = (
+            f"Ưu tiên củng cố kiến thức để vượt mốc 75% (hiện {lowest_pct}%)"
+            if is_vi
+            else f"Focus on lifting your {lowest_pct}% topic above 75%"
+        )
+    elif review > 0:
+        headline = (
+            f"Dọn gọn {review} thẻ cần ôn để tăng độ chắc kiến thức"
+            if is_vi
+            else f"Clear your {review} review cards to lock in mastery"
+        )
+    else:
+        headline = (
+            "Giữ vững nhịp học đều và kiểm tra lại định kỳ"
+            if is_vi
+            else "Keep your study rhythm steady with quick recall checks"
+        )
+
+    summary = (
+        f"Bạn hiện có {len(attempts)} lượt kiểm tra, {mastered}/{total_fc} thẻ đã nắm vững và {focus_minutes_today}/{daily_goal_minutes} phút tập trung hôm nay. "
+        "Hãy ưu tiên xử lý các thẻ cần ôn và làm lại phần điểm thấp trước khi chuyển sang bài mới."
+        if is_vi
+        else f"You have {len(attempts)} quiz attempts, {mastered}/{total_fc} mastered flashcards, and {focus_minutes_today}/{daily_goal_minutes} focused minutes today. "
+        "Focus on clearing pending review cards and reinforcing lower-scoring topics before moving ahead."
+    )
+    study_tip = (
+        "Áp dụng 1 phiên Pomodoro 25 phút: 15 phút ôn thẻ + 10 phút làm kiểm tra tính giờ không nhìn tài liệu."
+        if is_vi
+        else "Try one 25-minute Pomodoro block: 15 minutes reviewing marked cards, then 10 minutes in timed exam mode without notes."
+    )
+
+    return {
+        "headline": headline,
+        "summary": summary,
+        "strengths": strengths[:3],
+        "priorities": priorities[:3],
+        "study_tip": study_tip,
+    }
+
+
+def generate_study_coach_advice(
+    *,
+    history: dict[str, Any],
+    folders: list[dict[str, Any]],
+    focus_minutes_today: int,
+    daily_goal_minutes: int,
+    streak_days: int,
+    focus_days_14d: int,
+    language: StudyLanguage,
+    api_key: str,
+    model: str,
+    fallback_model: str = "",
+    on_api_call: Callable[[], None] | None = None,
+) -> tuple[dict[str, Any], bool, str | None]:
+    error_code: str | None = None
+    if api_key:
+        metrics_text = _build_coach_metrics_text(
+            history=history,
+            folders=folders,
+            focus_minutes_today=focus_minutes_today,
+            daily_goal_minutes=daily_goal_minutes,
+            streak_days=streak_days,
+            focus_days_14d=focus_days_14d,
+        )
+        prompt = build_study_coach_prompt(progress_summary=metrics_text, locale=language.locale)
+        raw, used_fallback, call_error_code = call_gemini_text_with_reason(
+            api_key,
+            model,
+            prompt,
+            json_mode=True,
+            response_mime_type="application/json",
+            temperature=0.35,
+            fallback_model=fallback_model,
+            on_api_call=on_api_call,
+        )
+        error_code = call_error_code
+        if not used_fallback and raw:
+            parsed = _parse_json_payload(raw)
+            if isinstance(parsed, dict):
+                headline = str(parsed.get("headline") or "").strip()[:160]
+                summary = str(parsed.get("summary") or "").strip()[:600]
+                strengths = [
+                    str(item).strip()[:180]
+                    for item in (parsed.get("strengths") or [])
+                    if isinstance(item, str) and item.strip()
+                ][:3]
+                priorities: list[dict[str, str]] = []
+                for raw_p in (parsed.get("priorities") or [])[:3]:
+                    if not isinstance(raw_p, dict):
+                        continue
+                    p_title = str(raw_p.get("title") or "").strip()[:160]
+                    p_reason = str(raw_p.get("reason") or "").strip()[:260]
+                    if not p_title:
+                        continue
+                    action_type = str(raw_p.get("action_type") or "open_workspace").strip()
+                    if action_type not in VALID_COACH_ACTIONS:
+                        action_type = "open_workspace"
+                    priorities.append(
+                        {
+                            "title": p_title,
+                            "reason": p_reason,
+                            "action_type": action_type,
+                            "target_label": str(raw_p.get("target_label") or "").strip()[:100],
+                        }
+                    )
+                study_tip = str(parsed.get("study_tip") or "").strip()[:280]
+                if headline and summary and priorities:
+                    return (
+                        {
+                            "headline": headline,
+                            "summary": summary,
+                            "strengths": strengths,
+                            "priorities": priorities,
+                            "study_tip": study_tip,
+                        },
+                        False,
+                        None,
+                    )
+            error_code = "invalid_json"
+            logger.warning(
+                "Gemini model '%s' returned unusable Study Coach JSON; using rule-based fallback.",
+                model,
+            )
+
+    fallback_data = _fallback_study_coach_advice(
+        history=history,
+        folders=folders,
+        focus_minutes_today=focus_minutes_today,
+        daily_goal_minutes=daily_goal_minutes,
+        streak_days=streak_days,
+        locale=language.locale,
+    )
+    fallback_reason = format_fallback_reason(error_code, language.locale)
+    return fallback_data, True, fallback_reason

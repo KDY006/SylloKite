@@ -24,6 +24,7 @@ import type {
   QuizAttempt,
   SlideNote,
   SlideNoteColor,
+  StudyCoachAdviceResponse,
   StudyGroupDetail,
   StudyGroupSummary,
   StudyHistory,
@@ -525,6 +526,28 @@ export const updateFolder = (
 export const deleteFolder = (id: string) =>
   privateJson<{ deleted: boolean }>(`/api/folders/${id}`, { method: "DELETE" });
 export const fetchHistory = () => privateJson<StudyHistory>("/api/history");
+export async function generateStudyCoachAdvice(
+  payload: {
+    focus_minutes_today: number;
+    daily_goal_minutes: number;
+    streak_days: number;
+    focus_days_14d: number;
+  },
+  locale: Locale = "en",
+): Promise<StudyCoachAdviceResponse> {
+  const res = await accountFetch(
+    "/api/history/ai-advice",
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify(payload),
+    },
+    true,
+  );
+  const data = await handleJson<StudyCoachAdviceResponse>(res);
+  notifyAiUsed({ modelUsed: data.model_used });
+  return data;
+}
 export const fetchChat = (id: string) => privateJson<ChatMessage[]>(`/api/documents/${id}/chat`);
 export const fetchOwnedPack = (id: string) => privateJson<StudyPack>(`/api/packs/${id}`);
 export const fetchLatestPack = (id: string) => privateJson<StudyPack | null>(`/api/documents/${id}/latest-pack`);

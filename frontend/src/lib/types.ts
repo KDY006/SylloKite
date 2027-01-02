@@ -402,3 +402,29 @@ export interface FolderInsights {
   updated_at: string | null;
   migrated: boolean;
 }
+
+export type StudyCoachActionType =
+  | "review_cards"
+  | "retake_quiz"
+  | "focus_timer"
+  | "open_workspace";
+
+export interface StudyCoachPriority {
+  title: string;
+  reason: string;
+  action_type: StudyCoachActionType;
+  target_label: string;
+}
+
+export interface StudyCoachAdviceResponse {
+  headline: string;
+  summary: string;
+  strengths: string[];
+  priorities: StudyCoachPriority[];
+  study_tip: string;
+  generated_at: string;
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+  model_used?: string | null;
+  usage?: AiTokenUsage | null;
+}

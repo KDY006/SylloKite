@@ -19,7 +19,8 @@ export type GuideIconName =
   | "book"
   | "message"
   | "users"
-  | "timer";
+  | "timer"
+  | "chart";
 
 export interface GuideActionLink {
   label: string;
@@ -145,7 +146,7 @@ const vi: GuideContent = {
       navLabel: "Sổ tay tính năng",
       title: "Sổ tay tính năng chi tiết",
       subtitle:
-        "Tất cả công cụ đang có trên SylloKite, chia thành 5 nhóm rõ ràng để bạn tra cứu bất cứ lúc nào.",
+        "Tất cả công cụ đang có trên SylloKite, chia thành 6 nhóm rõ ràng để bạn tra cứu bất cứ lúc nào.",
       icon: "layers",
       tone: "mint",
     },
@@ -172,9 +173,9 @@ const vi: GuideContent = {
   quickStartSteps: [
     {
       step: 1,
-      title: "Tạo Workspace hoặc tải nhanh PDF",
+      title: "Tạo Workspace cho môn học hoặc tải nhanh PDF",
       description:
-        "Tại Trang chủ hoặc Thư viện, kéo thả một tệp PDF vào khung tải lên (hoặc bấm Tải PDF (tạo Workspace mới)). SylloKite sẽ tự tạo ngay một Workspace mang tên tài liệu và mở thẳng không gian học cho bạn. Bạn cũng có thể bấm Workspace mới để đặt tên môn học và chọn màu băng keo washi trước.",
+        "Mọi buổi học trên SylloKite đều bắt đầu từ một Workspace (mỗi môn học hoặc chủ đề là một sổ tay riêng). Tại Thư viện, bấm Workspace mới để đặt tên môn học, chọn màu băng keo washi rồi bấm Tạo & mở ngay. Hoặc nhanh hơn: kéo thả một tệp PDF vào khung tải lên tại Trang chủ (bấm Tải lên PDF bài giảng) hay Thư viện (bấm Tải PDF (tạo Workspace mới)) — SylloKite sẽ tự tạo Workspace và mở thẳng không gian học cho bạn.",
       tip: "Mỗi tệp PDF hỗ trợ tối đa 25 MB và 150 trang, không tốn lượt AI khi tải lên.",
       tone: "yellow",
     },
@@ -335,17 +336,38 @@ const vi: GuideContent = {
       },
     },
     {
-      id: "timer-and-progress",
+      id: "timer-and-notifications",
       icon: "timer",
-      title: "Đồng hồ Pomodoro, Thông báo & Tiến độ học tập",
+      title: "Đồng hồ Pomodoro & Thông báo",
       summary:
-        "Giữ nhịp học đều đặn mỗi ngày và nhìn rõ sự tiến bộ qua biểu đồ điểm số lẫn thẻ ghi nhớ.",
+        "Giữ nhịp học tập trung liên tục qua các phiên hẹn giờ êm tai và thông báo hoàn tất tức thì.",
       tone: "yellow",
       bullets: [
         "Đồng hồ học tập chạy liên tục kể cả khi bạn chuyển trang: hỗ trợ mốc 5p, 10p, 15p, 25p, 30p, 45p và Nghỉ 5p.",
         "Mục tiêu học tập mỗi ngày tùy chọn gọn trong Cài đặt tài khoản (15p, 30p, 45p, 60p, 90p, 120p) cùng 3 kiểu âm báo dài ~15 giây (Chuông gió dịu, Giai điệu ấm, Báo thức cổ điển) có nút Nghe thử và nút Tắt chuông tức thì trên thông báo.",
         "Biểu tượng Chuông thông báo ở góc trên phải và thông báo nổi góc dưới phải tự động báo khi hoàn thành Pomodoro, đạt mục tiêu ngày, tải PDF, hoàn thành bài kiểm tra, hoặc khi AI tạo xong Tóm tắt, Mindmap, Thẻ ghi nhớ, Câu hỏi ôn tập hay trả lời xong câu hỏi lúc bạn rời khung chat — bấm vào thông báo để quay lại đúng kết quả.",
-        "Trang Tiến độ học tập hiển thị biểu đồ Xu hướng điểm trắc nghiệm, biểu đồ tròn Tiến độ thẻ ghi nhớ và danh sách Đang học dở.",
+        "Lưu ý: Số phút tập trung Pomodoro và mục tiêu ngày được lưu ngay trên trình duyệt hiện tại bạn đang dùng.",
+      ],
+      action: {
+        label: "Cài đặt đồng hồ & âm báo",
+        href: "/settings?tab=preferences",
+        requiresAuth: true,
+      },
+    },
+    {
+      id: "study-progress",
+      icon: "chart",
+      title: "Tiến độ học tập & Lời khuyên của AI",
+      summary:
+        "Nhìn rõ điểm mạnh, môn cần củng cố và nhịp học mỗi ngày qua 4 chỉ số, 3 biểu đồ trực quan, sổ 4 tab và gợi ý cá nhân hóa.",
+      tone: "sky",
+      bullets: [
+        "4 chỉ số nhanh & Biểu đồ Xu hướng điểm kiểm tra: theo dõi Tập trung hôm nay, Điểm TB kiểm tra (kèm mức tăng/giảm), Tỷ lệ thuộc thẻ và Chuỗi ngày học; biểu đồ điểm có sẵn đường mục tiêu 75% và hiển thị rõ ngay cả khi bạn mới hoàn thành 1 lượt.",
+        "Thẻ ghi nhớ & Mức vững theo Workspace: kết hợp biểu đồ tròn Đã nắm vững / Cần ôn lại (có nút Ôn ngay N thẻ) cùng các thanh ngang so sánh mức vững của từng Workspace — bấm vào từng môn để mở thẳng Workspace tương ứng.",
+        "Nhịp độ học 14 ngày & Đang học dở: biểu đồ 14 cột ghép hoạt động ôn tập hằng ngày với số phút Pomodoro, đặt cạnh khối Đang học dở giúp bạn nhảy thẳng lại đúng Workspace vừa học gần nhất.",
+        "Lời khuyên của AI: bấm nút Lời khuyên của AI ở góc trên phải để nhận 2–3 bước ưu tiên kèm nút hành động nhanh (Ôn thẻ ngay, Mở bài kiểm tra, Bật Pomodoro, Mở Workspace). Để tiết kiệm hạn mức chung, hệ thống chỉ cho phân tích lại tối thiểu sau 2 ngày kể từ lần trước và khi tiến độ học của bạn có thay đổi (nếu không đổi sẽ giữ lời khuyên hiện tại với 0 lượt AI).",
+        "Sổ ghi chép hoạt động 4 tab: gom gọn Thẻ cần ôn, Kết quả kiểm tra, Bộ ôn tập và Phiên hỏi đáp vào cùng một khung để tra cứu nhanh mà không cần cuộn dài.",
+        "Lưu ý đồng bộ thiết bị: Điểm kiểm tra, thẻ ghi nhớ, bộ ôn tập và lịch sử hỏi đáp luôn đi theo tài khoản của bạn trên mọi thiết bị; riêng số phút tập trung Pomodoro (30 ngày gần nhất) và bản lời khuyên AI đã lưu được giữ trực tiếp trên trình duyệt hiện tại.",
       ],
       action: {
         label: "Mở Tiến độ học tập",
@@ -376,6 +398,11 @@ const vi: GuideContent = {
       {
         title: "Tạo bộ ôn tập (1 file hoặc tổng hợp 2–8 file)",
         detail: "Tạo độc lập Thẻ ghi nhớ (tối đa 20 thẻ) và Câu hỏi ôn tập (tối đa 15 câu gồm Trắc nghiệm 1 đáp án, Chọn nhiều đáp án, Trả lời ngắn) kèm giải thích và nút Xem nguồn.",
+      },
+      {
+        title: "Lời khuyên của AI (trong Tiến độ học tập)",
+        detail:
+          "Phân tích số liệu học tập để gợi ý 2–3 bước ưu tiên tiếp theo; chỉ chạy khi bạn bấm nút (giới hạn cập nhật tối thiểu sau 2 ngày và khi có tiến độ mới, xem lại bản đã lưu tốn 0 lượt).",
       },
     ],
     freeHeading: "Miễn phí 100% — KHÔNG tốn lượt AI",
@@ -435,6 +462,18 @@ const vi: GuideContent = {
       answer:
         "Không bị mất! Khi bạn xóa một Workspace khỏi Thư viện, các tệp PDF bên trong vẫn được giữ an toàn và tự động chuyển về mục Tài liệu cũ chưa thuộc Workspace ở phía dưới trang Thư viện để bạn mở lại hoặc chuyển sang Workspace khác. Nếu muốn xóa vĩnh viễn một tệp PDF, hãy chọn Xóa khỏi Workspace ở menu ⋮ của chính tệp đó.",
     },
+    {
+      id: "ai-coach-cooldown",
+      question: "Tại sao nút Lời khuyên của AI chỉ cho phân tích mới sau tối thiểu 2 ngày?",
+      answer:
+        "Lời khuyên của AI được thiết kế để nhìn toàn cảnh tiến bộ sau mỗi chặng học, đồng thời bảo vệ hạn mức miễn phí dùng chung. Sau lần phân tích đầu tiên, bạn có thể mở xem lại lời khuyên đã lưu bất cứ lúc nào (0 lượt AI); nút Phân tích lại sẽ mở khóa khi đã qua đủ 2 ngày và tiến độ học tập của bạn có thêm dữ liệu mới (như bài kiểm tra, thẻ ghi nhớ hoặc phút tập trung mới).",
+    },
+    {
+      id: "focus-browser-storage",
+      question: "Vì sao số phút tập trung Pomodoro có thể khác nhau khi tôi đổi trình duyệt hoặc máy tính?",
+      answer:
+        "Lịch sử phút tập trung Pomodoro (30 ngày gần nhất) và bản lời khuyên AI đã lưu được giữ trực tiếp trên trình duyệt hiện tại để tải tức thì và riêng tư. Trong khi đó, toàn bộ điểm kiểm tra, tiến độ thẻ ghi nhớ, bộ ôn tập, ghi chú và lịch sử hỏi đáp đều được đồng bộ theo tài khoản SylloKite khi bạn đăng nhập trên thiết bị khác.",
+    },
   ],
 };
 
@@ -479,7 +518,7 @@ const en: GuideContent = {
       navLabel: "Feature handbook",
       title: "Feature handbook",
       subtitle:
-        "Every tool built into SylloKite, organized into 5 clear groups so you can look up anything fast.",
+        "Every tool built into SylloKite, organized into 6 clear groups so you can look up anything fast.",
       icon: "layers",
       tone: "mint",
     },
@@ -506,9 +545,9 @@ const en: GuideContent = {
   quickStartSteps: [
     {
       step: 1,
-      title: "Create a Workspace or quick-upload a PDF",
+      title: "Create a course Workspace or quick-upload a PDF",
       description:
-        "From Home or Library, drag and drop any PDF into the upload box (or click Upload PDF (new workspace)). SylloKite automatically wraps the file in a new Workspace named after your PDF and opens it right away. You can also click New workspace to name your course and pick a washi tape color first.",
+        "Every study session in SylloKite starts inside a Workspace (one notebook per course or topic). In Library, click New workspace to name your course, pick a washi tape color, and click Create & open. Or for a 1-step start: drag and drop a PDF on Home (Upload lecture PDF) or in Library (Upload PDF (new workspace)) — SylloKite automatically wraps it into a new Workspace and opens it right away.",
       tip: "Each PDF supports up to 25 MB and 150 pages, with zero AI calls during upload.",
       tone: "yellow",
     },
@@ -669,17 +708,38 @@ const en: GuideContent = {
       },
     },
     {
-      id: "timer-and-progress",
+      id: "timer-and-notifications",
       icon: "timer",
-      title: "Pomodoro Timer, Notifications & Study Progress",
+      title: "Pomodoro Timer & Notifications",
       summary:
-        "Stay consistent with built-in focus blocks, gentle alarm melodies, and visual retention charts.",
+        "Stay in flow with built-in focus blocks, gentle alarm melodies, and instant task alerts.",
       tone: "yellow",
       bullets: [
         "Study timer keeps running as you switch pages: presets for 5m, 10m, 15m, 25m, 30m, 45m plus a 5m break.",
         "Pick your Daily study goal in Account settings (15m, 30m, 45m, 60m, 90m, 120m) and choose from 3 ~15-second alarm melodies (Gentle chimes, Warm melody, Classic alarm) with Preview and instant Stop alarm on the notification.",
         "The Notification bell in the top-right and bottom-right toast alerts keep you updated automatically when a Pomodoro ends, you hit your daily goal, upload a PDF, finish a timed exam, or when AI finishes generating a Summary, Mindmap, Flashcards, Review questions, or replies while you are away from chat — click any notification to jump right back to the result.",
-        "Study progress shows your Quiz score trend chart, Flashcard mastery donut, and Continue studying cards.",
+        "Note: Your Pomodoro focus minutes and daily goal settings are kept on the current browser you are using.",
+      ],
+      action: {
+        label: "Timer & alarm settings",
+        href: "/settings?tab=preferences",
+        requiresAuth: true,
+      },
+    },
+    {
+      id: "study-progress",
+      icon: "chart",
+      title: "Study Progress & AI Study Advice",
+      summary:
+        "Spot strong subjects, weak areas, and daily consistency at a glance with 4 summary stats, 3 visual charts, a 4-tab ledger, and personalized AI advice.",
+      tone: "sky",
+      bullets: [
+        "4 quick summary stats & Quiz score trend chart: track Focused today, Quiz average (with up/down delta), Flashcard mastery, and Study streak; the score chart includes a 75% target line and displays cleanly even after your very first attempt.",
+        "Flashcards & Mastery by Workspace: pairs a Mastered vs. Needs review donut (with a quick Review N cards button) alongside horizontal mastery bars per Workspace — click any bar to open that Workspace directly.",
+        "14-day study rhythm & Continue studying: a 14-day bar chart combining daily study actions with Pomodoro focus minutes, next to Continue studying cards that jump straight back into your recent Workspaces.",
+        "AI Study Advice: click AI Study Advice in the top-right corner for 2–3 prioritized next steps with quick action buttons (Review cards, Open quiz, Start Pomodoro, Open workspace). To keep shared free AI limits fair, fresh advice unlocks at most once every 2 days and only when your study progress has changed (reopening saved advice always costs 0 AI calls).",
+        "4-tab activity ledger: browse Cards to review, Quiz results, Study packs, and Q&A sessions inside one compact notebook card without endless scrolling.",
+        "Cross-device note: Your quiz scores, flashcard progress, study packs, notes, and Q&A history follow your account across devices, while your 30-day Pomodoro focus minutes and saved AI advice stay on the current browser.",
       ],
       action: {
         label: "Open Study progress",
@@ -707,6 +767,11 @@ const en: GuideContent = {
       {
         title: "Create study pack (1 PDF or 2–8 PDFs)",
         detail: "Independently generates Flashcards (up to 20 cards) and Review questions (up to 15 questions across Single choice, Multiple select, and Short answer) with explanations and View source buttons.",
+      },
+      {
+        title: "AI Study Advice (in Study progress)",
+        detail:
+          "Reviews your real study metrics to suggest 2–3 focused next steps; runs only when you click the button (refreshable once every 2 days when your progress changes, reopening saved advice costs 0 requests).",
       },
     ],
     freeHeading: "100% Free — NEVER uses AI requests",
@@ -765,6 +830,18 @@ const en: GuideContent = {
       question: "If I delete a Workspace, will my PDFs inside be deleted too?",
       answer:
         "No — your PDFs stay safe! Deleting a Workspace only removes the container from your shelf; any PDFs inside move automatically to Legacy documents not in a Workspace at the bottom of your Library so you can reopen or move them into another Workspace. To permanently delete a PDF, use Remove from workspace in that file’s ⋮ menu.",
+    },
+    {
+      id: "ai-coach-cooldown",
+      question: "Why can I refresh AI Study Advice at most once every 2 days?",
+      answer:
+        "AI Study Advice is built to reflect meaningful progress across study sessions while protecting the shared free AI pool. After your first analysis, you can reopen your saved advice anytime for 0 AI calls; refreshing unlocks once at least 2 days have passed and your progress has changed (such as new quiz scores, reviewed flashcards, or focus minutes).",
+    },
+    {
+      id: "focus-browser-storage",
+      question: "Why might my Pomodoro focus minutes look different on another browser or device?",
+      answer:
+        "Your 30-day Pomodoro focus history and saved AI advice stay directly on the current browser for instant loading and privacy. All of your quiz scores, flashcard progress, study packs, notes, and Q&A history sync automatically with your SylloKite account on any device.",
     },
   ],
 };

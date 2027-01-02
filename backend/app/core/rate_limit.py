@@ -13,6 +13,7 @@ from app.core.config import Settings
 RateLimitAction = Literal["chat", "study_pack", "insights"]
 JOIN_GROUP_MAX_ATTEMPTS = 8
 JOIN_GROUP_WINDOW_SECONDS = 60
+COACH_COOLDOWN_SECONDS = 48 * 3600
 
 
 def _pacific_tz():
@@ -245,3 +246,57 @@ def enforce_ai_rate_limit(
             "rate_limited",
             headers={"Retry-After": str(retry_after)},
         )
+
+
+def check_study_coach_cooldown(
+    request: Request,
+    *,
+    account_id: str,
+    repo: Any = None,
+    cooldown_seconds: int = COACH_COOLDOWN_SECONDS,
+) -> None:
+    """
+    Enforce the minimum 2-day (48-hour) cooldown for server-key AI Study Coach calls.
+    - Bypassed when using a personal BYOK Gemini API key.
+    - Reads `ai:coach:{account_id}` without incrementing, so failed/pre-call errors never lock the user.
+    """
+    if has_byok_key(request):
+        return
+
+    bucket_key = f"ai:coach:{account_id}"
+    count: int | None = None
+    if repo is not None and hasattr(repo, "get_usage_counter"):
+        count = repo.get_usage_counter(bucket_key)
+    if count is None:
+        count = _get_memory_bucket(request, bucket_key)
+
+    if count and count >= 1:
+        from app.storage.cloud import ApiProblem
+
+        raise ApiProblem(
+            429,
+            "AI study advice can be refreshed once every 2 days once your progress changes.",
+            "coach_cooldown_active",
+            headers={"Retry-After": str(max(60, int(cooldown_seconds)))},
+        )
+
+
+def record_study_coach_cooldown(
+    request: Request,
+    *,
+    account_id: str,
+    repo: Any = None,
+    cooldown_seconds: int = COACH_COOLDOWN_SECONDS,
+) -> None:
+    """Persist the 48-hour cooldown marker after a real server-key AI Study Coach response succeeds."""
+    if has_byok_key(request):
+        return
+
+    bucket_key = f"ai:coach:{account_id}"
+    expires_at_ts = time.time() + max(60, int(cooldown_seconds))
+    expires_at_iso = datetime.fromtimestamp(expires_at_ts, tz=timezone.utc).isoformat()
+    recorded: int | None = None
+    if repo is not None and hasattr(repo, "increment_usage_counter"):
+        recorded = repo.increment_usage_counter(bucket_key, expires_at_iso)
+    if recorded is None:
+        _increment_memory_bucket(request, bucket_key, expires_at_ts)

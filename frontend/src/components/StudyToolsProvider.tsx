@@ -53,6 +53,7 @@ interface PersistedStudyToolsState {
   alarmSound: AlarmSoundId;
   dailyGoalMinutes: number;
   dailyFocus: DailyFocusRecord;
+  focusHistory: Record<string, number>;
   timer: PersistedTimer;
 }
 
@@ -63,9 +64,33 @@ export const BREAK_MINUTES = 5;
 
 const STORAGE_KEY = "syllokite_study_tools_v1";
 const MAX_NOTIFICATIONS = 30;
+const MAX_FOCUS_HISTORY_DAYS = 30;
 const AUTO_DISMISS_MS = 5000;
 const ALARM_FULL_DURATION_MS = 15_000;
 const ALARM_PREVIEW_DURATION_MS = 4_800;
+
+function pruneFocusHistory(
+  raw: Record<string, number>,
+  todayKey: string,
+  todayMinutes: number,
+): Record<string, number> {
+  const entries = new Map<string, number>();
+  for (const [k, v] of Object.entries(raw)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(v) && v > 0) {
+      entries.set(k, Math.min(1440, Math.round(v)));
+    }
+  }
+  if (todayMinutes > 0) {
+    entries.set(todayKey, Math.min(1440, Math.round(todayMinutes)));
+  }
+  const sortedKeys = Array.from(entries.keys()).sort().slice(-MAX_FOCUS_HISTORY_DAYS);
+  const out: Record<string, number> = {};
+  for (const k of sortedKeys) {
+    const val = entries.get(k);
+    if (val) out[k] = val;
+  }
+  return out;
+}
 
 function getTodayKey(): string {
   const now = new Date();
@@ -85,6 +110,7 @@ const SERVER_SNAPSHOT: PersistedStudyToolsState = {
     minutes: 0,
     goalNotified: false,
   },
+  focusHistory: {},
   timer: {
     mode: "focus",
     status: "idle",
@@ -154,12 +180,19 @@ function sanitizeState(raw: unknown): PersistedStudyToolsState {
       ? rawTimer.remainingMs
       : durationMinutes * 60_000;
 
+  const rawFocusHistory =
+    obj.focusHistory && typeof obj.focusHistory === "object"
+      ? (obj.focusHistory as Record<string, number>)
+      : {};
+  const focusHistory = pruneFocusHistory(rawFocusHistory, today, dailyFocus.minutes);
+
   return {
     notifications,
     soundEnabled,
     alarmSound,
     dailyGoalMinutes,
     dailyFocus,
+    focusHistory,
     timer: {
       mode,
       status: status === "running" && endTime === null ? "idle" : status,
@@ -469,6 +502,7 @@ export interface StudyToolsContextValue {
   remainingMs: number;
   todayFocusMinutes: number;
   dailyGoalMinutes: number;
+  focusHistory: Record<string, number>;
   soundEnabled: boolean;
   alarmSound: AlarmSoundId;
   isAlarmPlaying: boolean;
@@ -668,6 +702,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
         minutes: nextMinutes,
         goalNotified: prevDaily.goalNotified || justHitGoal,
       },
+      focusHistory: pruneFocusHistory(prev.focusHistory ?? {}, today, nextMinutes),
       timer: {
         ...prev.timer,
         status: "idle",
@@ -880,6 +915,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
       remainingMs,
       todayFocusMinutes: store.dailyFocus.minutes,
       dailyGoalMinutes: store.dailyGoalMinutes,
+      focusHistory: store.focusHistory,
       soundEnabled: store.soundEnabled,
       alarmSound: store.alarmSound,
       isAlarmPlaying,
@@ -911,6 +947,7 @@ export function StudyToolsProvider({ children }: { children: ReactNode }) {
       remainingMs,
       store.dailyFocus.minutes,
       store.dailyGoalMinutes,
+      store.focusHistory,
       store.soundEnabled,
       store.alarmSound,
       isAlarmPlaying,

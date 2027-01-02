@@ -1,15 +1,26 @@
 from dataclasses import asdict
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from supabase_auth.errors import AuthApiError
 
 from app.core.auth import Account, CurrentAccount
+from app.core.config import Settings
+from app.core.deps import quota_recorder_for, resolve_gemini_api_key
+from app.core.rate_limit import (
+    check_study_coach_cooldown,
+    enforce_ai_rate_limit,
+    record_study_coach_cooldown,
+)
+from app.services.insights import start_ai_call_trace
+from app.services.study_ai import generate_study_coach_advice
 from app.storage.cloud import CloudRepository, cloud_for
 from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPack
+from app.study_tools.localization import study_language
 
 router = APIRouter(prefix="/api")
 Cloud = Annotated[CloudRepository, Depends(cloud_for)]
@@ -263,9 +274,69 @@ def get_document_chat(document_id: UUID, account: CurrentAccount, repo: Cloud) -
     return repo.chat(account.id, doc_id)
 
 
+class StudyCoachRequest(BaseModel):
+    focus_minutes_today: int = Field(default=0, ge=0, le=1440)
+    daily_goal_minutes: int = Field(default=30, ge=5, le=480)
+    streak_days: int = Field(default=0, ge=0, le=3650)
+    focus_days_14d: int = Field(default=0, ge=0, le=14)
+
+
 @router.get("/history")
 async def history(account: CurrentAccount, repo: Cloud) -> dict:
     return await repo.history(account.id)
+
+
+@router.post("/history/ai-advice")
+async def study_coach_advice(
+    request: Request,
+    account: CurrentAccount,
+    repo: Cloud,
+    body: StudyCoachRequest | None = None,
+    accept_language: str = Header(default="en"),
+    x_gemini_api_key: str | None = Header(default=None),
+) -> dict:
+    req = body or StudyCoachRequest()
+    settings: Settings = request.app.state.settings
+    check_study_coach_cooldown(request, account_id=account.id, repo=repo)
+    enforce_ai_rate_limit(request, action="insights", account_id=account.id, repo=repo)
+
+    history_data = await repo.history(account.id)
+    folders: list[dict] = []
+    if hasattr(repo, "folders"):
+        try:
+            folders = repo.folders(account.id)
+        except Exception:
+            folders = []
+
+    api_key, is_byok = resolve_gemini_api_key(request, x_gemini_api_key)
+    language = study_language(accept_language)
+    trace = start_ai_call_trace()
+
+    advice, ai_fallback, fallback_reason = generate_study_coach_advice(
+        history=history_data,
+        folders=folders,
+        focus_minutes_today=req.focus_minutes_today,
+        daily_goal_minutes=req.daily_goal_minutes,
+        streak_days=req.streak_days,
+        focus_days_14d=req.focus_days_14d,
+        language=language,
+        api_key=api_key,
+        model=settings.gemini_model_fast,
+        fallback_model=settings.gemini_model_fallback,
+        on_api_call=quota_recorder_for(request, repo, is_byok=is_byok),
+    )
+
+    if not ai_fallback and not is_byok:
+        record_study_coach_cooldown(request, account_id=account.id, repo=repo)
+
+    return {
+        **advice,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "ai_fallback": ai_fallback,
+        "fallback_reason": fallback_reason,
+        "model_used": None if ai_fallback else trace.get("model_used"),
+        "usage": trace.get("usage"),
+    }
 
 
 def owned_pack_payload(pack: StoredStudyPack) -> dict:

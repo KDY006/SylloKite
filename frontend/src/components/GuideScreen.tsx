@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Timer,
+  TrendingUp,
   Users,
   X,
 } from "lucide-react";
@@ -62,6 +63,7 @@ const ICON_MAP: Record<GuideIconName, typeof Rocket> = {
   message: MessageSquareQuote,
   users: Users,
   timer: Timer,
+  chart: TrendingUp,
 };
 
 function matchesQuery(query: string, ...fields: Array<string | undefined>): boolean {
@@ -239,7 +241,7 @@ export function GuideScreen() {
           </span>
         </h1>
 
-        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted sm:text-base">
+        <p className="mt-3 text-pretty text-sm leading-relaxed text-muted sm:text-[15px]">
           {data.pageSubtitle}
         </p>
 
