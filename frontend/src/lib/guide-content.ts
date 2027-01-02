@@ -182,22 +182,22 @@ const vi: GuideContent = {
       step: 2,
       title: "Gom nhiều tài liệu vào cùng một Workspace",
       description:
-        "Mở cột Nguồn tài liệu bên trái và bấm + Thêm PDF hoặc kéo thả thêm nhiều bài giảng, đề cương, giáo trình của cùng một môn học vào đó. Bấm vào tên tệp để đọc ở khung giữa, hoặc tick chọn ô vuông trước tên tệp để AI tham chiếu nhiều tài liệu cùng lúc.",
-      tip: "Một Workspace có thể chứa nhiều tệp PDF; bạn có thể tick tối đa 8 tài liệu cho mỗi lượt hỏi đáp tổng hợp.",
+        "Mở cột Nguồn tài liệu bên trái và bấm + Thêm PDF hoặc kéo thả thêm nhiều bài giảng, đề cương, giáo trình của cùng một môn học vào đó. Bấm vào tên tệp để đọc ở khung giữa, hoặc tick chọn ô vuông trước tên tệp để AI hỏi đáp và tổng hợp nhiều tài liệu cùng lúc.",
+      tip: "Một Workspace có thể chứa nhiều tệp PDF; bạn có thể tick tối đa 8 tài liệu cho Hỏi đáp, Tóm tắt, Mindmap và Bộ ôn tập tổng hợp.",
       tone: "sky",
     },
     {
       step: 3,
-      title: "Đọc, bôi đen hỏi AI & tô màu ghi chú",
+      title: "Đọc, bôi đen Hỏi AI tại chỗ & ghi chú tô màu",
       description:
-        "Khi gặp đoạn khó hiểu trên PDF, chỉ cần bôi đen đoạn chữ đó — thanh công cụ nổi sẽ hiện ra với 4 nút: Giải thích, Tóm tắt, Tạo thẻ nhớ và Ghi chú. Bạn cũng có thể đặt câu hỏi trực tiếp ở cột SylloKite AI bên phải và bấm vào số trích dẫn [1] để nhảy thẳng về đúng đoạn nguồn.",
+        "Khi gặp đoạn khó hiểu trên PDF, bôi đen đoạn chữ đó để hiện 2 nút nổi: Hỏi AI và Ghi chú. Bấm Hỏi AI để mở ô chat mini ngay dưới đoạn bôi đen (chọn nhanh Giải thích, Tóm tắt, Tạo thẻ nhớ hoặc gõ câu hỏi tự do — câu trả lời tự đồng bộ vào lịch sử trò chuyện), hoặc bấm Ghi chú để tô sáng 4 màu pastel. Bạn cũng có thể bấm SylloKite AI trên thanh tiêu đề để xem toàn bộ lịch sử trò chuyện bất cứ lúc nào.",
       tone: "mint",
     },
     {
       step: 4,
-      title: "Tạo Tóm tắt, Mindmap & Bộ ôn tập",
+      title: "Tạo Tóm tắt, Mindmap & Bộ ôn tập (1 file hoặc tổng hợp 2–8 file)",
       description:
-        "Chuyển qua 3 tab bìa sổ trên cùng: Tóm tắt (toàn tài liệu hoặc theo khoảng trang), Mindmap (sơ đồ tư duy bấm nhánh nhảy trang) và Bộ ôn tập (Thẻ ghi nhớ lật 2 mặt + Trắc nghiệm nhanh). Toàn bộ kết quả đều được lưu sẵn để mở lại tức thì.",
+        "Chuyển qua 3 tab bìa sổ trên cùng: Tóm tắt, Mindmap và Bộ ôn tập. Nếu tick 1 tệp, công cụ tạo cho đúng tệp đó; nếu tick 2–8 tệp ở cột Nguồn tài liệu, cả 3 tab tự chuyển sang chế độ tổng hợp đa tài liệu (bấm Tạo tổng hợp hoặc Tạo lại) kèm nút nhảy thẳng tới đúng tệp và trang nguồn.",
       tone: "pink",
     },
   ],
@@ -217,8 +217,8 @@ const vi: GuideContent = {
       tone: "yellow",
       steps: [
         "Bấm vào đồng hồ ở góc trên bên phải để mở Đồng hồ học tập, chọn mốc tập trung (5p, 10p, 15p, 25p, 30p hoặc 45p) cùng 1 trong 3 giai điệu báo thức êm tai trong Cài đặt tài khoản.",
-        "Đọc tài liệu ở chế độ Đọc PDF toàn màn hình; mở thanh điều hướng bên trái của trình đọc PDF để xem Mục lục (tự đọc Mục lục gốc hoặc bấm Tạo mục lục bằng AI nếu file chưa có) và tab Trang để lướt nhanh trang thu nhỏ.",
-        "Bôi đen đoạn công thức hoặc khái niệm khó để dùng 4 nút nổi: Giải thích, Tóm tắt, Tạo thẻ nhớ hoặc Ghi chú (tô sáng 4 màu Vàng, Xanh bạc hà, Xanh dương, Hồng ngay trên mặt giấy PDF).",
+        "Đọc tài liệu rộng rãi ở chế độ Đọc PDF toàn chiều ngang (có Vừa chiều rộng, phóng to/thu nhỏ, nhập số trang và Toàn màn hình); mở nút Ghi chú (N) ngay trên thanh công cụ PDF bất cứ lúc nào để xem danh sách ghi chú theo trang.",
+        "Bôi đen đoạn công thức hoặc khái niệm khó để bấm Hỏi AI tại chỗ (dùng nhanh Giải thích, Tóm tắt, Tạo thẻ nhớ hoặc gõ câu hỏi tự do; bấm Xem toàn bộ hội thoại → nếu muốn hỏi nối tiếp trong SylloKite AI) hoặc bấm Ghi chú để tô sáng 4 màu Vàng, Xanh bạc hà, Xanh dương, Hồng ngay trên mặt giấy PDF.",
         "Sau khi đọc xong, chuyển sang tab Tóm tắt và tab Mindmap trên thanh tiêu đề để chốt lại khung kiến thức toàn bài.",
       ],
       action: {
@@ -236,9 +236,9 @@ const vi: GuideContent = {
       tone: "sky",
       steps: [
         "Tạo 1 Workspace cho môn học (ví dụ: Giải tích II) và thêm toàn bộ slide chương, tài liệu ôn tập vào cột Nguồn tài liệu bên trái.",
-        "Tick chọn các tài liệu muốn đối chiếu (tối đa 8 tài liệu cùng lúc, hoặc bấm Chọn tất cả (tối đa 8)). Hộp Hỏi đáp sẽ tự chuyển sang chế độ hỏi đáp đa tài liệu.",
+        "Tick chọn các tài liệu muốn đối chiếu (tối đa 8 tài liệu cùng lúc, hoặc bấm Chọn tất cả (tối đa 8)), rồi bấm SylloKite AI trên thanh tiêu đề để mở khung Hỏi đáp đa tài liệu.",
         "Đặt câu hỏi so sánh hoặc tổng hợp — câu trả lời đi kèm trích dẫn dạng [1] Tên file · tr. X. Bấm vào trích dẫn để tự động chuyển sang đúng tệp PDF và nhảy ngay tới trang tương ứng.",
-        "Chuyển sang tab Bộ ôn tập để tạo Thẻ ghi nhớ (đánh dấu Đã nắm vững / Ôn lại) và làm Trắc nghiệm nhanh. Theo dõi biểu đồ điểm và danh sách thẻ cần ôn tại Tiến độ học tập, hoặc quay lại ngay bàn học cũ bằng tab Đang học trên thanh trên cùng.",
+        "Chuyển sang tab Tóm tắt, Mindmap hoặc Bộ ôn tập để bấm Tạo tổng hợp xuyên suốt cả 2–8 tệp đã chọn: bấm [1 · tr. X], bấm nhánh Mindmap hoặc bấm Xem nguồn [Tên file · tr. X] trên từng thẻ ghi nhớ / câu trắc nghiệm để nhảy ngay về đúng trang PDF gốc. Theo dõi biểu đồ điểm tại Tiến độ học tập hoặc quay lại bàn học cũ bằng tab Đang học.",
       ],
       action: {
         label: "Xem Tiến độ học tập",
@@ -295,24 +295,24 @@ const vi: GuideContent = {
         "Chuyển mượt giữa đọc tài liệu, xem tóm tắt, sơ đồ tư duy và làm bài ôn tập ngay trên thanh bìa sổ của Workspace.",
       tone: "sky",
       bullets: [
-        "Đọc PDF: hiển thị rộng rãi, giữ nguyên màu giấy tài liệu kể cả ở chế độ Tối; có Vừa chiều rộng, Toàn màn hình, Mục lục (gốc hoặc AI) và tab Trang thu nhỏ.",
-        "Tóm tắt: chọn Toàn tài liệu hoặc Theo khoảng trang (Từ trang → Đến trang), có nút Sao chép và bấm vào nhãn [tr. X] để nhảy về đúng trang PDF.",
-        "Mindmap: sơ đồ tư duy tương tác (kéo để di chuyển, cuộn để thu phóng, nút Vừa khung); bấm nhánh có số trang để mở ngay trang nguồn.",
-        "Bộ ôn tập: tạo Tóm tắt, Thẻ ghi nhớ và Trắc nghiệm nhanh cho tối đa 40 trang mỗi bộ; hỗ trợ Bật liên kết chia sẻ để gửi link chỉ đọc cho bất kỳ ai.",
+        "Đọc PDF: luôn gắn với tệp bạn đang mở xem, tối đa hóa chiều rộng hiển thị slide, giữ nguyên màu giấy tài liệu kể cả ở chế độ Tối; có nhập số trang, Vừa chiều rộng, phóng to/thu nhỏ, Toàn màn hình và nút Ghi chú (N) mở nhanh danh sách ghi chú của tệp hiện tại.",
+        "Tóm tắt: tự thích ứng theo số ô tick — tick 1 tệp để tóm tắt Toàn tài liệu hoặc Theo khoảng trang (Từ trang → Đến trang); tick 2–8 tệp để bấm Tạo tổng hợp xuyên tài liệu kèm nhãn [1 · tr. X] bấm chuyển file nhảy trang và nút Sao chép.",
+        "Mindmap: sơ đồ tư duy tương tác (kéo để di chuyển, cuộn để thu phóng, nút Vừa khung); khi tick 2–8 tệp sẽ hợp nhất thành 1 sơ đồ chung với nhãn Tên file · tr. X trên mỗi nhánh để bấm mở đúng tài liệu gốc.",
+        "Bộ ôn tập: tick 1 tệp để tạo Tóm tắt, Thẻ ghi nhớ và Trắc nghiệm nhanh (tối đa 40 trang mỗi bộ, có nút Bật liên kết chia sẻ); tick 2–8 tệp để tạo bộ tổng hợp 6–8 thẻ ghi nhớ & 5–6 câu trắc nghiệm kèm nút Xem nguồn [Tên file · tr. X] và tự lưu nhanh ngay trên máy.",
       ],
     },
     {
       id: "ai-and-highlights",
       icon: "message",
-      title: "Trợ lý SylloKite AI & Ghi chú Highlight",
+      title: "Hỏi AI tại chỗ, SylloKite AI & Ghi chú Highlight",
       summary:
-        "Cột trợ lý đặt song song bên phải màn hình, vừa hỏi đáp trích dẫn vừa quản lý mọi ghi chú bôi màu trên trang.",
+        "Vừa hỏi đáp nhanh ngay trên đoạn chữ đang đọc, vừa giữ gọn toàn bộ lịch sử trò chuyện trong nút SylloKite AI và tách riêng Ghi chú ngay trên trình đọc PDF.",
       tone: "mint",
       bullets: [
-        "Kéo thanh viền giữa khung PDF và cột SylloKite AI để chỉnh độ rộng thoải mái, hoặc bấm Cửa sổ nổi / Ghim sang cạnh phải tùy thói quen.",
-        "Tự động thích ứng theo số tệp đang tick: chọn 1 tệp sẽ hỏi đáp sâu kèm tô sáng nguyên văn trên PDF; chọn 2–8 tệp sẽ tổng hợp xuyên tài liệu kèm nút nhảy file [1] Tên file · tr. X và nút Xóa hội thoại.",
-        "Thanh vàng hiển thị đoạn trích dẫn ở trên đầu PDF cho phép bấm để cuộn lại đúng chỗ tô sáng, hoặc bấm dấu × để đóng và xóa vệt tô sáng.",
-        "Bôi đen chữ trên PDF → bấm Ghi chú để tô màu 4 sắc pastel (Vàng, Xanh bạc hà, Xanh dương, Hồng); di chuột vào vùng tô màu để xem nhanh hoặc bấm để ghim, đồng bộ 2 chiều với tab Ghi chú.",
+        "Bôi đen chữ trên PDF → hiện 2 nút gọn: Hỏi AI (mở ô chat mini tại chỗ có Giải thích, Tóm tắt, Tạo thẻ nhớ và ô gõ câu hỏi tự do, nút Sao chép, tự đồng bộ 100% vào lịch sử trò chuyện và có nút Xem toàn bộ hội thoại →) và Ghi chú (tô sáng 4 màu Vàng, Xanh bạc hà, Xanh dương, Hồng).",
+        "Mặc định đóng gọn cột SylloKite AI để trang PDF rộng rãi nhất; bấm nút SylloKite AI (kèm số lượng tin nhắn đang có) trên thanh tiêu đề bất cứ lúc nào để xem toàn bộ lịch sử trò chuyện, kéo giãn độ rộng cột hoặc chuyển sang Cửa sổ nổi.",
+        "Hỏi đáp tự động thích ứng theo số tệp đang tick: chọn 1 tệp sẽ hỏi đáp sâu kèm tô sáng nguyên văn trên PDF; chọn 2–8 tệp sẽ tổng hợp xuyên tài liệu kèm nút nhảy file [1] Tên file · tr. X và nút Xóa hội thoại.",
+        "Thanh vàng hiển thị đoạn trích dẫn phía trên PDF cho phép bấm để cuộn lại đúng chỗ tô sáng hoặc bấm dấu × để bỏ tô sáng; bấm nút Ghi chú (N) trên thanh công cụ PDF để mở bảng Ghi chú cá nhân & nhóm, bấm vào từng thẻ để nhảy trang và nháy sáng highlight.",
       ],
     },
     {
@@ -324,9 +324,9 @@ const vi: GuideContent = {
       tone: "pink",
       bullets: [
         "Tham gia nhanh bằng mã mời 4 chữ số; trưởng nhóm có thể bấm Tạo mã mới hoặc quản lý thành viên bất kỳ lúc nào.",
-        "Chia sẻ tài liệu từ Thư viện ở chế độ chỉ đọc: thành viên xem được PDF, Mục lục, Tóm tắt, Mindmap và Bộ ôn tập do chủ tệp tạo.",
+        "Chia sẻ tài liệu từ Thư viện ở chế độ chỉ đọc: thành viên xem được PDF, Tóm tắt, Mindmap và Bộ ôn tập do chủ tệp tạo.",
         "Bật/tắt Chia sẻ kèm ghi chú cá nhân của tôi trên file này cho từng tài liệu được chia sẻ.",
-        "Ghim Ghi chú nhóm theo trang hiện tại hoặc xem Tất cả các trang, bấm Làm mới để đồng bộ ghi chú mới của các thành viên.",
+        "Mở nút Ghi chú (N) ngay trên thanh công cụ PDF để ghim Ghi chú nhóm theo trang hiện tại hoặc xem Tất cả các trang, bấm Làm mới để đồng bộ ghi chú mới của các thành viên.",
       ],
       action: {
         label: "Đi tới Nhóm học",
@@ -364,30 +364,25 @@ const vi: GuideContent = {
           "Trả lời câu hỏi bám sát nội dung PDF kèm trích dẫn [1] bấm nhảy trang.",
       },
       {
-        title: "Bôi đen hỏi nhanh trên PDF",
+        title: "Hỏi AI tại chỗ khi bôi đen PDF",
         detail:
-          "Các nút Giải thích, Tóm tắt và Tạo thẻ nhớ khi bôi đen một đoạn văn.",
+          "Các nút Giải thích, Tóm tắt, Tạo thẻ nhớ hoặc câu hỏi tự do ngay trên đoạn văn bôi đen (đồng bộ vào lịch sử trò chuyện).",
       },
       {
-        title: "Tạo mục lục bằng AI (dự phòng)",
+        title: "Tóm tắt & Mindmap (1 file hoặc tổng hợp 2–8 file)",
         detail:
-          "Chỉ dùng 1 lượt AI khi tệp PDF không có sẵn Mục lục gốc; kết quả được lưu lại cho những lần mở sau.",
+          "Tổng hợp ghi chú ôn thi và sơ đồ tư duy cho 1 tài liệu hoặc xuyên suốt 2–8 tài liệu đã tick; mở lại bản đã tạo sẽ dùng kết quả đã lưu mà không tốn thêm lượt.",
       },
       {
-        title: "Tóm tắt & Mindmap",
-        detail:
-          "Tổng hợp ghi chú ôn thi và sơ đồ tư duy; mở lại tài liệu đã tạo sẽ dùng bản đã lưu mà không tốn thêm lượt.",
-      },
-      {
-        title: "Tạo bộ ôn tập",
-        detail: "Sinh Thẻ ghi nhớ và câu hỏi Trắc nghiệm nhanh kèm giải thích.",
+        title: "Tạo bộ ôn tập (1 file hoặc tổng hợp 2–8 file)",
+        detail: "Sinh Thẻ ghi nhớ và câu hỏi Trắc nghiệm nhanh kèm giải thích và nút mở lại đúng trang nguồn.",
       },
     ],
     freeHeading: "Miễn phí 100% — KHÔNG tốn lượt AI",
     freeItems: [
       "Tải lên PDF, tạo và sắp xếp Workspace",
-      "Đọc PDF, Mục lục gốc, xem Trang thu nhỏ",
-      "Ghi chú tô sáng 4 màu cá nhân & Ghi chú nhóm",
+      "Đọc PDF toàn chiều rộng, phóng to/thu nhỏ, nhập số trang & Toàn màn hình",
+      "Ghi chú tô sáng 4 màu cá nhân, bảng Ghi chú (N) & Ghi chú nhóm",
       "Tạo Nhóm học, chia sẻ tài liệu và xem lại Tóm tắt / Mindmap / Bộ ôn tập đã lưu",
       "Ôn lại Thẻ ghi nhớ, làm lại Trắc nghiệm nhanh & chia sẻ liên kết công khai",
       "Đồng hồ học tập Pomodoro, Thông báo, Tab Đang học & Tiến độ học tập",
@@ -430,9 +425,9 @@ const vi: GuideContent = {
     },
     {
       id: "max-8-docs",
-      question: "Tại sao mỗi lượt hỏi đáp đa tài liệu chỉ chọn tối đa 8 tệp PDF?",
+      question: "Tại sao mỗi lượt tổng hợp đa tài liệu chỉ chọn tối đa 8 tệp PDF?",
       answer:
-        "Giới hạn 8 tài liệu cho mỗi câu hỏi giúp trợ lý AI tập trung vào các bài giảng liên quan nhất, giữ câu trả lời chính xác, trích dẫn rõ ràng [1] Tên file · tr. X và tránh vượt quá hạn mức xử lý của gói miễn phí. Bạn có thể thay đổi các ô tick ở cột Nguồn tài liệu bất kỳ lúc nào giữa các câu hỏi.",
+        "Giới hạn 8 tài liệu cho mỗi lượt Hỏi đáp, Tóm tắt, Mindmap hoặc Bộ ôn tập tổng hợp giúp trợ lý AI tập trung vào các bài giảng liên quan nhất, giữ nội dung chính xác, trích dẫn rõ ràng từng tệp và tránh vượt quá hạn mức xử lý của gói miễn phí. Bạn có thể thay đổi các ô tick ở cột Nguồn tài liệu bất kỳ lúc nào.",
     },
     {
       id: "missing-workspace",
@@ -521,22 +516,22 @@ const en: GuideContent = {
       step: 2,
       title: "Add multiple sources to the same Workspace",
       description:
-        "Open the Sources column on the left and click + Add PDF (or drag and drop multiple lecture decks and handouts at once). Click any file name to read it in the center, and tick checkboxes beside the files you want AI to consult together.",
-      tip: "A Workspace holds as many PDFs as you need, and you can select up to 8 PDFs at once for multi-document Q&A.",
+        "Open the Sources column on the left and click + Add PDF (or drag and drop multiple lecture decks and handouts at once). Click any file name to read it in the center, and tick checkboxes beside the files you want AI to consult and synthesize together.",
+      tip: "A Workspace holds as many PDFs as you need, and you can tick up to 8 PDFs at once for multi-document Q&A, Summary, Mindmap, and Study Pack.",
       tone: "sky",
     },
     {
       step: 3,
-      title: "Read, highlight to ask AI & pin color notes",
+      title: "Read, Ask AI inline & pin color highlight notes",
       description:
-        "Select any tricky paragraph on the PDF to bring up the floating toolbar with 4 instant actions: Explain, Summarize, Make flashcard, and Add note. You can also type questions directly in SylloKite AI on the right and click citation badges like [1] to jump straight to the exact source passage.",
+        "Highlight any tricky paragraph on the PDF to show 2 clear buttons: Ask AI and Add note. Click Ask AI to open a mini sticky-note chat right beside the text (tap Explain, Summarize, Make flashcard, or type any custom question — synced automatically to your conversation history), or click Add note to mark it in 4 pastel colors. Click SylloKite AI in the top bar anytime to open your full chat history.",
       tone: "mint",
     },
     {
       step: 4,
-      title: "Build Summaries, Mindmaps & Study Packs",
+      title: "Build Summaries, Mindmaps & Study Packs (1 PDF or 2–8 PDFs)",
       description:
-        "Switch across the top binder tabs to open Summary (whole document or a custom page range), Mindmap (interactive concept map with clickable page tags), and Study Pack (two-sided Flashcards and Quick quiz). Generated results stay saved for instant reopening.",
+        "Switch across the top binder tabs to open Summary, Mindmap, and Study Pack. Tick 1 file to focus on that single PDF, or tick 2–8 files in Sources to switch automatically into multi-document synthesis mode (click Generate synthesis or Regenerate) with clickable badges jumping straight to the right PDF and page.",
       tone: "pink",
     },
   ],
@@ -556,8 +551,8 @@ const en: GuideContent = {
       tone: "yellow",
       steps: [
         "Click the clock pill in the top-right corner to open Study timer, pick a focus block (5m, 10m, 15m, 25m, 30m, or 45m), and choose your favorite alarm melody in Account settings.",
-        "Read cleanly in Read PDF mode. Open the PDF Navigator on the left to browse Outline (reads the PDF outline automatically, or click Generate AI TOC if the file has none) and Pages thumbnails.",
-        "Highlight any dense formula or definition to use Explain, Summarize, Make flashcard, or Add note (4 pastel highlight colors: Yellow, Mint, Blue, Pink pinned directly on the page).",
+        "Read cleanly in full-width Read PDF mode (with page jump, Fit width, zoom controls, and Fullscreen), and click Notes (N) right on the PDF toolbar anytime to browse your page notes.",
+        "Highlight any dense formula or definition to click Ask AI inline (use Explain, Summarize, Make flashcard, or ask a custom question; click View full conversation → to continue inside SylloKite AI) or click Add note to pin 4 pastel highlight colors (Yellow, Mint, Blue, Pink) right on the page.",
         "Wrap up by switching to Summary and Mindmap on the top tab bar to review the big picture.",
       ],
       action: {
@@ -575,9 +570,9 @@ const en: GuideContent = {
       tone: "sky",
       steps: [
         "Create one Workspace per course (for example, Calculus II) and drop all chapter slides and review sheets into the Sources panel on the left.",
-        "Tick the PDFs you want to cross-check (up to 8 PDFs at once, or click Select all (max 8)). The Q&A tab automatically switches into multi-document mode.",
+        "Tick the PDFs you want to cross-check (up to 8 PDFs at once, or click Select all (max 8)), then click SylloKite AI in the top header to open multi-document Q&A.",
         "Ask comparison or review questions — answers include clickable citations like [1] File name · p. X. Click any citation to switch files and jump right to that page.",
-        "Switch to Study Pack to generate Flashcards (mark Mastered or Review again) and take Quick quiz. Track your score trend and pending cards in Study progress, and return to your desk anytime via the Resume tab.",
+        "Switch to Summary, Mindmap, or Study Pack and click Generate synthesis across your 2–8 checked PDFs: click [1 · p. X], any tagged Mindmap node, or View source [File · p. X] on any flashcard or quiz question to jump straight to that slide. Track scores in Study progress and return anytime via the Resume tab.",
       ],
       action: {
         label: "View Study progress",
@@ -634,24 +629,24 @@ const en: GuideContent = {
         "Move smoothly between reading slides, structured notes, visual concept maps, and active recall inside one top bar.",
       tone: "sky",
       bullets: [
-        "Read PDF: full-width clean reading that keeps original white paper pages even in Dark mode, with Fit width, Fullscreen, Outline (native or AI), and Pages thumbnails.",
-        "Summary: choose Whole document or Page range (From → To), copy cleanly with one click, and tap any [p. X] tag to jump back to the PDF.",
-        "Mindmap: interactive concept map (drag to pan, scroll to zoom, Fit to view); click any node with a page tag to jump straight to that slide.",
-        "Study Pack: generates Summary, Flashcards, and Quick quiz for up to 40 pages per pack, plus Publish share link for read-only sharing.",
+        "Read PDF: always stays anchored to the PDF you are viewing, maximizes slide width while keeping original white paper pages even in Dark mode, and provides page jump, Fit width, zoom, Fullscreen, and Notes (N) right on the toolbar.",
+        "Summary: adapts automatically to your checked sources — tick 1 PDF for Whole document or Page range (From → To); tick 2–8 PDFs to click Generate synthesis with clickable [1 · p. X] cross-file jumps and one-click Copy.",
+        "Mindmap: interactive concept map (drag to pan, scroll to zoom, Fit to view); with 2–8 checked PDFs it unifies concepts across files with File · p. X tags on nodes so clicking opens the exact source slide.",
+        "Study Pack: tick 1 PDF for Summary, Flashcards, and Quick quiz (up to 40 pages per pack, with Publish share link); tick 2–8 PDFs for a unified 6–8 flashcard & 5–6 quiz synthesis with View source [File · p. X] buttons saved locally for fast reopening.",
       ],
     },
     {
       id: "ai-and-highlights",
       icon: "message",
-      title: "SylloKite AI & Highlight Notes",
+      title: "Inline Ask AI, SylloKite AI & Highlight Notes",
       summary:
-        "A side-by-side study assistant that adapts to your checked sources and syncs color highlights directly on your PDF.",
+        "Get instant answers right beside highlighted text, keep full conversation history one click away in SylloKite AI, and manage slide notes directly from the PDF toolbar.",
       tone: "mint",
       bullets: [
-        "Drag the divider between the PDF and SylloKite AI to resize the panel, or toggle Floating window / Dock to side whenever you want more room.",
-        "Adapts automatically to your checked sources: 1 checked file runs deep single-document Q&A with exact PDF highlighting; 2–8 checked files run cross-document Q&A with [1] File name · p. X jumps and Clear chat.",
-        "Click the yellow active-citation bar above the PDF to scroll back to the highlighted passage, or click × to dismiss and clear the highlight.",
-        "Highlight any text on a PDF → click Add note to mark it in 4 pastel colors (Yellow, Mint, Blue, Pink). Hover a highlight to preview or click to pin, synced two-way with the Notes tab.",
+        "Highlight text on a PDF → 2 focused buttons appear: Ask AI (opens a compact inline note with Explain, Summarize, Make flashcard, custom question input, Copy, automatic chat history sync, and View full conversation →) and Add note (4 pastel highlight colors: Yellow, Mint, Blue, Pink).",
+        "SylloKite AI stays closed by default so your PDF gets maximum space; click the SylloKite AI pill (with message count badge) in the header anytime to open full chat history, resize the panel, or switch to Floating window.",
+        "Q&A adapts automatically to your checked sources: 1 checked file runs deep single-document Q&A with exact PDF highlighting; 2–8 checked files run cross-document Q&A with [1] File name · p. X jumps and Clear chat.",
+        "Click the yellow active-citation bar above the PDF to jump back to the highlighted passage or click × to clear it; click Notes (N) on the PDF toolbar to open your personal & group notes drawer and tap any card to jump & pulse the highlight.",
       ],
     },
     {
@@ -663,9 +658,9 @@ const en: GuideContent = {
       tone: "pink",
       bullets: [
         "Join in seconds with a 4-digit numeric invite code; group owners can generate a New code or manage members anytime.",
-        "Share PDFs read-only from your Library so members can read the slides, Outline, Summary, Mindmap, and your generated Study Packs.",
+        "Share PDFs read-only from your Library so members can read the slides, Summary, Mindmap, and your generated Study Packs.",
         "Toggle Share my personal notes on this PDF with the group on or off per shared document.",
-        "Pin Group notes to the current page or browse All pages, and click Refresh to see new notes from classmates.",
+        "Click Notes (N) on the PDF toolbar to pin Group notes to the current page or browse All pages, and click Refresh to see new notes from classmates.",
       ],
       action: {
         label: "Open Study groups",
@@ -702,27 +697,23 @@ const en: GuideContent = {
         detail: "Answers questions grounded in your PDFs with clickable [1] citations.",
       },
       {
-        title: "Highlight-to-ask toolbar",
-        detail: "Explain, Summarize, and Make flashcard actions on selected PDF text.",
+        title: "Inline Ask AI on highlighted PDF text",
+        detail: "Explain, Summarize, Make flashcard, or custom questions right on the PDF (synced into your conversation history).",
       },
       {
-        title: "Generate AI TOC (fallback)",
-        detail: "Uses 1 AI request only when a PDF has no built-in outline, then stays saved.",
+        title: "Summary & Mindmap (1 PDF or 2–8 PDFs)",
+        detail: "Creates structured study notes and interactive concept maps for a single PDF or synthesized across 2–8 checked PDFs (saved so reopening costs 0 requests).",
       },
       {
-        title: "Summary & Mindmap",
-        detail: "Creates structured study notes and interactive concept maps (saved so reopening costs 0 requests).",
-      },
-      {
-        title: "Create study pack",
-        detail: "Builds Flashcards and randomized Quick quiz questions with explanations.",
+        title: "Create study pack (1 PDF or 2–8 PDFs)",
+        detail: "Builds Flashcards and randomized Quick quiz questions with explanations and source page links.",
       },
     ],
     freeHeading: "100% Free — NEVER uses AI requests",
     freeItems: [
       "Uploading PDFs, creating & organizing Workspaces",
-      "Reading PDFs, browsing native Outlines, and viewing Page thumbnails",
-      "Personal 4-color highlight notes & Group slide notes",
+      "Full-width PDF reading, zoom, page jump & Fullscreen",
+      "Personal 4-color highlight notes, Notes (N) drawer & Group slide notes",
       "Creating Study groups, sharing PDFs, and viewing saved Summaries / Mindmaps / Study Packs",
       "Reviewing Flashcards, retaking Quick quizzes & opening public Study Pack links",
       "Pomodoro Study timer, Notifications, Resume tab & Study progress charts",
@@ -765,9 +756,9 @@ const en: GuideContent = {
     },
     {
       id: "max-8-docs",
-      question: "Why can I tick at most 8 PDFs at once for multi-document Q&A?",
+      question: "Why can I tick at most 8 PDFs at once for multi-document synthesis?",
       answer:
-        "Capping each question at 8 checked PDFs keeps answers focused, preserves accurate [1] File name · p. X citations, and stays safely within free-tier AI processing limits. You can adjust the checkboxes in the Sources panel anytime between questions.",
+        "Capping multi-document Q&A, Summary, Mindmap, and Study Pack at 8 checked PDFs keeps results focused, preserves accurate per-file citations, and stays safely within free-tier AI processing limits. You can adjust the checkboxes in the Sources panel anytime.",
     },
     {
       id: "missing-workspace",

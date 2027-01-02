@@ -21,6 +21,12 @@ interface MindmapViewProps {
   error: ErrorMessage | "";
   onGenerate: (force?: boolean) => void;
   onSelectPage: (page: number) => void;
+  onSelectNodeSource?: (documentId: string | null, page: number) => void;
+  emptyDescription?: string;
+  generateLabel?: string;
+  regenerateLabel?: string;
+  hintText?: string;
+  fallbackNotice?: string | null;
 }
 
 type BranchPalette = "yellow" | "sky" | "mint" | "pink";
@@ -58,6 +64,8 @@ interface LayoutNode {
   label: string;
   lines: string[];
   page: number | null;
+  documentId: string | null;
+  documentTitle: string | null;
   depth: number;
   palette: BranchPalette;
   x: number;
@@ -89,6 +97,8 @@ interface MeasuredTree {
   label: string;
   lines: string[];
   page: number | null;
+  documentId: string | null;
+  documentTitle: string | null;
   depth: number;
   palette: BranchPalette;
   width: number;
@@ -156,6 +166,12 @@ function wrapLabel(raw: string, maxChars: number, maxLines: number): string[] {
   return lines.slice(0, maxLines);
 }
 
+function shortenDocTitle(title: string, maxLen = 15): string {
+  const clean = title.replace(/\.pdf$/i, "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 function normalizePage(page: unknown): number | null {
   if (typeof page === "number" && Number.isFinite(page) && page >= 1) {
     return Math.floor(page);
@@ -177,18 +193,36 @@ function buildMindmapLayout(root: MindmapNode): MindmapLayout {
     const maxLines = depth === 0 ? 3 : 2;
     const lines = wrapLabel(node.label, maxChars, maxLines);
     const page = normalizePage(node.page);
+    const documentId =
+      typeof node.document_id === "string" && node.document_id.trim()
+        ? node.document_id.trim()
+        : null;
+    const documentTitle =
+      typeof node.document_title === "string" && node.document_title.trim()
+        ? node.document_title.trim()
+        : null;
 
     const longest = lines.reduce((acc, line) => Math.max(acc, line.length), 0);
     const charWidth = depth === 0 ? 7.6 : depth === 1 ? 7.0 : 6.5;
     const padX = depth === 0 ? 28 : 22;
-    const pageWidthBoost = page !== null ? 36 : 0;
+    const badgeMinWidth =
+      page !== null
+        ? documentTitle
+          ? Math.ceil((shortenDocTitle(documentTitle).length + 10) * 6.0 + 36)
+          : 78
+        : 0;
+    const pageWidthBoost = page !== null && !documentTitle ? 36 : 0;
+    const textWidth = Math.ceil(
+      longest * charWidth + padX + (lines.length === 1 ? pageWidthBoost : 0),
+    );
     const width = Math.max(
       depth === 0 ? 148 : 118,
-      Math.min(228, Math.ceil(longest * charWidth + padX + (lines.length === 1 ? pageWidthBoost : 0))),
+      badgeMinWidth,
+      Math.min(272, textWidth),
     );
     const lineHeight = depth === 0 ? 18 : 16;
     const padY = depth === 0 ? 14 : 10;
-    const pageRowHeight = page !== null ? 20 : 0;
+    const pageRowHeight = page !== null ? 22 : 0;
     const height = padY * 2 + lines.length * lineHeight + pageRowHeight;
 
     maxWidthByDepth.set(depth, Math.max(maxWidthByDepth.get(depth) ?? 0, width));
@@ -216,6 +250,8 @@ function buildMindmapLayout(root: MindmapNode): MindmapLayout {
       label: node.label,
       lines,
       page,
+      documentId,
+      documentTitle,
       depth,
       palette,
       width,
@@ -248,6 +284,8 @@ function buildMindmapLayout(root: MindmapNode): MindmapLayout {
       label: item.label,
       lines: item.lines,
       page: item.page,
+      documentId: item.documentId,
+      documentTitle: item.documentTitle,
       depth: item.depth,
       palette: item.palette,
       x: leftX,
@@ -337,6 +375,12 @@ export function MindmapView({
   error,
   onGenerate,
   onSelectPage,
+  onSelectNodeSource,
+  emptyDescription,
+  generateLabel,
+  regenerateLabel,
+  hintText,
+  fallbackNotice,
 }: MindmapViewProps) {
   const { t } = usePreferences();
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -565,7 +609,9 @@ export function MindmapView({
           ) : (
             <Sparkles aria-hidden="true" className="h-3 w-3" />
           )}
-          {mindmap ? t.mindmapRegenerate : t.mindmapGenerate}
+          {mindmap
+            ? (regenerateLabel ?? t.mindmapRegenerate)
+            : (generateLabel ?? t.mindmapGenerate)}
         </button>
       </div>
 
@@ -587,6 +633,12 @@ export function MindmapView({
       )}
 
       {/* Mindmap Viewport */}
+      {fallbackNotice && mindmap && (
+        <div className="mx-3 mt-2 rounded-xl border border-warning-line bg-warning-soft px-3 py-1.5 text-[11px] font-medium text-warning">
+          {fallbackNotice}
+        </div>
+      )}
+
       {!mindmap ? (
         <div className="flex flex-1 items-center justify-center p-5">
           {loading ? (
@@ -605,7 +657,7 @@ export function MindmapView({
                 {t.aiTabMindmap}
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                {t.mindmapEmpty}
+                {emptyDescription ?? t.mindmapEmpty}
               </p>
               <button
                 type="button"
@@ -614,7 +666,7 @@ export function MindmapView({
                 className="mt-4 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
               >
                 <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-                {t.mindmapGenerate}
+                {generateLabel ?? t.mindmapGenerate}
               </button>
             </div>
           )}
@@ -704,7 +756,11 @@ export function MindmapView({
                   const handleActivate = () => {
                     if (dragRef.current.moved) return;
                     if (node.page !== null) {
-                      onSelectPage(node.page);
+                      if (onSelectNodeSource) {
+                        onSelectNodeSource(node.documentId, node.page);
+                      } else {
+                        onSelectPage(node.page);
+                      }
                     }
                   };
 
@@ -716,7 +772,9 @@ export function MindmapView({
                       tabIndex={clickable ? 0 : undefined}
                       aria-label={
                         clickable && node.page !== null
-                          ? `${node.label} — ${t.mindmapJumpToPage(node.page)}`
+                          ? node.documentTitle
+                            ? `${node.label} — ${node.documentTitle} (${t.mindmapJumpToPage(node.page)})`
+                            : `${node.label} — ${t.mindmapJumpToPage(node.page)}`
                           : undefined
                       }
                       onClick={clickable ? handleActivate : undefined}
@@ -734,7 +792,9 @@ export function MindmapView({
                     >
                       <title>
                         {clickable && node.page !== null
-                          ? `${node.label} ${t.pageCitation(node.page)}`
+                          ? node.documentTitle
+                            ? `${node.label} — ${node.documentTitle} ${t.pageCitation(node.page)}`
+                            : `${node.label} ${t.pageCitation(node.page)}`
                           : node.label}
                       </title>
 
@@ -775,8 +835,16 @@ export function MindmapView({
                       ))}
 
                       {node.page !== null && (() => {
-                        const pillText = t.pageCitation(node.page);
-                        const pillW = Math.max(46, Math.ceil(pillText.length * 6.4 + 14));
+                        const pageLabel = t.pageCitation(node.page).replace(/^\[|\]$/g, "");
+                        const pillText = node.documentTitle
+                          ? `${shortenDocTitle(node.documentTitle)} · ${pageLabel}`
+                          : t.pageCitation(node.page);
+                        const maxPillW = Math.max(46, node.width - (isRoot || isBranch ? 24 : 26));
+                        const pillW = Math.min(
+                          maxPillW,
+                          Math.max(46, Math.ceil(pillText.length * 5.9 + 14)),
+                        );
+                        const isCrossDoc = Boolean(node.documentTitle);
                         return (
                           <g
                             transform={`translate(${isRoot || isBranch ? 12 : 14}, ${
@@ -787,16 +855,20 @@ export function MindmapView({
                               width={pillW}
                               height={16}
                               rx={8}
-                              fill="var(--sk-hl-yellow)"
-                              stroke="var(--sk-hl-yellow-line)"
+                              fill={isCrossDoc ? "var(--sk-hl-sky)" : "var(--sk-hl-yellow)"}
+                              stroke={
+                                isCrossDoc ? "var(--sk-hl-sky-line)" : "var(--sk-hl-yellow-line)"
+                              }
                               strokeWidth={1}
                             />
                             <text
                               x={pillW / 2}
                               y={11.5}
                               textAnchor="middle"
-                              fill="var(--sk-hl-yellow-ink)"
-                              fontSize={9.5}
+                              fill={
+                                isCrossDoc ? "var(--sk-hl-sky-ink)" : "var(--sk-hl-yellow-ink)"
+                              }
+                              fontSize={9}
                               fontWeight={700}
                               fontFamily="var(--font-mono)"
                             >
@@ -813,7 +885,7 @@ export function MindmapView({
           </div>
 
           <div className="border-t border-line bg-surface/90 px-3 py-1.5 text-center text-[11px] text-subtle">
-            {t.mindmapHint}
+            {hintText ?? t.mindmapHint}
           </div>
         </div>
       )}

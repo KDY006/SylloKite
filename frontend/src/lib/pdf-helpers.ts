@@ -1,9 +1,6 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
-import type { RefProxy } from "pdfjs-dist/types/src/display/api";
 import type { PdfViewerCopy } from "@/lib/pdf-copy";
 import type { Locale } from "@/lib/preferences";
 import type {
-  AiTocNode,
   NoteRect,
   NoteSwatchColor,
   SlideNote,
@@ -80,12 +77,6 @@ export interface NoteCluster {
   notes: SlideNote[];
   primaryColor: NoteSwatchColor;
   badgeAnchor: { x: number; y: number };
-}
-
-interface RawOutlineNode {
-  title?: string;
-  dest?: string | unknown[] | null;
-  items?: RawOutlineNode[];
 }
 
 export function normalizeNoteColor(color: SlideNoteColor): NoteSwatchColor {
@@ -421,75 +412,6 @@ export function formatRelativeNoteTime(
 export function clampPage(page: number, total: number): number {
   if (total <= 0) return Math.max(1, page);
   return Math.max(1, Math.min(total, page));
-}
-
-async function resolveDestinationPage(
-  pdfDoc: PDFDocumentProxy,
-  dest: string | unknown[] | null | undefined,
-): Promise<number | null> {
-  if (!dest) return null;
-  try {
-    const resolved =
-      typeof dest === "string" ? await pdfDoc.getDestination(dest) : dest;
-    if (!Array.isArray(resolved) || resolved.length === 0) return null;
-    const first = resolved[0];
-    if (typeof first === "number" && Number.isFinite(first)) {
-      return clampPage(first + 1, pdfDoc.numPages);
-    }
-    if (first && typeof first === "object") {
-      const idx = await pdfDoc.getPageIndex(first as RefProxy);
-      if (Number.isFinite(idx)) {
-        return clampPage(idx + 1, pdfDoc.numPages);
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-async function resolveOutlineTree(
-  pdfDoc: PDFDocumentProxy,
-  nodes: RawOutlineNode[],
-  depth = 0,
-): Promise<AiTocNode[]> {
-  if (depth > 5 || !nodes.length) return [];
-  const result: AiTocNode[] = [];
-
-  for (const node of nodes) {
-    const title = (node.title ?? "").replace(/\s+/g, " ").trim();
-    const resolvedPage = await resolveDestinationPage(pdfDoc, node.dest);
-    const children =
-      Array.isArray(node.items) && node.items.length > 0
-        ? await resolveOutlineTree(pdfDoc, node.items, depth + 1)
-        : [];
-
-    if (!title) {
-      if (children.length > 0) result.push(...children);
-      continue;
-    }
-
-    const effectivePage = resolvedPage ?? children[0]?.page ?? null;
-    if (effectivePage === null) continue;
-
-    result.push(
-      children.length > 0
-        ? { title, page: effectivePage, children }
-        : { title, page: effectivePage },
-    );
-  }
-
-  return result;
-}
-
-export async function extractNativeOutline(pdfDoc: PDFDocumentProxy): Promise<AiTocNode[]> {
-  try {
-    const outline = await pdfDoc.getOutline();
-    if (!Array.isArray(outline) || outline.length === 0) return [];
-    return await resolveOutlineTree(pdfDoc, outline as RawOutlineNode[], 0);
-  } catch {
-    return [];
-  }
 }
 
 export function getClosestPageElement(node: Node | null): HTMLElement | null {

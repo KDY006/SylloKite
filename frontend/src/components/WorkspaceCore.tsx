@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -34,7 +35,8 @@ import {
 import { AiQuotaStrip } from "@/components/AiQuotaStrip";
 import { AppShell } from "@/components/AppShell";
 import { BrandLogo } from "@/components/BrandLogo";
-import { ChatPanel, type PendingChatPrompt } from "@/components/ChatPanel";
+import { ChatPanel } from "@/components/ChatPanel";
+import { FolderStudyPackView } from "@/components/FolderStudyPackView";
 import { GroupSlideNotes } from "@/components/GroupSlideNotes";
 import { WashiTape } from "@/components/JournalDecor";
 import { MarkdownSummary } from "@/components/MarkdownSummary";
@@ -56,25 +58,37 @@ import {
   fetchPrivatePdfUrl,
   generateDocumentMindmap,
   generateDocumentSummary,
-  generateDocumentToc,
+  generateFolderMindmap,
+  generateFolderStudyPack,
+  generateFolderSummary,
   getApiError,
   getDocumentPdfUrl,
   getErrorText,
   isGroupsNotMigratedError,
+  sendChat,
   type ErrorMessage,
 } from "@/lib/api";
+import {
+  buildFolderStudyCacheKey,
+  useFolderStudyCache,
+  writeFolderStudyCache,
+} from "@/lib/folder-study-cache";
 import { groupNotesCopy } from "@/lib/group-notes-copy";
 import type {
-  AiTocNode,
+  ChatMessage,
+  ChatResponse,
   Citation,
   DocumentMeta,
   Folder,
   FolderColor,
+  FolderMindmapResponse,
+  FolderStudyPackResponse,
+  FolderStudySource,
+  FolderSummaryResponse,
   LibraryDocument,
   MindmapNode,
   NoteRect,
   NoteSwatchColor,
-  SelectToAskPayload,
   SlideNote,
   StudyGroupDetail,
   StudyGroupSummary,
@@ -87,7 +101,6 @@ const PdfViewer = dynamic(
 );
 
 type WorkspaceMode = "pdf" | "summary" | "mindmap" | "study";
-type PdfAiTab = "chat" | "notes";
 type AiPanelMode = "floating" | "docked";
 
 const AI_MIN_WIDTH = 320;
@@ -116,7 +129,7 @@ export interface FolderWorkspaceContext {
   leftSidebarNode: ReactNode;
   emptyCenterNode: ReactNode;
   onSelectActiveDoc: (docId: string) => void;
-  onEnsureDocSelectedForAi: (docId: string) => void;
+  onFocusSingleDocForAi: (docId: string) => void;
   onActivePageChange?: (docId: string, page: number) => void;
 }
 
@@ -166,14 +179,29 @@ export function WorkspaceCore({
   // Primary 4-mode workspace switcher (defaults to Read PDF)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("pdf");
 
-  // SylloKite AI right panel in Read PDF mode (2 tabs: Q&A + Notes)
+  // SylloKite AI panel: closed by default so PDF gets maximum reading width
   const [aiOpen, setAiOpen] = useState(false);
   const [aiMode, setAiMode] = useState<AiPanelMode>("docked");
-  const didInitAiOpenRef = useRef(false);
-  const [activeTab, setActiveTab] = useState<PdfAiTab>("chat");
   const [aiPanelWidth, setAiPanelWidth] = useState<number>(AI_DEFAULT_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const resizeDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const [chatMessageCount, setChatMessageCount] = useState<number>(0);
+
+  // Live bridge to append Inline Quick-Ask exchanges straight into the mounted ChatPanel
+  const chatAppendRef = useRef<{
+    docId: string;
+    fn: (msgs: ChatMessage[]) => void;
+  } | null>(null);
+
+  const registerChatAppend = useCallback(
+    (docId: string, fn: ((msgs: ChatMessage[]) => void) | null) => {
+      chatAppendRef.current = fn ? { docId, fn } : null;
+    },
+    [],
+  );
+
+  // Notes slide-over drawer directly inside PdfViewer
+  const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
 
   // PDF viewer coordination (keyed by activeDocumentId)
   const [activeCitationState, setActiveCitationState] = useState<{
@@ -206,17 +234,15 @@ export function WorkspaceCore({
     ready: !accountId,
   });
 
-  // Document insights (TOC, Summary, Mindmap — keyed by docId)
+  // Document insights (Summary, Mindmap — keyed by docId)
   const [insightsState, setInsightsState] = useState<{
     forId: string;
-    toc: AiTocNode[] | null;
     docSummary: string | null;
     rangeSummaries: Record<string, string>;
     mindmap: MindmapNode | null;
     migrated: boolean;
   }>({
     forId: "",
-    toc: null,
     docSummary: null,
     rangeSummaries: {},
     mindmap: null,
@@ -234,9 +260,51 @@ export function WorkspaceCore({
   const [mindmapLoading, setMindmapLoading] = useState(false);
   const [mindmapError, setMindmapError] = useState<ErrorMessage | "">("");
 
-  // Select-to-Ask -> Chat wiring
-  const [pendingPrompt, setPendingPrompt] = useState<PendingChatPrompt | null>(null);
-  const promptSeqRef = useRef(0);
+  // Multi-document synthesis state (2..8 checked PDFs, cached client-side in localStorage)
+  const [multiSummaryLoading, setMultiSummaryLoading] = useState(false);
+  const [multiSummaryError, setMultiSummaryError] = useState<ErrorMessage | "">("");
+  const [multiMindmapLoading, setMultiMindmapLoading] = useState(false);
+  const [multiMindmapError, setMultiMindmapError] = useState<ErrorMessage | "">("");
+  const [multiPackLoading, setMultiPackLoading] = useState(false);
+  const [multiPackError, setMultiPackError] = useState<ErrorMessage | "">("");
+
+  const folderIdForMulti = folderContext?.folder.id ?? "";
+  const selectedIds = useMemo(
+    () => folderContext?.selectedDocIds ?? [],
+    [folderContext?.selectedDocIds],
+  );
+  const isZeroDocScope = Boolean(folderContext && selectedIds.length === 0);
+  const isMultiDocScope = Boolean(folderContext && selectedIds.length >= 2);
+  const singleCheckedDoc =
+    folderContext && selectedIds.length === 1
+      ? folderContext.documents.find((d) => d.id === selectedIds[0]) ?? null
+      : null;
+
+  const multiSummaryKey =
+    folderIdForMulti && selectedIds.length >= 2
+      ? buildFolderStudyCacheKey(folderIdForMulti, "summary", selectedIds)
+      : "";
+  const multiMindmapKey =
+    folderIdForMulti && selectedIds.length >= 2
+      ? buildFolderStudyCacheKey(folderIdForMulti, "mindmap", selectedIds)
+      : "";
+  const multiPackKey =
+    folderIdForMulti && selectedIds.length >= 2
+      ? buildFolderStudyCacheKey(folderIdForMulti, "study-pack", selectedIds)
+      : "";
+
+  const multiSummary = useFolderStudyCache<FolderSummaryResponse>(multiSummaryKey);
+  const multiMindmap = useFolderStudyCache<FolderMindmapResponse>(multiMindmapKey);
+  const multiPack = useFolderStudyCache<FolderStudyPackResponse>(multiPackKey);
+
+  const selectedFolderSources: FolderStudySource[] = folderContext
+    ? selectedIds.map((docId, idx) => ({
+        index: idx + 1,
+        document_id: docId,
+        document_title:
+          folderContext.documents.find((d) => d.id === docId)?.title ?? `PDF ${idx + 1}`,
+      }))
+    : [];
 
   // Lifted Document Notes (Personal + Group) & PDF highlight sync
   const [notesState, setNotesState] = useState<{
@@ -254,7 +322,7 @@ export function WorkspaceCore({
   const [highlightedNoteId, setHighlightedNoteId] = useState<string | null>(null);
   const [highlightedNoteSeq, setHighlightedNoteSeq] = useState(0);
 
-  // Derived active-document values (never leak stale data from previous PDF)
+  // Derived active-document values
   const doc = activeDocumentId && loadedDocId === activeDocumentId ? docData : null;
   const error = activeDocumentId && docError?.forId === activeDocumentId ? docError.err : "";
   const pdfUrl = activeDocumentId && pdfState.forId === activeDocumentId ? pdfState.url : "";
@@ -290,7 +358,6 @@ export function WorkspaceCore({
   const notesError = !notesLoading && notesState.error;
   const notesNotMigrated = !notesLoading && notesState.notMigrated;
 
-  const aiToc = activeDocumentId && insightsState.forId === activeDocumentId ? insightsState.toc : null;
   const docSummary =
     activeDocumentId && insightsState.forId === activeDocumentId ? insightsState.docSummary : null;
   const rangeSummaries =
@@ -313,20 +380,6 @@ export function WorkspaceCore({
   useEffect(() => {
     onActivePageChangeRef.current = folderContext?.onActivePageChange;
   });
-
-  // Auto-open docked AI panel on desktop (>= 1024px) once on initial mount
-  useEffect(() => {
-    if (didInitAiOpenRef.current) return;
-    if (!doc && !folderContext) return;
-    didInitAiOpenRef.current = true;
-    if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
-      const timer = window.setTimeout(() => {
-        setAiMode("docked");
-        setAiOpen(true);
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-  }, [doc, folderContext]);
 
   // Load active document metadata, signed PDF URL, study packs, insights & groups
   useEffect(() => {
@@ -361,7 +414,6 @@ export function WorkspaceCore({
         setSummaryError("");
         setMindmapError("");
 
-        // Handle cross-document citation/page jump queued before this doc loaded
         const pendingJump = pendingCrossDocJumpRef.current;
         if (pendingJump && pendingJump.docId === data.id) {
           pendingCrossDocJumpRef.current = null;
@@ -435,7 +487,6 @@ export function WorkspaceCore({
               if (!active) return;
               setInsightsState({
                 forId: data.id,
-                toc: insights.toc ?? null,
                 docSummary: insights.summary_md ?? null,
                 rangeSummaries: {},
                 mindmap: insights.mindmap ?? null,
@@ -446,7 +497,6 @@ export function WorkspaceCore({
               if (!active) return;
               setInsightsState({
                 forId: data.id,
-                toc: null,
                 docSummary: null,
                 rangeSummaries: {},
                 mindmap: null,
@@ -707,6 +757,63 @@ export function WorkspaceCore({
     [closeOverlayOnSmallScreen, jumpToPage, workspaceMode],
   );
 
+  // Inline Quick-Ask directly on PDF -> calls POST /api/chat and syncs 100% into ChatPanel history
+  const handleQuickAsk = useCallback(
+    async (questionText: string): Promise<ChatResponse> => {
+      if (!activeDocumentId) {
+        throw new Error("No active document");
+      }
+      const res = await sendChat(activeDocumentId, questionText, locale);
+      const now = Date.now();
+      const userMsg: ChatMessage = {
+        id: `qa-u-${now}`,
+        role: "user",
+        content: questionText,
+      };
+      const assistantMsg: ChatMessage = {
+        id: `qa-a-${now + 1}`,
+        role: "assistant",
+        content: res.answer,
+        citations: res.citations,
+        ai_fallback: res.ai_fallback,
+        fallback_reason: res.fallback_reason,
+      };
+
+      if (chatAppendRef.current && chatAppendRef.current.docId === activeDocumentId) {
+        chatAppendRef.current.fn([userMsg, assistantMsg]);
+      } else {
+        setChatMessageCount((prev) => prev + 2);
+        if (!accountId && typeof window !== "undefined") {
+          const storageKey = `syllokite_chat_${activeDocumentId}`;
+          try {
+            const raw = window.localStorage.getItem(storageKey);
+            const prev = raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+            window.localStorage.setItem(
+              storageKey,
+              JSON.stringify([...prev, userMsg, assistantMsg].slice(-20)),
+            );
+          } catch {
+            // ignore storage errors
+          }
+        }
+      }
+
+      return res;
+    },
+    [accountId, activeDocumentId, locale],
+  );
+
+  const handleOpenFullConversation = useCallback(() => {
+    if (folderContext && activeDocumentId) {
+      const selected = folderContext.selectedDocIds;
+      if (selected.length !== 1 || selected[0] !== activeDocumentId) {
+        folderContext.onFocusSingleDocForAi(activeDocumentId);
+      }
+    }
+    setWorkspaceMode("pdf");
+    setAiOpen(true);
+  }, [activeDocumentId, folderContext]);
+
   const handleRefreshNotes = useCallback(async () => {
     if (!accountId || !activeDocumentId || notesRefreshing) return;
     setNotesRefreshing(true);
@@ -813,41 +920,9 @@ export function WorkspaceCore({
       jumpToPage(note.page_number);
       setHighlightedNoteId(note.id);
       setHighlightedNoteSeq((seq) => seq + 1);
-      closeOverlayOnSmallScreen();
+      setNotesDrawerOpen(false);
     },
-    [closeOverlayOnSmallScreen, jumpToPage],
-  );
-
-  const handleGenerateAiToc = useCallback(
-    async (force = false): Promise<AiTocNode[]> => {
-      if (!activeDocumentId) return [];
-      const res = await generateDocumentToc(activeDocumentId, { force }, locale);
-      setInsightsState((prev) => ({
-        forId: activeDocumentId,
-        toc: res.toc,
-        docSummary: prev.forId === activeDocumentId ? prev.docSummary : null,
-        rangeSummaries: prev.forId === activeDocumentId ? prev.rangeSummaries : {},
-        mindmap: prev.forId === activeDocumentId ? prev.mindmap : null,
-        migrated: prev.forId === activeDocumentId ? prev.migrated : true,
-      }));
-      return res.toc;
-    },
-    [activeDocumentId, locale],
-  );
-
-  const handleSelectToAsk = useCallback(
-    (payload: SelectToAskPayload) => {
-      if (folderContext && activeDocumentId) {
-        folderContext.onEnsureDocSelectedForAi(activeDocumentId);
-      }
-      const prompt = t.selectToAskPrompt(payload.action, payload.text, payload.page);
-      promptSeqRef.current += 1;
-      setPendingPrompt({ id: promptSeqRef.current, text: prompt });
-      setWorkspaceMode("pdf");
-      setActiveTab("chat");
-      setAiOpen(true);
-    },
-    [activeDocumentId, folderContext, t],
+    [jumpToPage],
   );
 
   const handleToggleAiButton = useCallback(() => {
@@ -858,10 +933,6 @@ export function WorkspaceCore({
     }
     setAiOpen((open) => !open);
   }, [workspaceMode]);
-
-  const handlePendingPromptHandled = useCallback(() => {
-    setPendingPrompt(null);
-  }, []);
 
   const maxPageCount = doc?.page_count ?? 1;
   const boundedRangeStart = Math.max(1, Math.min(summaryStartPage, maxPageCount));
@@ -892,7 +963,6 @@ export function WorkspaceCore({
               ? prev
               : {
                   forId: activeDocumentId,
-                  toc: null,
                   docSummary: null,
                   rangeSummaries: {},
                   mindmap: null,
@@ -925,7 +995,6 @@ export function WorkspaceCore({
         const res = await generateDocumentMindmap(activeDocumentId, { force }, locale);
         setInsightsState((prev) => ({
           forId: activeDocumentId,
-          toc: prev.forId === activeDocumentId ? prev.toc : null,
           docSummary: prev.forId === activeDocumentId ? prev.docSummary : null,
           rangeSummaries: prev.forId === activeDocumentId ? prev.rangeSummaries : {},
           mindmap: res.mindmap,
@@ -940,13 +1009,76 @@ export function WorkspaceCore({
     [activeDocumentId, locale],
   );
 
+  const handleGenerateFolderSummary = useCallback(
+    async (force = false) => {
+      if (!folderContext || selectedIds.length < 2 || !multiSummaryKey) return;
+      setMultiSummaryLoading(true);
+      setMultiSummaryError("");
+      try {
+        const res = await generateFolderSummary(
+          folderContext.folder.id,
+          { document_ids: selectedIds, force },
+          locale,
+        );
+        writeFolderStudyCache(multiSummaryKey, res);
+      } catch (err) {
+        setMultiSummaryError(getApiError(err, "summaryError"));
+      } finally {
+        setMultiSummaryLoading(false);
+      }
+    },
+    [folderContext, locale, multiSummaryKey, selectedIds],
+  );
+
+  const handleGenerateFolderMindmap = useCallback(
+    async (force = false) => {
+      if (!folderContext || selectedIds.length < 2 || !multiMindmapKey) return;
+      setMultiMindmapLoading(true);
+      setMultiMindmapError("");
+      try {
+        const res = await generateFolderMindmap(
+          folderContext.folder.id,
+          { document_ids: selectedIds, force },
+          locale,
+        );
+        writeFolderStudyCache(multiMindmapKey, res);
+      } catch (err) {
+        setMultiMindmapError(getApiError(err, "mindmapError"));
+      } finally {
+        setMultiMindmapLoading(false);
+      }
+    },
+    [folderContext, locale, multiMindmapKey, selectedIds],
+  );
+
+  const handleGenerateFolderStudyPack = useCallback(
+    async (force = false) => {
+      if (!folderContext || selectedIds.length < 2 || !multiPackKey) return;
+      setMultiPackLoading(true);
+      setMultiPackError("");
+      try {
+        const res = await generateFolderStudyPack(
+          folderContext.folder.id,
+          { document_ids: selectedIds, force },
+          locale,
+        );
+        writeFolderStudyCache(multiPackKey, res);
+      } catch (err) {
+        setMultiPackError(getApiError(err, "packError"));
+      } finally {
+        setMultiPackLoading(false);
+      }
+    },
+    [folderContext, locale, multiPackKey, selectedIds],
+  );
+
   const activeSummary =
     summaryScope === "document" ? docSummary : rangeSummaries[rangeSummaryKey] ?? null;
 
-  const handleCopySummary = async () => {
-    if (!activeSummary) return;
+  const handleCopyText = async (textToCopy: string | null) => {
+    if (!textToCopy) return;
     try {
-      await navigator.clipboard.writeText(activeSummary);
+      await navigator.clipboard.writeText(textToCopy);
       setSummaryCopied(true);
       if (summaryCopyTimerRef.current !== null) {
         window.clearTimeout(summaryCopyTimerRef.current);
@@ -960,7 +1092,7 @@ export function WorkspaceCore({
     }
   };
 
-  // Standalone error / loading states (when NOT in folder workspace)
+  // Standalone error / loading states
   if (!folderContext && error) {
     return (
       <AppShell>
@@ -1157,6 +1289,19 @@ export function WorkspaceCore({
   ) : null;
 
   const hasActiveDoc = Boolean(activeDocumentId);
+  const hasStudySources = folderContext ? folderContext.documents.length > 0 : hasActiveDoc;
+
+  const handleSwitchWorkspaceMode = (nextMode: WorkspaceMode) => {
+    if (
+      nextMode !== "pdf" &&
+      folderContext &&
+      singleCheckedDoc &&
+      singleCheckedDoc.id !== activeDocumentId
+    ) {
+      folderContext.onSelectActiveDoc(singleCheckedDoc.id);
+    }
+    setWorkspaceMode(nextMode);
+  };
 
   const renderModeTabList = (compactMobile = false) => (
     <div
@@ -1171,7 +1316,7 @@ export function WorkspaceCore({
       {modeTabs.map((tab) => {
         const Icon = tab.icon;
         const active = workspaceMode === tab.id;
-        const disabled = !hasActiveDoc && tab.id !== "pdf";
+        const disabled = !hasStudySources && tab.id !== "pdf";
         return (
           <button
             key={tab.id}
@@ -1179,7 +1324,7 @@ export function WorkspaceCore({
             role="tab"
             disabled={disabled}
             aria-selected={active}
-            onClick={() => setWorkspaceMode(tab.id)}
+            onClick={() => handleSwitchWorkspaceMode(tab.id)}
             className={`binder-tab binder-tab-${tab.tone} shrink-0 whitespace-nowrap text-xs font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
               compactMobile ? "h-9 px-3" : "h-[42px] px-3.5 xl:px-4"
             } ${active ? "binder-tab-active" : ""}`}
@@ -1210,17 +1355,144 @@ export function WorkspaceCore({
     >
       <BrandLogo size={17} />
       <span className="hidden sm:inline">{t.aiAssistantTitle}</span>
+      {chatMessageCount > 0 && (
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-hl-sky-line bg-hl-sky px-1 font-mono text-[10px] font-bold leading-none tabular-nums text-hl-sky-ink">
+          {chatMessageCount > 99 ? "99+" : chatMessageCount}
+        </span>
+      )}
     </button>
   );
 
-  // Determine adaptive Q&A chat panel for Folder Workspace vs Standalone
-  const selectedIds = folderContext?.selectedDocIds ?? [];
-  const singleCheckedDoc =
-    folderContext && selectedIds.length === 1
-      ? folderContext.documents.find((d) => d.id === selectedIds[0]) ?? null
-      : null;
+  // Adaptive Q&A Chat Panel (100% focused on Q&A & chat history)
+  const renderZeroSourcesReminder = (tone: "yellow" | "pink" | "mint") => (
+    <div className="flex flex-1 items-start justify-center overflow-y-auto bg-canvas/70 p-6">
+      <div className="sticky-note mt-8 max-w-sm p-6 text-center">
+        <WashiTape variant={tone} className="-top-2.5 left-1/2 -translate-x-1/2" />
+        <Layers aria-hidden="true" className="mx-auto h-7 w-7 text-muted" />
+        <p className="mt-2.5 font-display text-xl tracking-wide text-ink">
+          {t.multiStudyZeroTitle}
+        </p>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">
+          {t.multiStudyZeroBody}
+        </p>
+        {folderContext && !folderContext.leftSidebarOpen && (
+          <button
+            type="button"
+            onClick={folderContext.onToggleLeftSidebar}
+            className="mt-4 inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+          >
+            <PanelLeft aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>{t.workspaceSourcesTitle}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
-  const renderChatTabContent = () => {
+  const renderStudyScopeStrip = (mode: "summary" | "mindmap" | "study") => {
+    if (!folderContext || isZeroDocScope) return null;
+
+    if (!isMultiDocScope) {
+      const targetTitle = singleCheckedDoc?.title ?? doc?.title ?? "";
+      return (
+        <div className="no-print border-b border-dashed border-line bg-paper-alt/85 px-4 py-2 sm:px-8">
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 text-xs">
+            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-0.5 font-medium text-ink">
+              <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+              <span className="truncate">{t.multiStudySingleScope(targetTitle)}</span>
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    const badgeTone =
+      mode === "summary"
+        ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
+        : mode === "mindmap"
+          ? "border-hl-pink-line bg-hl-pink text-hl-pink-ink"
+          : "border-hl-mint-line bg-hl-mint text-hl-mint-ink";
+
+    const hasResult =
+      mode === "summary"
+        ? Boolean(multiSummary)
+        : mode === "mindmap"
+          ? Boolean(multiMindmap)
+          : Boolean(multiPack);
+    const isBusy =
+      mode === "summary"
+        ? multiSummaryLoading
+        : mode === "mindmap"
+          ? multiMindmapLoading
+          : multiPackLoading;
+    const onRun =
+      mode === "summary"
+        ? () => void handleGenerateFolderSummary(hasResult)
+        : mode === "mindmap"
+          ? () => void handleGenerateFolderMindmap(hasResult)
+          : () => void handleGenerateFolderStudyPack(hasResult);
+
+    return (
+      <div className="no-print border-b border-line bg-surface px-4 py-2.5 sm:px-8">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold shadow-2xs ${badgeTone}`}
+            >
+              <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+              <span>{t.multiStudyMultiScope(selectedIds.length)}</span>
+            </span>
+            {hasResult && (
+              <span className="rounded-full border border-line bg-paper-alt px-2.5 py-0.5 text-[11px] font-medium text-subtle">
+                {t.multiStudyCachedBadge}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {mode === "summary" && multiSummary && (
+              <button
+                type="button"
+                onClick={() => void handleCopyText(multiSummary.summary_md)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+              >
+                {summaryCopied ? (
+                  <Check aria-hidden="true" className="h-3.5 w-3.5 text-success" />
+                ) : (
+                  <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                )}
+                <span>{summaryCopied ? t.summaryCopied : t.summaryCopy}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onRun}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+            >
+              {hasResult ? (
+                <RefreshCw
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 ${isBusy ? "animate-spin" : ""}`}
+                />
+              ) : (
+                <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isBusy
+                  ? t.generating
+                  : hasResult
+                    ? t.multiStudyRegenerate
+                    : t.multiStudyGenerate}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderChatBody = () => {
     if (folderContext) {
       if (selectedIds.length === 0) {
         return (
@@ -1263,9 +1535,9 @@ export function WorkspaceCore({
                 documentTitle={singleCheckedDoc.title}
                 isSample={false}
                 onSelectCitation={(cit) => handleSingleCheckedDocCitation(singleCheckedDoc.id, cit)}
-                pendingPrompt={pendingPrompt}
-                onPendingPromptHandled={handlePendingPromptHandled}
-                isVisible={workspaceMode === "pdf" && aiOpen && activeTab === "chat"}
+                registerAppendMessages={registerChatAppend}
+                onMessageCountChange={setChatMessageCount}
+                isVisible={workspaceMode === "pdf" && aiOpen}
               />
             </div>
           </div>
@@ -1280,9 +1552,8 @@ export function WorkspaceCore({
           folderColor={folderContext.folder.color}
           selectedDocIds={selectedIds}
           onJumpToDocumentPage={handleMultiDocJump}
-          pendingPrompt={pendingPrompt}
-          onPendingPromptHandled={handlePendingPromptHandled}
-          isVisible={workspaceMode === "pdf" && aiOpen && activeTab === "chat"}
+          onMessageCountChange={setChatMessageCount}
+          isVisible={workspaceMode === "pdf" && aiOpen}
         />
       );
     }
@@ -1296,12 +1567,59 @@ export function WorkspaceCore({
         documentTitle={doc.title}
         isSample={doc.is_sample}
         onSelectCitation={handleSelectCitation}
-        pendingPrompt={pendingPrompt}
-        onPendingPromptHandled={handlePendingPromptHandled}
-        isVisible={workspaceMode === "pdf" && aiOpen && activeTab === "chat"}
+        registerAppendMessages={registerChatAppend}
+        onMessageCountChange={setChatMessageCount}
+        isVisible={workspaceMode === "pdf" && aiOpen}
       />
     );
   };
+
+  // Notes panel rendered directly inside PdfViewer when clicking "Ghi chú (N)"
+  const pdfNotesPanel = activeDocumentId ? (
+    accountId ? (
+      <GroupSlideNotes
+        key={notesKey}
+        groupId={activeGroup?.id ?? null}
+        groupName={activeGroup?.name ?? null}
+        currentPage={currentPage}
+        currentUserId={accountId}
+        isGroupOwner={activeGroup?.role === "owner"}
+        notes={documentNotes}
+        loading={notesLoading}
+        loadError={notesError}
+        notMigrated={notesNotMigrated}
+        refreshing={notesRefreshing}
+        activeNoteId={highlightedNoteId}
+        onRefresh={handleRefreshNotes}
+        onCreateNote={handleCreateSidebarNote}
+        onDeleteNote={handleDeleteNote}
+        onSelectPage={(page) => {
+          handleJumpToPdfPage(page);
+          setNotesDrawerOpen(false);
+        }}
+        onFocusNote={handleFocusNote}
+      />
+    ) : (
+      <div className="flex h-full items-start justify-center overflow-y-auto bg-canvas/70 p-5">
+        <div className="sticky-note mt-4 max-w-xs p-5 text-center">
+          <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
+          <StickyNote aria-hidden="true" className="mx-auto h-6 w-6 text-hl-yellow-ink" />
+          <p className="mt-2 font-display text-lg tracking-wide text-ink">
+            {gn.notesTabPersonal}
+          </p>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted">
+            {accountCopy[locale].loginRequired}
+          </p>
+          <Link
+            href="/?auth=login"
+            className="mt-4 inline-flex min-h-9 items-center rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
+          >
+            {accountCopy[locale].login}
+          </Link>
+        </div>
+      </div>
+    )
+  ) : null;
 
   return (
     <AppShell
@@ -1328,7 +1646,7 @@ export function WorkspaceCore({
             </div>
           )}
 
-          {/* MODE 1: Read PDF (or Empty Workspace Dropzone) + Resizable SylloKite AI Pane */}
+          {/* MODE 1: Full-Width Read PDF (with Inline Quick-Ask & Notes Drawer) + Optional SylloKite AI Pane */}
           <div
             className={
               workspaceMode === "pdf"
@@ -1355,10 +1673,14 @@ export function WorkspaceCore({
                   }
                   targetPage={targetPage}
                   onPageChange={handlePageChange}
-                  initialAiToc={aiToc}
-                  onGenerateAiToc={handleGenerateAiToc}
-                  onSelectToAsk={handleSelectToAsk}
+                  onQuickAsk={handleQuickAsk}
+                  onOpenFullConversation={handleOpenFullConversation}
+                  onSelectInlineCitation={handleSelectCitation}
                   notes={documentNotes}
+                  notesPanel={pdfNotesPanel}
+                  notesPanelOpen={notesDrawerOpen}
+                  notesPanelTitle={activeGroup ? gn.groupNotesTab : gn.notesTabPersonal}
+                  onToggleNotesPanel={() => setNotesDrawerOpen((open) => !open)}
                   currentUserId={accountId}
                   isGroupOwner={activeGroup?.role === "owner"}
                   highlightedNoteId={highlightedNoteId}
@@ -1373,7 +1695,7 @@ export function WorkspaceCore({
               )}
             </div>
 
-            {/* Desktop Resizable Splitter (only when docked) */}
+            {/* Desktop Resizable Splitter (only when docked & open) */}
             {aiOpen && aiMode === "docked" && (
               <div
                 role="separator"
@@ -1398,7 +1720,7 @@ export function WorkspaceCore({
               </div>
             )}
 
-            {/* Right SylloKite AI Panel (kept mounted so chat & notes state stay intact) */}
+            {/* Right SylloKite AI Panel — 100% Dedicated to Q&A & Chat History (kept mounted) */}
             <aside
               aria-label={t.aiAssistantTitle}
               style={aiOpen ? aiPanelStyle : undefined}
@@ -1445,394 +1767,461 @@ export function WorkspaceCore({
                 </div>
               </div>
 
-              {/* Focused 2-Tab Bar: Q&A + Notes */}
-              <div
-                role="tablist"
-                aria-label={t.aiAssistantTitle}
-                className="grid grid-cols-2 gap-1.5 border-b border-line bg-paper-alt px-2.5 pt-2"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "chat"}
-                  onClick={() => setActiveTab("chat")}
-                  className={`index-tab-top flex items-center justify-center gap-1.5 rounded-t-xl border border-b-0 px-3 py-2 text-xs font-semibold ${
-                    activeTab === "chat"
-                      ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink shadow-[1px_-2px_6px_rgba(43,43,43,0.05)]"
-                      : "border-line bg-surface/65 text-subtle hover:bg-hl-sky/45 hover:text-ink"
-                  }`}
-                >
-                  <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.aiTabQa}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === "notes"}
-                  onClick={() => setActiveTab("notes")}
-                  className={`index-tab-top flex items-center justify-center gap-1.5 rounded-t-xl border border-b-0 px-3 py-2 text-xs font-semibold ${
-                    activeTab === "notes"
-                      ? "border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] text-hl-yellow-ink shadow-[1px_-2px_6px_rgba(43,43,43,0.05)]"
-                      : "border-line bg-surface/65 text-subtle hover:bg-hl-yellow/45 hover:text-ink"
-                  }`}
-                >
-                  <StickyNote aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                  <span>{activeGroup ? gn.groupNotesTab : gn.notesTabPersonal}</span>
-                  {documentNotes.length > 0 && (
-                    <span className="rounded-full bg-surface/80 px-1.5 py-0.25 font-mono text-[10px] font-bold tabular-nums text-ink">
-                      {documentNotes.length}
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              {/* 2-Tab Body */}
+              {/* Dedicated Q&A Chat Body */}
               <div className="min-h-0 flex-1 overflow-hidden bg-surface">
-                <div
-                  role="tabpanel"
-                  className={activeTab === "chat" ? "h-full" : "hidden"}
-                >
-                  {renderChatTabContent()}
-                </div>
-
-                <div
-                  role="tabpanel"
-                  className={activeTab === "notes" ? "h-full" : "hidden"}
-                >
-                  {!activeDocumentId ? (
-                    <div className="flex h-full items-start justify-center overflow-y-auto bg-canvas/70 p-5">
-                      <div className="sticky-note mt-4 max-w-xs p-5 text-center">
-                        <WashiTape variant="yellow" className="-top-2.5 left-1/2 -translate-x-1/2" />
-                        <StickyNote aria-hidden="true" className="mx-auto h-6 w-6 text-hl-yellow-ink" />
-                        <p className="mt-2 font-display text-lg tracking-wide text-ink">
-                          {gn.notesTabPersonal}
-                        </p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                          {t.workspaceEmptyBody}
-                        </p>
-                      </div>
-                    </div>
-                  ) : accountId ? (
-                    <GroupSlideNotes
-                      key={notesKey}
-                      groupId={activeGroup?.id ?? null}
-                      groupName={activeGroup?.name ?? null}
-                      currentPage={currentPage}
-                      currentUserId={accountId}
-                      isGroupOwner={activeGroup?.role === "owner"}
-                      notes={documentNotes}
-                      loading={notesLoading}
-                      loadError={notesError}
-                      notMigrated={notesNotMigrated}
-                      refreshing={notesRefreshing}
-                      activeNoteId={highlightedNoteId}
-                      onRefresh={handleRefreshNotes}
-                      onCreateNote={handleCreateSidebarNote}
-                      onDeleteNote={handleDeleteNote}
-                      onSelectPage={handleJumpToPdfPage}
-                      onFocusNote={handleFocusNote}
-                    />
-                  ) : (
-                    <div className="flex h-full items-start justify-center overflow-y-auto bg-canvas/70 p-5">
-                      <div className="sticky-note mt-4 max-w-xs p-5 text-center">
-                        <WashiTape
-                          variant="yellow"
-                          className="-top-2.5 left-1/2 -translate-x-1/2"
-                        />
-                        <StickyNote
-                          aria-hidden="true"
-                          className="mx-auto h-6 w-6 text-hl-yellow-ink"
-                        />
-                        <p className="mt-2 font-display text-lg tracking-wide text-ink">
-                          {gn.notesTabPersonal}
-                        </p>
-                        <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                          {accountCopy[locale].loginRequired}
-                        </p>
-                        <Link
-                          href="/?auth=login"
-                          className="mt-4 inline-flex min-h-9 items-center rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover"
-                        >
-                          {accountCopy[locale].login}
-                        </Link>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {renderChatBody()}
               </div>
 
               <AiQuotaStrip enabled={Boolean(accountId)} />
             </aside>
           </div>
 
-          {/* MODE 2: Full-Screen Summary Study Sheet */}
-          {workspaceMode === "summary" && doc && (
+          {/* MODE 2: Full-Screen Summary Study Sheet (Single-Doc OR Multi-Doc Synthesis) */}
+          {workspaceMode === "summary" && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas/70">
-              <div className="no-print border-b border-line bg-surface px-4 py-3 sm:px-8">
-                <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div
-                      role="group"
-                      aria-label={t.summaryScopeLabel}
-                      className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5 text-xs"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={summaryScope === "document"}
-                        onClick={() => {
-                          setSummaryScope("document");
-                          setSummaryError("");
-                        }}
-                        className={`min-h-8 rounded-lg px-3 py-1 font-semibold transition ${
-                          summaryScope === "document"
-                            ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
-                            : "text-muted hover:text-ink"
-                        }`}
-                      >
-                        {t.summaryWholeDocument}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={summaryScope === "range"}
-                        onClick={() => {
-                          setSummaryScope("range");
-                          setSummaryError("");
-                        }}
-                        className={`min-h-8 rounded-lg px-3 py-1 font-semibold transition ${
-                          summaryScope === "range"
-                            ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
-                            : "text-muted hover:text-ink"
-                        }`}
-                      >
-                        {t.summaryPageRangeMode}
-                      </button>
-                    </div>
+              {renderStudyScopeStrip("summary")}
 
-                    {summaryScope === "range" && (
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <label htmlFor="summary-start-page" className="font-medium text-muted">
-                          {t.summaryFromPage}
-                        </label>
-                        <input
-                          id="summary-start-page"
-                          type="number"
-                          min={1}
-                          max={doc.page_count}
-                          value={summaryStartPage}
-                          onChange={(e) => {
-                            const v = Math.max(
-                              1,
-                              Math.min(doc.page_count, Number(e.target.value) || 1),
-                            );
-                            setSummaryStartPage(v);
-                            if (v > summaryEndPage) setSummaryEndPage(v);
-                          }}
-                          className="w-18 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
-                        />
-                        <span aria-hidden="true" className="text-subtle">
-                          →
-                        </span>
-                        <label htmlFor="summary-end-page" className="font-medium text-muted">
-                          {t.summaryToPage}
-                        </label>
-                        <input
-                          id="summary-end-page"
-                          type="number"
-                          min={boundedRangeStart}
-                          max={doc.page_count}
-                          value={summaryEndPage}
-                          onChange={(e) => {
-                            const v = Math.max(
-                              boundedRangeStart,
-                              Math.min(doc.page_count, Number(e.target.value) || doc.page_count),
-                            );
-                            setSummaryEndPage(v);
-                          }}
-                          className="w-18 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
-                        />
+              {isZeroDocScope ? (
+                renderZeroSourcesReminder("yellow")
+              ) : isMultiDocScope ? (
+                <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+                  <div className="mx-auto max-w-4xl">
+                    {multiSummaryError && (
+                      <div
+                        role="alert"
+                        className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-xs text-danger"
+                      >
+                        <span>{getErrorText(multiSummaryError, t)}</span>
                         <button
                           type="button"
-                          disabled={summaryLoading}
-                          onClick={() => void handleGenerateSummary(false)}
-                          className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                          onClick={() => void handleGenerateFolderSummary(Boolean(multiSummary))}
+                          className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
+                        >
+                          <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                          {t.retry}
+                        </button>
+                      </div>
+                    )}
+
+                    {multiSummary?.ai_fallback && multiSummary.fallback_reason && (
+                      <div className="mb-4 rounded-xl border border-warning-line bg-warning-soft px-4 py-2.5 text-xs font-medium text-warning">
+                        {multiSummary.fallback_reason}
+                      </div>
+                    )}
+
+                    {multiSummaryLoading && !multiSummary ? (
+                      <div
+                        role="status"
+                        className="paper-card mx-auto flex max-w-md flex-col items-center gap-3 px-8 py-12 text-center"
+                      >
+                        <FileText className="h-8 w-8 animate-pulse text-accent" />
+                        <p className="text-sm font-medium text-muted">{t.summaryLoading}</p>
+                      </div>
+                    ) : multiSummary ? (
+                      <article className="paper-card relative p-6 sm:p-8">
+                        <WashiTape variant="yellow" className="-top-2.5 right-10 rotate-2" />
+                        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-line pb-3">
+                          <span className="font-display text-2xl tracking-wide text-ink">
+                            {t.multiStudySummaryTitle(multiSummary.sources.length || selectedIds.length)}
+                          </span>
+                          <span className="rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 text-xs font-semibold text-hl-yellow-ink">
+                            {multiSummaryLoading ? t.generating : t.multiStudyCachedBadge}
+                          </span>
+                        </div>
+
+                        <MarkdownSummary
+                          content={multiSummary.summary_md}
+                          sources={multiSummary.sources}
+                          onSelectDocPage={(docIdx, page) => {
+                            const src = multiSummary.sources.find((s) => s.index === docIdx);
+                            if (src) {
+                              handleMultiDocJump(src.document_id, page);
+                            }
+                          }}
+                        />
+
+                        {multiSummary.sources.length > 0 && (
+                          <div className="mt-6 border-t border-dashed border-line pt-4">
+                            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">
+                              {t.multiStudySourcesHeading}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {multiSummary.sources.map((src) => (
+                                <button
+                                  key={src.document_id}
+                                  type="button"
+                                  onClick={() => handleMultiDocJump(src.document_id, 1)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-hl-sky-line bg-hl-sky/75 px-2.5 py-1 text-[11px] font-semibold text-hl-sky-ink transition hover:brightness-95"
+                                >
+                                  <span className="font-mono">[{src.index}]</span>
+                                  <span className="max-w-[220px] truncate">{src.document_title}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    ) : (
+                      <div className="sticky-note mx-auto mt-6 max-w-md p-7 text-center">
+                        <WashiTape
+                          variant="yellow"
+                          className="-top-2.5 left-1/2 -translate-x-1/2"
+                        />
+                        <FileText
+                          aria-hidden="true"
+                          className="mx-auto h-8 w-8 text-hl-yellow-ink"
+                        />
+                        <p className="mt-2.5 font-display text-2xl tracking-wide text-ink">
+                          {t.multiStudySummaryTitle(selectedIds.length)}
+                        </p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                          {t.multiStudySummaryEmpty(selectedIds.length)}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={multiSummaryLoading}
+                          onClick={() => void handleGenerateFolderSummary(false)}
+                          className="mt-5 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
                         >
                           <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-                          <span>{summaryLoading ? t.generating : t.summaryGenerate}</span>
+                          <span>{t.multiStudyGenerate}</span>
                         </button>
                       </div>
                     )}
                   </div>
+                </div>
+              ) : doc ? (
+                <>
+                  <div className="no-print border-b border-line bg-surface px-4 py-3 sm:px-8">
+                    <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div
+                          role="group"
+                          aria-label={t.summaryScopeLabel}
+                          className="inline-flex rounded-xl border border-line bg-paper-alt p-0.5 text-xs"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={summaryScope === "document"}
+                            onClick={() => {
+                              setSummaryScope("document");
+                              setSummaryError("");
+                            }}
+                            className={`min-h-8 rounded-lg px-3 py-1 font-semibold transition ${
+                              summaryScope === "document"
+                                ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            {t.summaryWholeDocument}
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={summaryScope === "range"}
+                            onClick={() => {
+                              setSummaryScope("range");
+                              setSummaryError("");
+                            }}
+                            className={`min-h-8 rounded-lg px-3 py-1 font-semibold transition ${
+                              summaryScope === "range"
+                                ? "bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            {t.summaryPageRangeMode}
+                          </button>
+                        </div>
 
-                  {activeSummary && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCopySummary}
-                        className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
-                      >
-                        {summaryCopied ? (
-                          <Check aria-hidden="true" className="h-3.5 w-3.5 text-success" />
-                        ) : (
-                          <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                        {summaryScope === "range" && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <label htmlFor="summary-start-page" className="font-medium text-muted">
+                              {t.summaryFromPage}
+                            </label>
+                            <input
+                              id="summary-start-page"
+                              type="number"
+                              min={1}
+                              max={doc.page_count}
+                              value={summaryStartPage}
+                              onChange={(e) => {
+                                const v = Math.max(
+                                  1,
+                                  Math.min(doc.page_count, Number(e.target.value) || 1),
+                                );
+                                setSummaryStartPage(v);
+                                if (v > summaryEndPage) setSummaryEndPage(v);
+                              }}
+                              className="w-18 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
+                            />
+                            <span aria-hidden="true" className="text-subtle">
+                              →
+                            </span>
+                            <label htmlFor="summary-end-page" className="font-medium text-muted">
+                              {t.summaryToPage}
+                            </label>
+                            <input
+                              id="summary-end-page"
+                              type="number"
+                              min={boundedRangeStart}
+                              max={doc.page_count}
+                              value={summaryEndPage}
+                              onChange={(e) => {
+                                const v = Math.max(
+                                  boundedRangeStart,
+                                  Math.min(
+                                    doc.page_count,
+                                    Number(e.target.value) || doc.page_count,
+                                  ),
+                                );
+                                setSummaryEndPage(v);
+                              }}
+                              className="w-18 rounded-lg border border-line-strong bg-canvas px-2 py-1 font-mono text-xs tabular-nums text-ink focus:border-accent"
+                            />
+                            <button
+                              type="button"
+                              disabled={summaryLoading}
+                              onClick={() => void handleGenerateSummary(false)}
+                              className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-primary px-3 py-1 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                            >
+                              <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+                              <span>{summaryLoading ? t.generating : t.summaryGenerate}</span>
+                            </button>
+                          </div>
                         )}
-                        <span>{summaryCopied ? t.summaryCopied : t.summaryCopy}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={summaryLoading}
-                        onClick={() => void handleGenerateSummary(true)}
-                        className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-yellow-line bg-hl-yellow px-3 py-1 text-xs font-semibold text-hl-yellow-ink transition hover:brightness-95 disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          aria-hidden="true"
-                          className={`h-3.5 w-3.5 ${summaryLoading ? "animate-spin" : ""}`}
-                        />
-                        <span>{t.summaryRegenerate}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
-                <div className="mx-auto max-w-4xl">
-                  {!insightsMigrated && summaryScope === "document" && (
-                    <p className="mb-4 rounded-xl border border-line bg-paper-alt px-3.5 py-2 text-xs text-subtle">
-                      {t.insightsNotMigrated}
-                    </p>
-                  )}
-
-                  {summaryError && (
-                    <div
-                      role="alert"
-                      className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-xs text-danger"
-                    >
-                      <span>{getErrorText(summaryError, t)}</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleGenerateSummary(Boolean(activeSummary))}
-                        className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
-                      >
-                        <RotateCcw aria-hidden="true" className="h-3 w-3" />
-                        {t.retry}
-                      </button>
-                    </div>
-                  )}
-
-                  {summaryLoading && !activeSummary ? (
-                    <div
-                      role="status"
-                      className="paper-card mx-auto flex max-w-md flex-col items-center gap-3 px-8 py-12 text-center"
-                    >
-                      <FileText className="h-8 w-8 animate-pulse text-accent" />
-                      <p className="text-sm font-medium text-muted">{t.summaryLoading}</p>
-                    </div>
-                  ) : activeSummary ? (
-                    <article className="paper-card relative p-6 sm:p-8">
-                      <WashiTape variant="yellow" className="-top-2.5 right-10 rotate-2" />
-                      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-line pb-3">
-                        <span className="font-display text-2xl tracking-wide text-ink">
-                          {summaryScope === "range"
-                            ? t.summaryRangeNote(boundedRangeStart, boundedRangeEnd)
-                            : t.summaryWholeDocument}
-                        </span>
-                        <span className="rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 text-xs font-semibold text-hl-yellow-ink">
-                          {summaryLoading ? t.generating : t.summaryCachedBadge}
-                        </span>
                       </div>
-                      <MarkdownSummary
-                        content={activeSummary}
-                        onSelectPage={handleJumpToPdfPage}
-                      />
-                    </article>
-                  ) : (
-                    <div className="sticky-note mx-auto mt-6 max-w-md p-7 text-center">
-                      <WashiTape
-                        variant="yellow"
-                        className="-top-2.5 left-1/2 -translate-x-1/2"
-                      />
-                      <FileText
-                        aria-hidden="true"
-                        className="mx-auto h-8 w-8 text-hl-yellow-ink"
-                      />
-                      <p className="mt-2.5 font-display text-2xl tracking-wide text-ink">
-                        {summaryScope === "range"
-                          ? t.summaryRangeNote(boundedRangeStart, boundedRangeEnd)
-                          : t.summaryWholeDocument}
-                      </p>
-                      <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                        {summaryScope === "range"
-                          ? t.summaryEmptyRange(boundedRangeStart, boundedRangeEnd)
-                          : t.summaryEmptyDoc}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={summaryLoading}
-                        onClick={() => void handleGenerateSummary(false)}
-                        className="mt-5 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-                      >
-                        <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-                        {t.summaryGenerate}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
 
-          {/* MODE 3: Full-Screen Interactive SVG Mindmap */}
-          {workspaceMode === "mindmap" && doc && (
-            <div className="min-h-0 flex-1 overflow-hidden bg-surface">
-              <MindmapView
-                mindmap={mindmap}
-                loading={mindmapLoading}
-                error={mindmapError}
-                onGenerate={(force) => void handleGenerateMindmap(force)}
-                onSelectPage={handleJumpToPdfPage}
-              />
-            </div>
-          )}
-
-          {/* MODE 4: Full-Screen Study Pack (Summary, Flashcards, Quizzes) */}
-          {workspaceMode === "study" && doc && (
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {packsReady ? (
-                isSharedReadOnly && !initialPack ? (
-                  <div className="flex h-full items-start justify-center overflow-y-auto bg-canvas/70 p-6">
-                    <div className="sticky-note mt-8 max-w-sm p-6 text-center">
-                      <WashiTape
-                        variant="mint"
-                        className="-top-2.5 left-1/2 -translate-x-1/2"
-                      />
-                      <Layers
-                        aria-hidden="true"
-                        className="mx-auto h-7 w-7 text-hl-mint-ink"
-                      />
-                      <p className="mt-2.5 font-display text-xl tracking-wide text-ink">
-                        {gn.sharedNoPackTitle}
-                      </p>
-                      <p className="mt-1.5 text-xs leading-relaxed text-muted">
-                        {gn.sharedNoPackBody}
-                      </p>
+                      {activeSummary && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(activeSummary)}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-line bg-paper-alt px-3 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink"
+                          >
+                            {summaryCopied ? (
+                              <Check aria-hidden="true" className="h-3.5 w-3.5 text-success" />
+                            ) : (
+                              <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                            )}
+                            <span>{summaryCopied ? t.summaryCopied : t.summaryCopy}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={summaryLoading}
+                            onClick={() => void handleGenerateSummary(true)}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-xl border border-hl-yellow-line bg-hl-yellow px-3 py-1 text-xs font-semibold text-hl-yellow-ink transition hover:brightness-95 disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              aria-hidden="true"
+                              className={`h-3.5 w-3.5 ${summaryLoading ? "animate-spin" : ""}`}
+                            />
+                            <span>{t.summaryRegenerate}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                ) : (
-                  <StudyPackPanel
-                    key={initialPack?.id ?? doc.id}
-                    documentId={doc.id}
-                    pageCount={doc.page_count}
-                    tocJson={doc.toc_json}
-                    initialPack={initialPack}
-                    initialCard={initialCard}
-                    readOnly={isSharedReadOnly}
-                    onSelectCitation={handleSelectCitation}
+
+                  <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+                    <div className="mx-auto max-w-4xl">
+                      {!insightsMigrated && summaryScope === "document" && (
+                        <p className="mb-4 rounded-xl border border-line bg-paper-alt px-3.5 py-2 text-xs text-subtle">
+                          {t.insightsNotMigrated}
+                        </p>
+                      )}
+
+                      {summaryError && (
+                        <div
+                          role="alert"
+                          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-xs text-danger"
+                        >
+                          <span>{getErrorText(summaryError, t)}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleGenerateSummary(Boolean(activeSummary))}
+                            className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2.5 py-1 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
+                          >
+                            <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                            {t.retry}
+                          </button>
+                        </div>
+                      )}
+
+                      {summaryLoading && !activeSummary ? (
+                        <div
+                          role="status"
+                          className="paper-card mx-auto flex max-w-md flex-col items-center gap-3 px-8 py-12 text-center"
+                        >
+                          <FileText className="h-8 w-8 animate-pulse text-accent" />
+                          <p className="text-sm font-medium text-muted">{t.summaryLoading}</p>
+                        </div>
+                      ) : activeSummary ? (
+                        <article className="paper-card relative p-6 sm:p-8">
+                          <WashiTape variant="yellow" className="-top-2.5 right-10 rotate-2" />
+                          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-line pb-3">
+                            <span className="font-display text-2xl tracking-wide text-ink">
+                              {summaryScope === "range"
+                                ? t.summaryRangeNote(boundedRangeStart, boundedRangeEnd)
+                                : t.summaryWholeDocument}
+                            </span>
+                            <span className="rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-0.5 text-xs font-semibold text-hl-yellow-ink">
+                              {summaryLoading ? t.generating : t.summaryCachedBadge}
+                            </span>
+                          </div>
+                          <MarkdownSummary
+                            content={activeSummary}
+                            onSelectPage={handleJumpToPdfPage}
+                          />
+                        </article>
+                      ) : (
+                        <div className="sticky-note mx-auto mt-6 max-w-md p-7 text-center">
+                          <WashiTape
+                            variant="yellow"
+                            className="-top-2.5 left-1/2 -translate-x-1/2"
+                          />
+                          <FileText
+                            aria-hidden="true"
+                            className="mx-auto h-8 w-8 text-hl-yellow-ink"
+                          />
+                          <p className="mt-2.5 font-display text-2xl tracking-wide text-ink">
+                            {summaryScope === "range"
+                              ? t.summaryRangeNote(boundedRangeStart, boundedRangeEnd)
+                              : t.summaryWholeDocument}
+                          </p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                            {summaryScope === "range"
+                              ? t.summaryEmptyRange(boundedRangeStart, boundedRangeEnd)
+                              : t.summaryEmptyDoc}
+                          </p>
+                          <button
+                            type="button"
+                            disabled={summaryLoading}
+                            onClick={() => void handleGenerateSummary(false)}
+                            className="mt-5 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+                            {t.summaryGenerate}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-1 items-center justify-center text-sm text-muted">
+                  <p role="status">{t.workspaceLoading}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* MODE 3: Full-Screen Interactive SVG Mindmap (Single-Doc OR Multi-Doc Synthesis) */}
+          {workspaceMode === "mindmap" && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
+              {renderStudyScopeStrip("mindmap")}
+              {isZeroDocScope ? (
+                renderZeroSourcesReminder("pink")
+              ) : isMultiDocScope ? (
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <MindmapView
+                    mindmap={multiMindmap?.root ?? null}
+                    loading={multiMindmapLoading}
+                    error={multiMindmapError}
+                    onGenerate={(force) => void handleGenerateFolderMindmap(force)}
+                    onSelectPage={handleJumpToPdfPage}
+                    onSelectNodeSource={(docId, page) => {
+                      if (docId) {
+                        handleMultiDocJump(docId, page);
+                      } else {
+                        handleJumpToPdfPage(page);
+                      }
+                    }}
+                    emptyDescription={t.multiStudyMindmapEmpty(selectedIds.length)}
+                    generateLabel={t.multiStudyGenerate}
+                    regenerateLabel={t.multiStudyRegenerate}
+                    hintText={t.multiStudyMindmapHint}
+                    fallbackNotice={
+                      multiMindmap?.ai_fallback ? multiMindmap.fallback_reason : null
+                    }
+                  />
+                </div>
+              ) : doc ? (
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <MindmapView
+                    mindmap={mindmap}
+                    loading={mindmapLoading}
+                    error={mindmapError}
+                    onGenerate={(force) => void handleGenerateMindmap(force)}
                     onSelectPage={handleJumpToPdfPage}
                   />
-                )
+                </div>
               ) : (
-                <div className="flex h-full items-center justify-center text-sm text-muted">
+                <div className="flex flex-1 items-center justify-center text-sm text-muted">
+                  <p role="status">{t.workspaceLoading}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* MODE 4: Full-Screen Study Pack (Single-Doc OR Multi-Doc Synthesis) */}
+          {workspaceMode === "study" && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas/70">
+              {renderStudyScopeStrip("study")}
+              {isZeroDocScope ? (
+                renderZeroSourcesReminder("mint")
+              ) : isMultiDocScope ? (
+                <FolderStudyPackView
+                  key={multiPackKey}
+                  pack={multiPack}
+                  sources={selectedFolderSources}
+                  selectedCount={selectedIds.length}
+                  loading={multiPackLoading}
+                  error={multiPackError}
+                  onGenerate={(force) => void handleGenerateFolderStudyPack(force)}
+                  onJumpToSource={handleMultiDocJump}
+                />
+              ) : doc ? (
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {packsReady ? (
+                    isSharedReadOnly && !initialPack ? (
+                      <div className="flex h-full items-start justify-center overflow-y-auto bg-canvas/70 p-6">
+                        <div className="sticky-note mt-8 max-w-sm p-6 text-center">
+                          <WashiTape
+                            variant="mint"
+                            className="-top-2.5 left-1/2 -translate-x-1/2"
+                          />
+                          <Layers
+                            aria-hidden="true"
+                            className="mx-auto h-7 w-7 text-hl-mint-ink"
+                          />
+                          <p className="mt-2.5 font-display text-xl tracking-wide text-ink">
+                            {gn.sharedNoPackTitle}
+                          </p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                            {gn.sharedNoPackBody}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <StudyPackPanel
+                        key={initialPack?.id ?? doc.id}
+                        documentId={doc.id}
+                        pageCount={doc.page_count}
+                        tocJson={doc.toc_json}
+                        initialPack={initialPack}
+                        initialCard={initialCard}
+                        readOnly={isSharedReadOnly}
+                        onSelectCitation={handleSelectCitation}
+                        onSelectPage={handleJumpToPdfPage}
+                      />
+                    )
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-sm text-muted">
+                      <p role="status">{t.workspaceLoading}</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-1 items-center justify-center text-sm text-muted">
                   <p role="status">{t.workspaceLoading}</p>
                 </div>
               )}

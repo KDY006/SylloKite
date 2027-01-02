@@ -177,20 +177,16 @@ const en = {
   aiUsageUsesHeading: "Features that CALL Gemini API",
   aiUsageUsesItems: [
     {
-      title: "Document Q&A",
-      detail: "Answers questions grounded in your PDF with clickable [1] / [p. X] citations.",
+      title: "Document Q&A (single & multi-document)",
+      detail: "Answers questions grounded in your PDFs with clickable [1] citations.",
     },
     {
-      title: "Select-to-Ask",
-      detail: "Explains, summarizes, or turns highlighted PDF passages into flashcards.",
-    },
-    {
-      title: "Smart Table of Contents",
-      detail: "Calls AI only once when a PDF has no native bookmarks (cached afterward).",
+      title: "Inline Ask AI on PDF",
+      detail: "Explains, summarizes, creates flashcards, or answers custom questions right on highlighted PDF text.",
     },
     {
       title: "Summary & Mindmap",
-      detail: "Generates exam notes and interactive SVG mindmaps (cached so reopening costs 0 requests).",
+      detail: "Generates exam notes and interactive concept maps (saved so reopening costs 0 requests).",
     },
     {
       title: "Study Pack Generator",
@@ -199,7 +195,7 @@ const en = {
   ],
   aiUsageFreeHeading: "Features that NEVER use API Key (100% free & local)",
   aiUsageFreeSummary:
-    "PDF reading, native bookmarks, Minimap, personal & group highlight notes, Study Groups, Pomodoro timer, and Study Progress.",
+    "PDF reading, personal & group highlight notes, Study Groups, Pomodoro timer, Resume tab, and Study Progress.",
   // AI model quota card
   aiQuotaHeading: "AI model & daily quota",
   aiQuotaActiveModel: "Active model",
@@ -394,20 +390,16 @@ const vi: typeof en = {
   aiUsageUsesHeading: "Các tính năng CÓ gọi Gemini API",
   aiUsageUsesItems: [
     {
-      title: "Hỏi đáp theo tài liệu (Q&A)",
-      detail: "Trả lời câu hỏi theo ngữ cảnh PDF kèm trích dẫn bấm được [1] / [tr. X].",
+      title: "Hỏi đáp theo tài liệu (1 file & nhiều file)",
+      detail: "Trả lời câu hỏi theo ngữ cảnh PDF kèm trích dẫn bấm được [1].",
     },
     {
-      title: "Bôi đen để hỏi nhanh (Select-to-Ask)",
-      detail: "Giải thích, tóm tắt hoặc tạo thẻ nhớ từ đoạn chữ bôi đen trên PDF.",
-    },
-    {
-      title: "Mục lục thông minh (Smart TOC)",
-      detail: "Chỉ gọi AI 1 lần khi file PDF không có sẵn bookmark gốc (sau đó lưu cache).",
+      title: "Hỏi AI tại chỗ trên PDF",
+      detail: "Giải thích, tóm tắt, tạo thẻ nhớ hoặc trả lời câu hỏi tự do ngay trên đoạn chữ bôi đen.",
     },
     {
       title: "Tóm tắt tài liệu & Sơ đồ tư duy (Summary & Mindmap)",
-      detail: "Tạo ghi chú ôn thi và sơ đồ tư duy SVG (lưu cache để mở lại không tốn thêm lượt).",
+      detail: "Tạo ghi chú ôn thi và sơ đồ tư duy tương tác (lưu sẵn để mở lại không tốn thêm lượt).",
     },
     {
       title: "Tạo Bộ ôn tập (Study Pack)",
@@ -416,7 +408,7 @@ const vi: typeof en = {
   ],
   aiUsageFreeHeading: "Các tính năng KHÔNG tốn API Key (miễn phí 100% cục bộ)",
   aiUsageFreeSummary:
-    "Đọc PDF, Mục lục gốc, Minimap, Ghi chú highlight cá nhân & nhóm, Nhóm học, Pomodoro và Tiến độ học tập.",
+    "Đọc PDF, Ghi chú highlight cá nhân & nhóm, Nhóm học, Pomodoro, tab Đang học và Tiến độ học tập.",
   // AI model quota card
   aiQuotaHeading: "Mô hình AI & hạn mức trong ngày",
   aiQuotaActiveModel: "Mô hình chính",

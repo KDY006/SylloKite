@@ -2,11 +2,11 @@
 
 import { Fragment, type ReactNode } from "react";
 
-// Pattern source for inline markdown: inline code, bold, italic, IEEE [1], or page [p. 3] / [tr. 3].
+// Pattern source for inline markdown: inline code, bold, italic, multi-doc [1 · tr. 3] / [1 · p. 3], IEEE [1], or page [p. 3] / [tr. 3].
 // SAFETY INVARIANT: Always instantiate a fresh RegExp per renderInline call — NEVER share a stateful
 // `/g` RegExp across recursive calls (resetting `lastIndex` mid-recursion causes an infinite loop).
 const INLINE_TOKEN_SOURCE =
-  "(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[(\\d{1,2})\\]|\\[(?:p|tr)\\.\\s*(\\d{1,3})\\])";
+  "(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[(?:DOC_)?(\\d{1,2})\\s*[·\\-–|]\\s*(?:p|tr)\\.\\s*(\\d{1,3})\\]|\\[(\\d{1,2})\\]|\\[(?:p|tr)\\.\\s*(\\d{1,3})\\])";
 const MAX_INLINE_DEPTH = 4;
 
 export interface StudyMarkdownProps {
@@ -14,11 +14,20 @@ export interface StudyMarkdownProps {
   variant?: "chat" | "notebook";
   renderIeeeCitation?: (index: number, rawToken: string, key: string) => ReactNode;
   renderPageCitation?: (page: number, rawToken: string, key: string) => ReactNode;
+  renderDocPageCitation?: (
+    docIndex: number,
+    page: number,
+    rawToken: string,
+    key: string,
+  ) => ReactNode;
 }
 
 function renderInline(
   text: string,
-  options: Pick<StudyMarkdownProps, "variant" | "renderIeeeCitation" | "renderPageCitation">,
+  options: Pick<
+    StudyMarkdownProps,
+    "variant" | "renderIeeeCitation" | "renderPageCitation" | "renderDocPageCitation"
+  >,
   keyPrefix: string,
   depth = 0,
 ): ReactNode[] {
@@ -44,14 +53,27 @@ function renderInline(
     }
 
     const token = match[0];
-    const ieeeNumStr = match[2];
-    const pageNumStr = match[3];
+    const docIdxStr = match[2];
+    const docPageStr = match[3];
+    const ieeeNumStr = match[4];
+    const pageNumStr = match[5];
     const key = `${keyPrefix}-${matchIdx++}`;
 
     if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
       const inner = token.slice(1, -1);
+      const innerDocPageCite = inner.match(
+        /^\[(?:DOC_)?(\d{1,2})\s*[·\-–|]\s*(?:p|tr)\.\s*(\d{1,3})\]$/i,
+      );
       const innerPageCite = inner.match(/^\[(?:p|tr)\.\s*(\d{1,3})\]$/i);
-      if (innerPageCite && options.renderPageCitation) {
+      if (innerDocPageCite && options.renderDocPageCitation) {
+        const rendered = options.renderDocPageCitation(
+          Number(innerDocPageCite[1]),
+          Number(innerDocPageCite[2]),
+          inner,
+          key,
+        );
+        nodes.push(rendered ?? inner);
+      } else if (innerPageCite && options.renderPageCitation) {
         const rendered = options.renderPageCitation(Number(innerPageCite[1]), inner, key);
         nodes.push(rendered ?? inner);
       } else {
@@ -80,6 +102,14 @@ function renderInline(
           {renderInline(token.slice(1, -1), options, `${key}-i`, depth + 1)}
         </em>,
       );
+    } else if (docIdxStr && docPageStr && options.renderDocPageCitation) {
+      const rendered = options.renderDocPageCitation(
+        Number(docIdxStr),
+        Number(docPageStr),
+        token,
+        key,
+      );
+      nodes.push(rendered ?? token);
     } else if (ieeeNumStr && options.renderIeeeCitation) {
       const rendered = options.renderIeeeCitation(Number(ieeeNumStr), token, key);
       nodes.push(rendered ?? token);
@@ -105,8 +135,9 @@ export function StudyMarkdown({
   variant = "chat",
   renderIeeeCitation,
   renderPageCitation,
+  renderDocPageCitation,
 }: StudyMarkdownProps) {
-  const inlineOpts = { variant, renderIeeeCitation, renderPageCitation };
+  const inlineOpts = { variant, renderIeeeCitation, renderPageCitation, renderDocPageCitation };
   const isNotebook = variant === "notebook";
   const lines = (content || "").replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];

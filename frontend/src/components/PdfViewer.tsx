@@ -1,23 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
+  AlertTriangle,
   ArrowLeftRight,
+  ArrowRight,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   FileText,
   Layers,
-  LayoutGrid,
-  ListTree,
   Loader2,
   Maximize2,
   MessageSquare,
   Minimize2,
-  PanelLeft,
   Pin,
-  RefreshCw,
+  RotateCcw,
+  Send,
   Sparkles,
   StickyNote,
   Trash2,
@@ -28,12 +37,12 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { usePreferences } from "@/components/Preferences";
-import { pdfCopy, type PdfViewerCopy } from "@/lib/pdf-copy";
+import { StudyMarkdown } from "@/components/StudyMarkdown";
+import { pdfCopy } from "@/lib/pdf-copy";
 import {
   buildClustersByPage,
   clampPage,
   computeFloatingPosition,
-  extractNativeOutline,
   extractNormalizedSelectionRects,
   formatRelativeNoteTime,
   getClosestPageElement,
@@ -45,12 +54,11 @@ import {
   type NoteCluster,
 } from "@/lib/pdf-helpers";
 import type {
-  AiTocNode,
+  ChatResponse,
   Citation,
   NoteRect,
   NoteSwatchColor,
   SelectToAskAction,
-  SelectToAskPayload,
   SlideNote,
 } from "@/lib/types";
 
@@ -74,10 +82,17 @@ export interface PdfViewerProps {
   singlePageOnly?: boolean;
   targetPage?: { page: number; seq: number } | null;
   onPageChange?: (page: number) => void;
-  initialAiToc?: AiTocNode[] | null;
-  onGenerateAiToc?: (force?: boolean) => Promise<AiTocNode[]>;
-  onSelectToAsk?: (payload: SelectToAskPayload) => void;
+  /** Inline Quick-Ask handler: calls POST /api/chat and syncs turn into ChatPanel history */
+  onQuickAsk?: (questionText: string) => Promise<ChatResponse>;
+  /** Opens full SylloKite AI conversation drawer right at the synced reply */
+  onOpenFullConversation?: () => void;
+  /** Selecting a citation inside Inline Quick-Ask highlights it on the PDF */
+  onSelectInlineCitation?: (citation: Citation) => void;
   notes?: SlideNote[];
+  notesPanel?: ReactNode;
+  notesPanelOpen?: boolean;
+  notesPanelTitle?: string;
+  onToggleNotesPanel?: () => void;
   currentUserId?: string;
   isGroupOwner?: boolean;
   highlightedNoteId?: string | null;
@@ -94,6 +109,13 @@ interface SelectionPopoverState {
   placement: "above" | "below";
   rects: NoteRect[];
   composerPosition: FloatingAnchorPosition;
+  quickAskPosition: FloatingAnchorPosition;
+}
+
+interface QuickAskPopoverState {
+  page: number;
+  selectedText: string;
+  position: FloatingAnchorPosition;
 }
 
 interface NoteComposerState {
@@ -115,240 +137,11 @@ interface ActiveNotePopoverState {
 const MIN_ZOOM = 0.6;
 const MAX_ZOOM = 2.0;
 const ZOOM_STEP = 0.1;
-const MINIMAP_THUMB_WIDTH = 156;
 const MAX_SELECTION_CHARS = 600;
 const MAX_NOTE_CHARS = 500;
 const COMPOSER_WIDTH = 312;
+const QUICK_ASK_WIDTH = 376;
 const NOTE_POPOVER_WIDTH = 320;
-
-function TocTree({
-  nodes,
-  currentPage,
-  onJump,
-  copy,
-  depth = 0,
-}: {
-  nodes: AiTocNode[];
-  currentPage: number;
-  onJump: (page: number) => void;
-  copy: PdfViewerCopy;
-  depth?: number;
-}) {
-  return (
-    <ul className={depth === 0 ? "space-y-1" : "mt-1 space-y-0.5 border-l border-line pl-2.5"}>
-      {nodes.map((node, index) => {
-        const isActive = node.page === currentPage;
-        const hasChildren = Boolean(node.children && node.children.length > 0);
-        return (
-          <li key={`${depth}-${index}-${node.page}-${node.title}`}>
-            <button
-              type="button"
-              onClick={() => onJump(node.page)}
-              className={`group flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                isActive
-                  ? "border border-hl-yellow-line bg-hl-yellow font-semibold text-hl-yellow-ink"
-                  : "border border-transparent text-ink hover:bg-inset"
-              }`}
-              title={`${node.title} (${copy.pageLabel(node.page)})`}
-            >
-              <span
-                className={`line-clamp-2 leading-snug ${
-                  depth === 0 ? "font-medium" : "text-muted group-hover:text-ink"
-                }`}
-              >
-                {node.title}
-              </span>
-              <span
-                className={`shrink-0 font-mono text-xs tabular-nums ${
-                  isActive ? "text-hl-yellow-ink" : "text-subtle"
-                }`}
-              >
-                {node.page}
-              </span>
-            </button>
-            {hasChildren && node.children && (
-              <TocTree
-                nodes={node.children}
-                currentPage={currentPage}
-                onJump={onJump}
-                copy={copy}
-                depth={depth + 1}
-              />
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function MinimapSkeleton({ pageNum }: { pageNum: number }) {
-  return (
-    <div className="flex h-full w-full flex-col justify-between bg-[#faf7f0] p-3 text-[#8c8475]">
-      <div className="space-y-1.5">
-        <div className="h-2 w-3/4 rounded-full bg-[#e5dec9]" />
-        <div className="h-1.5 w-full rounded-full bg-[#ede6d8]" />
-        <div className="h-1.5 w-5/6 rounded-full bg-[#ede6d8]" />
-      </div>
-      <div className="space-y-1.5">
-        <div className="h-1.5 w-full rounded-full bg-[#ede6d8]" />
-        <div className="h-1.5 w-4/5 rounded-full bg-[#ede6d8]" />
-      </div>
-      <div className="text-right font-mono text-xs tabular-nums opacity-70">
-        {pageNum}
-      </div>
-    </div>
-  );
-}
-
-function MinimapList({
-  pdfDoc,
-  numPages,
-  currentPage,
-  aspectRatio,
-  onSelectPage,
-  copy,
-}: {
-  pdfDoc: PDFDocumentProxy | null;
-  numPages: number;
-  currentPage: number;
-  aspectRatio: number;
-  onSelectPage: (page: number) => void;
-  copy: PdfViewerCopy;
-}) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const slotRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
-  const [visiblePages, setVisiblePages] = useState<Set<number>>(() => new Set([1, 2, 3]));
-
-  const pages = useMemo(
-    () => Array.from({ length: numPages }, (_, i) => i + 1),
-    [numPages]
-  );
-
-  useEffect(() => {
-    const root = scrollRef.current;
-    if (!root || numPages === 0) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        setVisiblePages((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          for (const entry of entries) {
-            const pageAttr = (entry.target as HTMLElement).dataset.minimapPage;
-            const pageNum = Number.parseInt(pageAttr ?? "", 10);
-            if (Number.isNaN(pageNum)) continue;
-            if (entry.isIntersecting) {
-              if (!next.has(pageNum)) {
-                next.add(pageNum);
-                changed = true;
-              }
-            } else if (next.has(pageNum)) {
-              next.delete(pageNum);
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      },
-      {
-        root,
-        rootMargin: "240px 0px",
-        threshold: 0.01,
-      }
-    );
-
-    slotRefs.current.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, [numPages]);
-
-  useEffect(() => {
-    const root = scrollRef.current;
-    const activeEl = slotRefs.current.get(currentPage);
-    if (!root || !activeEl) return;
-    const elTop = activeEl.offsetTop;
-    const elBottom = elTop + activeEl.offsetHeight;
-    const viewTop = root.scrollTop;
-    const viewBottom = viewTop + root.clientHeight;
-    if (elTop < viewTop) {
-      root.scrollTo({ top: Math.max(0, elTop - 12), behavior: "auto" });
-    } else if (elBottom > viewBottom) {
-      root.scrollTo({
-        top: Math.max(0, elBottom - root.clientHeight + 12),
-        behavior: "auto",
-      });
-    }
-  }, [currentPage]);
-
-  if (!numPages) {
-    return (
-      <div className="flex h-40 items-center justify-center p-4 text-center text-xs text-subtle">
-        {copy.minimapEmpty}
-      </div>
-    );
-  }
-
-  return (
-    <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3">
-      <div className="flex flex-col items-center gap-3">
-        {pages.map((pageNum) => {
-          const isCurrent = pageNum === currentPage;
-          const isMounted = Boolean(pdfDoc) && visiblePages.has(pageNum);
-          return (
-            <button
-              key={pageNum}
-              ref={(el) => {
-                if (el) slotRefs.current.set(pageNum, el);
-                else slotRefs.current.delete(pageNum);
-              }}
-              data-minimap-page={pageNum}
-              type="button"
-              onClick={() => onSelectPage(pageNum)}
-              aria-current={isCurrent ? "page" : undefined}
-              aria-label={copy.pageLabel(pageNum)}
-              className={`group flex w-full flex-col items-center gap-1.5 rounded-xl border p-2 transition ${
-                isCurrent
-                  ? "border-hl-yellow-line bg-hl-yellow/45 shadow-xs"
-                  : "border-transparent hover:border-line hover:bg-inset/70"
-              }`}
-            >
-              <div
-                className={`pdf-paper-page relative w-[156px] overflow-hidden rounded-md shadow-xs ring-1 transition ${
-                  isCurrent ? "ring-hl-yellow-line" : "ring-line group-hover:ring-line-strong"
-                }`}
-                style={{ aspectRatio }}
-              >
-                {isMounted && pdfDoc ? (
-                  <Page
-                    pdf={pdfDoc}
-                    pageNumber={pageNum}
-                    width={MINIMAP_THUMB_WIDTH}
-                    devicePixelRatio={1}
-                    renderTextLayer={false}
-                    renderAnnotationLayer={false}
-                    loading={<MinimapSkeleton pageNum={pageNum} />}
-                    error={<MinimapSkeleton pageNum={pageNum} />}
-                  />
-                ) : (
-                  <MinimapSkeleton pageNum={pageNum} />
-                )}
-              </div>
-              <span
-                className={`rounded-full px-2 py-0.5 font-mono text-xs tabular-nums ${
-                  isCurrent
-                    ? "border border-hl-yellow-line bg-hl-yellow font-semibold text-hl-yellow-ink"
-                    : "text-subtle group-hover:text-ink"
-                }`}
-              >
-                {pageNum}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 export function PdfViewer({
   pdfUrl,
@@ -357,10 +150,14 @@ export function PdfViewer({
   singlePageOnly = false,
   targetPage = null,
   onPageChange,
-  initialAiToc = null,
-  onGenerateAiToc,
-  onSelectToAsk,
+  onQuickAsk,
+  onOpenFullConversation,
+  onSelectInlineCitation,
   notes,
+  notesPanel,
+  notesPanelOpen = false,
+  notesPanelTitle,
+  onToggleNotesPanel,
   currentUserId,
   isGroupOwner = false,
   highlightedNoteId = null,
@@ -376,6 +173,8 @@ export function PdfViewer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageInputRef = useRef<HTMLInputElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const quickAskRef = useRef<HTMLDivElement | null>(null);
+  const quickAskInputRef = useRef<HTMLInputElement | null>(null);
   const noteComposerRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const notePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -392,19 +191,19 @@ export function PdfViewer({
   const highlightPulseTimerRef = useRef<number | null>(null);
   const highlightOpenTimerRef = useRef<number | null>(null);
   const citationScrollTimerRef = useRef<number | null>(null);
+  const quickAskCopyTimerRef = useRef<number | null>(null);
   const lastHandledCitationRef = useRef<Citation | null>(null);
   const lastHandledTargetSeqRef = useRef<number | null>(null);
   const lastHandledHighlightTriggerRef = useRef<string | null>(null);
   const clustersByPageRef = useRef<Map<number, NoteCluster[]>>(new Map());
 
-  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
   const [pageAspectRatio, setPageAspectRatio] = useState<number>(1 / 1.414);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageDraft, setPageDraft] = useState<string>("1");
   const mainPageSlotRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const [visibleMainPages, setVisibleMainPages] = useState<Set<number>>(
-    () => new Set([1, 2, 3])
+    () => new Set([1, 2, 3]),
   );
 
   const [fitWidth, setFitWidth] = useState<boolean>(true);
@@ -412,24 +211,21 @@ export function PdfViewer({
   const [containerWidth, setContainerWidth] = useState<number>(640);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
-  const [sidebarTab, setSidebarTab] = useState<"toc" | "minimap">("toc");
-
-  const [outlineLoading, setOutlineLoading] = useState<boolean>(false);
-  const [nativeOutline, setNativeOutline] = useState<AiTocNode[] | null>(null);
-  const [localAiToc, setLocalAiToc] = useState<AiTocNode[] | null>(null);
-  const [aiTocLoading, setAiTocLoading] = useState<boolean>(false);
-  const [aiTocError, setAiTocError] = useState<boolean>(false);
-  const [aiTocAttempted, setAiTocAttempted] = useState<boolean>(false);
-
+  // Floating selection toolbar, inline Quick-Ask, highlight note composer & note popover
   const [selectionPopover, setSelectionPopover] =
     useState<SelectionPopoverState | null>(null);
-  const [noteComposer, setNoteComposer] = useState<NoteComposerState | null>(
-    null
-  );
+  const [quickAskPopover, setQuickAskPopover] =
+    useState<QuickAskPopoverState | null>(null);
+  const [quickAskInput, setQuickAskInput] = useState<string>("");
+  const [quickAskLastPrompt, setQuickAskLastPrompt] = useState<string>("");
+  const [quickAskLoading, setQuickAskLoading] = useState<boolean>(false);
+  const [quickAskResult, setQuickAskResult] = useState<ChatResponse | null>(null);
+  const [quickAskError, setQuickAskError] = useState<boolean>(false);
+  const [quickAskCopied, setQuickAskCopied] = useState<boolean>(false);
+
+  const [noteComposer, setNoteComposer] = useState<NoteComposerState | null>(null);
   const [composerContent, setComposerContent] = useState<string>("");
-  const [composerColor, setComposerColor] =
-    useState<NoteSwatchColor>("yellow");
+  const [composerColor, setComposerColor] = useState<NoteSwatchColor>("yellow");
   const [composerSaving, setComposerSaving] = useState<boolean>(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -454,7 +250,7 @@ export function PdfViewer({
     const idSet = new Set(activeNotePopover.anchorNoteIds);
     return (
       pageClusters.find((cluster) =>
-        cluster.notes.some((note) => idSet.has(note.id))
+        cluster.notes.some((note) => idSet.has(note.id)),
       ) ?? null
     );
   }, [activeNotePopover, clustersByPage]);
@@ -473,24 +269,13 @@ export function PdfViewer({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (selectionTimerRef.current !== null) {
-        window.clearTimeout(selectionTimerRef.current);
-      }
-      if (hoverOpenTimerRef.current !== null) {
-        window.clearTimeout(hoverOpenTimerRef.current);
-      }
-      if (hoverCloseTimerRef.current !== null) {
-        window.clearTimeout(hoverCloseTimerRef.current);
-      }
-      if (highlightPulseTimerRef.current !== null) {
-        window.clearTimeout(highlightPulseTimerRef.current);
-      }
-      if (highlightOpenTimerRef.current !== null) {
-        window.clearTimeout(highlightOpenTimerRef.current);
-      }
-      if (citationScrollTimerRef.current !== null) {
-        window.clearTimeout(citationScrollTimerRef.current);
-      }
+      if (selectionTimerRef.current !== null) window.clearTimeout(selectionTimerRef.current);
+      if (hoverOpenTimerRef.current !== null) window.clearTimeout(hoverOpenTimerRef.current);
+      if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
+      if (highlightPulseTimerRef.current !== null) window.clearTimeout(highlightPulseTimerRef.current);
+      if (highlightOpenTimerRef.current !== null) window.clearTimeout(highlightOpenTimerRef.current);
+      if (citationScrollTimerRef.current !== null) window.clearTimeout(citationScrollTimerRef.current);
+      if (quickAskCopyTimerRef.current !== null) window.clearTimeout(quickAskCopyTimerRef.current);
     };
   }, []);
 
@@ -529,7 +314,7 @@ export function PdfViewer({
         root,
         rootMargin: "1200px 0px",
         threshold: 0.01,
-      }
+      },
     );
 
     mainPageSlotRefs.current.forEach((el) => observer.observe(el));
@@ -537,7 +322,7 @@ export function PdfViewer({
   }, [numPages, singlePageOnly]);
 
   // Observe scroll container width so Fit Width fills full available space
-  // Ignore width=0 when temporarily hidden (e.g. switching workspace tabs) to avoid re-rendering canvases
+  // Ignore width=0 when hidden (switching workspace modes) to prevent wasted canvas re-renders
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -563,13 +348,23 @@ export function PdfViewer({
     };
   }, []);
 
-  // Global Escape handler for popovers and mobile sidebar
+  const closeQuickAsk = useCallback(() => {
+    setQuickAskPopover(null);
+    setQuickAskInput("");
+    setQuickAskLastPrompt("");
+    setQuickAskResult(null);
+    setQuickAskError(false);
+    setQuickAskCopied(false);
+  }, []);
+
+  // Global Escape handler for popovers and notes drawer
   useEffect(() => {
     if (
       !selectionPopover &&
+      !quickAskPopover &&
       !noteComposer &&
       !activeNotePopover &&
-      !sidebarOpen
+      !notesPanelOpen
     ) {
       return;
     }
@@ -582,6 +377,10 @@ export function PdfViewer({
         }
         return;
       }
+      if (quickAskPopover) {
+        if (!quickAskLoading) closeQuickAsk();
+        return;
+      }
       if (activeNotePopover) {
         setActiveNotePopover(null);
         setNoteDeleteError(null);
@@ -591,23 +390,29 @@ export function PdfViewer({
         setSelectionPopover(null);
         return;
       }
-      if (sidebarOpen && window.innerWidth < 1024) {
-        setSidebarOpen(false);
+      if (notesPanelOpen && onToggleNotesPanel) {
+        onToggleNotesPanel();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     selectionPopover,
+    quickAskPopover,
+    quickAskLoading,
+    closeQuickAsk,
     noteComposer,
     composerSaving,
     activeNotePopover,
-    sidebarOpen,
+    notesPanelOpen,
+    onToggleNotesPanel,
   ]);
 
   // Dismiss floating popovers when clicking outside them
   useEffect(() => {
-    if (!selectionPopover && !activeNotePopover && !noteComposer) return;
+    if (!selectionPopover && !quickAskPopover && !activeNotePopover && !noteComposer) {
+      return;
+    }
     const onMouseDown = (event: MouseEvent) => {
       const target = event.target instanceof Node ? event.target : null;
       if (!target) return;
@@ -617,6 +422,14 @@ export function PdfViewer({
         (!popoverRef.current || !popoverRef.current.contains(target))
       ) {
         setSelectionPopover(null);
+      }
+
+      if (
+        quickAskPopover &&
+        !quickAskLoading &&
+        (!quickAskRef.current || !quickAskRef.current.contains(target))
+      ) {
+        closeQuickAsk();
       }
 
       if (
@@ -647,6 +460,9 @@ export function PdfViewer({
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [
     selectionPopover,
+    quickAskPopover,
+    quickAskLoading,
+    closeQuickAsk,
     activeNotePopover,
     noteComposer,
     composerSaving,
@@ -669,7 +485,7 @@ export function PdfViewer({
       cluster: NoteCluster,
       anchorEl: HTMLElement,
       pinned: boolean,
-      focusedNoteId: string | null = null
+      focusedNoteId: string | null = null,
     ) => {
       const stage = stageRef.current;
       if (!stage) return;
@@ -680,7 +496,7 @@ export function PdfViewer({
         anchorRect,
         stageRect,
         NOTE_POPOVER_WIDTH,
-        estimatedHeight
+        estimatedHeight,
       );
       setNoteDeleteError(null);
       setActiveNotePopover({
@@ -692,7 +508,7 @@ export function PdfViewer({
         focusedNoteId,
       });
     },
-    []
+    [],
   );
 
   const handleClusterMouseEnter = useCallback(
@@ -713,7 +529,7 @@ export function PdfViewer({
         openNotePopoverForElement(cluster, anchorEl, false);
       }, 150);
     },
-    [activeCluster, activeNotePopover, openNotePopoverForElement]
+    [activeCluster, activeNotePopover, openNotePopoverForElement],
   );
 
   const handleClusterMouseLeave = useCallback(() => {
@@ -745,7 +561,7 @@ export function PdfViewer({
       }
       openNotePopoverForElement(cluster, anchorEl, true);
     },
-    [activeCluster, activeNotePopover, clearHoverTimers, openNotePopoverForElement]
+    [activeCluster, activeNotePopover, clearHoverTimers, openNotePopoverForElement],
   );
 
   const jumpToPage = useCallback(
@@ -763,17 +579,22 @@ export function PdfViewer({
       }
 
       const pageEl = containerRef.current?.querySelector(
-        `[data-page-number="${bounded}"]`
+        `[data-page-number="${bounded}"]`,
       );
       pageEl?.scrollIntoView({ behavior: "smooth", block: "start" });
     },
-    [numPages, onPageChange, singlePageOnly]
+    [numPages, onPageChange, singlePageOnly],
   );
 
   useEffect(() => {
     if (!noteComposer) return;
     composerTextareaRef.current?.focus({ preventScroll: true });
   }, [noteComposer]);
+
+  useEffect(() => {
+    if (!quickAskPopover) return;
+    quickAskInputRef.current?.focus({ preventScroll: true });
+  }, [quickAskPopover]);
 
   const handleJumpToCitation = useCallback(() => {
     if (!visibleCitation) return;
@@ -804,7 +625,7 @@ export function PdfViewer({
         return;
       }
       const pageEl = containerRef.current?.querySelector(
-        `[data-page-number="${bounded}"]`
+        `[data-page-number="${bounded}"]`,
       );
       pageEl?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
@@ -853,7 +674,7 @@ export function PdfViewer({
           return;
         }
         const pageEl = containerRef.current?.querySelector(
-          `[data-page-number="${bounded}"]`
+          `[data-page-number="${bounded}"]`,
         );
         pageEl?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 80);
@@ -865,7 +686,7 @@ export function PdfViewer({
     };
   }, [visibleCitation, numPages, onPageChange]);
 
-  // Jump ONLY once per unique external targetPage.seq (TOC / Mindmap / ?page= deep-link / explicit jump)
+  // Jump ONLY once per unique external targetPage.seq (Mindmap / Summary / ?page= deep-link)
   const targetPageNum = targetPage?.page ?? null;
   const targetPageSeq = targetPage?.seq ?? null;
   useEffect(() => {
@@ -899,7 +720,7 @@ export function PdfViewer({
     const timer = window.setTimeout(() => {
       const bounded = clampPage(
         targetNote.page_number,
-        numPages || targetNote.page_number
+        numPages || targetNote.page_number,
       );
       programmaticScrollUntilRef.current = Date.now() + 900;
       currentPageRef.current = bounded;
@@ -931,7 +752,7 @@ export function PdfViewer({
         const rectEl = highlightRectRefs.current.get(targetNote.id);
         const pageClusters = clustersByPageRef.current.get(bounded) ?? [];
         const cluster = pageClusters.find((c) =>
-          c.notes.some((n) => n.id === targetNote.id)
+          c.notes.some((n) => n.id === targetNote.id),
         );
         if (rectEl && cluster) {
           openNotePopoverForElement(cluster, rectEl, true, targetNote.id);
@@ -950,7 +771,7 @@ export function PdfViewer({
         }
 
         const pageEl = containerRef.current?.querySelector<HTMLElement>(
-          `[data-page-number="${bounded}"]`
+          `[data-page-number="${bounded}"]`,
         );
         pageEl?.scrollIntoView({ behavior: "smooth", block: "start" });
 
@@ -963,10 +784,7 @@ export function PdfViewer({
                 behavior: "smooth",
                 block: "center",
               });
-              highlightOpenTimerRef.current = window.setTimeout(
-                openTargetRect,
-                220
-              );
+              highlightOpenTimerRef.current = window.setTimeout(openTargetRect, 220);
             }
           }, 220);
         }
@@ -1042,22 +860,48 @@ export function PdfViewer({
     };
   }, [numPages, onPageChange, singlePageOnly]);
 
-  const handleDocumentLoadSuccess = useCallback((loadedPdf: PDFDocumentProxy) => {
-    if (!isMountedRef.current) return;
-    const prevFingerprint = lastFingerprintRef.current;
-    const fingerprint = loadedPdf.fingerprints?.[0] ?? null;
-    const isSameDocument =
-      fingerprint !== null && fingerprint === prevFingerprint;
-    lastFingerprintRef.current = fingerprint;
+  const handleDocumentLoadSuccess = useCallback(
+    (loadedPdf: PDFDocumentProxy) => {
+      if (!isMountedRef.current) return;
+      const prevFingerprint = lastFingerprintRef.current;
+      const fingerprint = loadedPdf.fingerprints?.[0] ?? null;
+      const isSameDocument =
+        fingerprint !== null && fingerprint === prevFingerprint;
+      lastFingerprintRef.current = fingerprint;
 
-    setPdfDoc(loadedPdf);
-    setNumPages(loadedPdf.numPages);
+      setNumPages(loadedPdf.numPages);
 
-    if (!isSameDocument) {
-      if (prevFingerprint !== null) {
-        currentPageRef.current = 1;
-        setCurrentPage(1);
-        setPageDraft("1");
+      if (!isSameDocument) {
+        if (prevFingerprint !== null) {
+          currentPageRef.current = 1;
+          setCurrentPage(1);
+          setPageDraft("1");
+        } else {
+          const clamped = clampPage(currentPageRef.current, loadedPdf.numPages);
+          if (clamped !== currentPageRef.current) {
+            currentPageRef.current = clamped;
+            setCurrentPage(clamped);
+            setPageDraft(String(clamped));
+          }
+        }
+        setSelectionPopover(null);
+        closeQuickAsk();
+        setNoteComposer(null);
+        setActiveNotePopover(null);
+        setPulsingNoteId(null);
+        setVisibleMainPages(new Set([1, 2, 3]));
+
+        // Measure page 1 aspect ratio for smooth virtualized placeholders
+        void loadedPdf
+          .getPage(1)
+          .then((page) => {
+            if (!isMountedRef.current) return;
+            const viewport = page.getViewport({ scale: 1 });
+            if (viewport.width > 0 && viewport.height > 0) {
+              setPageAspectRatio(viewport.width / viewport.height);
+            }
+          })
+          .catch(() => {});
       } else {
         const clamped = clampPage(currentPageRef.current, loadedPdf.numPages);
         if (clamped !== currentPageRef.current) {
@@ -1066,63 +910,8 @@ export function PdfViewer({
           setPageDraft(String(clamped));
         }
       }
-      setLocalAiToc(null);
-      setAiTocAttempted(false);
-      setAiTocError(false);
-      setSelectionPopover(null);
-      setNoteComposer(null);
-      setActiveNotePopover(null);
-      setPulsingNoteId(null);
-      setNativeOutline(null);
-      setOutlineLoading(true);
-      setVisibleMainPages(new Set([1, 2, 3]));
-
-      // Measure page 1 aspect ratio for accurate minimap skeletons
-      void loadedPdf
-        .getPage(1)
-        .then((page) => {
-          if (!isMountedRef.current) return;
-          const viewport = page.getViewport({ scale: 1 });
-          if (viewport.width > 0 && viewport.height > 0) {
-            setPageAspectRatio(viewport.width / viewport.height);
-          }
-        })
-        .catch(() => {});
-
-      // Extract native embedded PDF outline (0 AI tokens)
-      void extractNativeOutline(loadedPdf).then((outline) => {
-        if (!isMountedRef.current) return;
-        setNativeOutline(outline.length > 0 ? outline : null);
-        setOutlineLoading(false);
-      });
-    } else {
-      const clamped = clampPage(currentPageRef.current, loadedPdf.numPages);
-      if (clamped !== currentPageRef.current) {
-        currentPageRef.current = clamped;
-        setCurrentPage(clamped);
-        setPageDraft(String(clamped));
-      }
-    }
-  }, []);
-
-  const handleGenerateAiToc = useCallback(
-    async (force = false) => {
-      if (!onGenerateAiToc || aiTocLoading) return;
-      setAiTocLoading(true);
-      setAiTocError(false);
-      try {
-        const nodes = await onGenerateAiToc(force);
-        if (!isMountedRef.current) return;
-        setLocalAiToc(Array.isArray(nodes) ? nodes : []);
-        setAiTocAttempted(true);
-      } catch {
-        if (!isMountedRef.current) return;
-        setAiTocError(true);
-      } finally {
-        if (isMountedRef.current) setAiTocLoading(false);
-      }
     },
-    [aiTocLoading, onGenerateAiToc]
+    [closeQuickAsk],
   );
 
   const commitPageDraft = () => {
@@ -1167,7 +956,7 @@ export function PdfViewer({
   };
 
   const scheduleSelectionInspect = useCallback(() => {
-    if (!onSelectToAsk && !onCreateHighlightNote) return;
+    if (!onQuickAsk && !onCreateHighlightNote) return;
     if (selectionTimerRef.current !== null) {
       window.clearTimeout(selectionTimerRef.current);
     }
@@ -1216,10 +1005,10 @@ export function PdfViewer({
 
       const stageRect = stage.getBoundingClientRect();
       const rawCenterX = rect.left + rect.width / 2 - stageRect.left;
-      const halfGuard = Math.min(220, Math.max(96, stageRect.width / 2 - 8));
+      const halfGuard = Math.min(140, Math.max(84, stageRect.width / 2 - 8));
       const clampedX = Math.max(
         halfGuard,
-        Math.min(stageRect.width - halfGuard, rawCenterX)
+        Math.min(stageRect.width - halfGuard, rawCenterX),
       );
 
       const aboveY = rect.top - stageRect.top - 10;
@@ -1238,7 +1027,13 @@ export function PdfViewer({
         rect,
         stageRect,
         COMPOSER_WIDTH,
-        290
+        290,
+      );
+      const quickAskPosition = computeFloatingPosition(
+        rect,
+        stageRect,
+        QUICK_ASK_WIDTH,
+        340,
       );
 
       setSelectionPopover({
@@ -1249,9 +1044,10 @@ export function PdfViewer({
         placement,
         rects: normalizedRects,
         composerPosition,
+        quickAskPosition,
       });
     }, 10);
-  }, [onCreateHighlightNote, onSelectToAsk]);
+  }, [onCreateHighlightNote, onQuickAsk]);
 
   const clearPdfSelection = useCallback(() => {
     window.getSelection()?.removeAllRanges();
@@ -1264,16 +1060,84 @@ export function PdfViewer({
     }
   }, []);
 
-  const handleSelectToAskAction = (action: SelectToAskAction) => {
-    if (!selectionPopover || !onSelectToAsk) return;
-    const payload: SelectToAskPayload = {
-      action,
-      text: selectionPopover.text,
-      page: selectionPopover.page,
-    };
+  const handleOpenQuickAsk = () => {
+    if (!selectionPopover || !onQuickAsk) return;
     clearPdfSelection();
+    clearHoverTimers();
+    setActiveNotePopover(null);
+    setNoteComposer(null);
     setSelectionPopover(null);
-    onSelectToAsk(payload);
+    setQuickAskInput("");
+    setQuickAskLastPrompt("");
+    setQuickAskResult(null);
+    setQuickAskError(false);
+    setQuickAskCopied(false);
+    setQuickAskPopover({
+      page: selectionPopover.page,
+      selectedText: selectionPopover.text,
+      position: selectionPopover.quickAskPosition,
+    });
+  };
+
+  const runQuickAskPrompt = async (promptText: string) => {
+    if (!onQuickAsk || quickAskLoading) return;
+    const trimmed = promptText.trim();
+    if (!trimmed) return;
+    setQuickAskLoading(true);
+    setQuickAskError(false);
+    setQuickAskLastPrompt(trimmed);
+    setQuickAskCopied(false);
+    try {
+      const res = await onQuickAsk(trimmed);
+      if (!isMountedRef.current) return;
+      setQuickAskResult(res);
+      setQuickAskInput("");
+    } catch {
+      if (!isMountedRef.current) return;
+      setQuickAskError(true);
+    } finally {
+      if (isMountedRef.current) setQuickAskLoading(false);
+    }
+  };
+
+  const handleQuickAskPreset = (action: SelectToAskAction) => {
+    if (!quickAskPopover) return;
+    const prompt = t.selectToAskPrompt(
+      action,
+      quickAskPopover.selectedText,
+      quickAskPopover.page,
+    );
+    void runQuickAskPrompt(prompt);
+  };
+
+  const handleQuickAskSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!quickAskPopover) return;
+    const question = quickAskInput.trim();
+    if (!question) return;
+    const prompt = copy.quickAskCustomPrompt(
+      quickAskPopover.page,
+      quickAskPopover.selectedText,
+      question,
+    );
+    void runQuickAskPrompt(prompt);
+  };
+
+  const handleCopyQuickAskAnswer = async () => {
+    if (!quickAskResult?.answer) return;
+    try {
+      await navigator.clipboard.writeText(quickAskResult.answer);
+      setQuickAskCopied(true);
+      if (quickAskCopyTimerRef.current !== null) {
+        window.clearTimeout(quickAskCopyTimerRef.current);
+      }
+      quickAskCopyTimerRef.current = window.setTimeout(() => {
+        quickAskCopyTimerRef.current = null;
+        setQuickAskCopied(false);
+      }, 1800);
+    } catch {
+      // ignore clipboard denial
+    }
   };
 
   const handleOpenNoteComposer = () => {
@@ -1297,6 +1161,7 @@ export function PdfViewer({
     clearPdfSelection();
     clearHoverTimers();
     setActiveNotePopover(null);
+    closeQuickAsk();
     setSelectionPopover(null);
     setComposerContent("");
     setComposerError(null);
@@ -1350,61 +1215,28 @@ export function PdfViewer({
     }
   };
 
-  const handleSidebarJump = useCallback(
-    (page: number) => {
-      jumpToPage(page);
-      if (typeof window !== "undefined" && window.innerWidth < 1024) {
-        setSidebarOpen(false);
-      }
-    },
-    [jumpToPage]
-  );
-
-  const effectiveAiToc = useMemo<AiTocNode[] | null>(() => {
-    if (localAiToc !== null) return localAiToc;
-    if (initialAiToc && initialAiToc.length > 0) return initialAiToc;
-    return null;
-  }, [initialAiToc, localAiToc]);
-
   const effectiveScale = fitWidth ? 1 : zoom;
   const pageRenderWidth = Math.max(240, Math.floor(containerWidth * effectiveScale));
   const placeholderHeight = Math.max(
     280,
-    Math.round(pageRenderWidth / Math.max(0.25, pageAspectRatio))
+    Math.round(pageRenderWidth / Math.max(0.25, pageAspectRatio)),
   );
 
   const pagesToRender = singlePageOnly
     ? [currentPage]
     : Array.from({ length: numPages }, (_, i) => i + 1);
 
+  const notesCount = notes?.length ?? 0;
+
   return (
     <div
       ref={rootRef}
       className="flex h-full w-full flex-col overflow-hidden bg-paper-alt"
     >
-      {/* Browser-style Digital Study-Journal PDF Toolbar */}
+      {/* Streamlined Digital Study-Journal PDF Toolbar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2 text-xs sm:px-3">
+        {/* Left: Page Navigation */}
         <div className="flex items-center gap-1.5">
-          {!singlePageOnly && (
-            <>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen((open) => !open)}
-                aria-label={copy.toggleSidebar}
-                aria-pressed={sidebarOpen}
-                title={copy.toggleSidebar}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                  sidebarOpen
-                    ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink"
-                    : "border-line bg-surface text-muted hover:bg-canvas hover:text-ink"
-                }`}
-              >
-                <PanelLeft aria-hidden="true" className="h-4 w-4" />
-              </button>
-              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
-            </>
-          )}
-
           <button
             type="button"
             onClick={() => jumpToPage(currentPage - 1)}
@@ -1446,7 +1278,8 @@ export function PdfViewer({
           </button>
         </div>
 
-        <div className="flex items-center gap-1">
+        {/* Right: Fit width + Zoom + Fullscreen + Notes (N) */}
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={handleFitWidth}
@@ -1477,7 +1310,7 @@ export function PdfViewer({
             type="button"
             onClick={handleFitWidth}
             title={t.resetZoom}
-            className="min-h-8 min-w-[48px] rounded-lg px-2 font-mono text-xs font-medium tabular-nums text-muted transition hover:bg-inset hover:text-ink"
+            className="min-h-8 min-w-[44px] rounded-lg px-1.5 font-mono text-xs font-medium tabular-nums text-muted transition hover:bg-inset hover:text-ink"
           >
             {Math.round(effectiveScale * 100)}%
           </button>
@@ -1506,6 +1339,26 @@ export function PdfViewer({
               <Maximize2 aria-hidden="true" className="h-3.5 w-3.5" />
             )}
           </button>
+
+          {notesPanel && onToggleNotesPanel && (
+            <>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-line" />
+              <button
+                type="button"
+                onClick={onToggleNotesPanel}
+                aria-expanded={notesPanelOpen}
+                title={notesPanelTitle || copy.notesToolbarButton(notesCount)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                  notesPanelOpen
+                    ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink shadow-2xs"
+                    : "border-line bg-surface text-ink hover:border-hl-yellow-line hover:bg-hl-yellow/45 hover:text-hl-yellow-ink"
+                }`}
+              >
+                <StickyNote aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                <span>{copy.notesToolbarButton(notesCount)}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1538,198 +1391,8 @@ export function PdfViewer({
         </div>
       )}
 
-      {/* Main Viewer Body: Collapsible Left Sidebar + Full-Window PDF Stage */}
+      {/* Main Full-Width PDF Reading Stage */}
       <div className="relative flex flex-1 overflow-hidden">
-        {/* Collapsible Left Sidebar (desktop inline ~256px, mobile overlay drawer) */}
-        {!singlePageOnly && sidebarOpen && (
-          <div className="no-print absolute inset-0 z-30 flex lg:static lg:inset-auto lg:z-auto">
-            <aside
-              aria-label={copy.sidebarTitle}
-              className="flex h-full w-64 shrink-0 flex-col border-r border-line bg-sidebar shadow-xl lg:shadow-none"
-            >
-              {/* Sidebar Header */}
-              <div className="flex items-center justify-between border-b border-line px-3 py-2">
-                <span className="font-display text-base tracking-wide text-ink">
-                  {copy.sidebarTitle}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(false)}
-                  aria-label={copy.closeSidebar}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-subtle transition hover:bg-inset hover:text-ink"
-                >
-                  <X aria-hidden="true" className="h-4 w-4" />
-                </button>
-              </div>
-
-              {/* Pastel Paper-Cut Sidebar Tabs */}
-              <div
-                role="tablist"
-                aria-label={copy.sidebarTitle}
-                className="grid grid-cols-2 gap-1.5 border-b border-line bg-paper-alt px-2.5 pt-2"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarTab === "toc"}
-                  onClick={() => setSidebarTab("toc")}
-                  className={`index-tab-top inline-flex min-h-8 items-center justify-center gap-1.5 rounded-t-xl border border-b-0 px-2.5 py-1.5 text-xs font-semibold ${
-                    sidebarTab === "toc"
-                      ? "border-hl-yellow-line bg-hl-yellow text-hl-yellow-ink"
-                      : "border-line bg-surface/65 text-muted hover:bg-hl-yellow/40 hover:text-ink"
-                  }`}
-                >
-                  <ListTree aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{copy.tocTab}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sidebarTab === "minimap"}
-                  onClick={() => setSidebarTab("minimap")}
-                  className={`index-tab-top inline-flex min-h-8 items-center justify-center gap-1.5 rounded-t-xl border border-b-0 px-2.5 py-1.5 text-xs font-semibold ${
-                    sidebarTab === "minimap"
-                      ? "border-hl-sky-line bg-hl-sky text-hl-sky-ink"
-                      : "border-line bg-surface/65 text-muted hover:bg-hl-sky/40 hover:text-ink"
-                  }`}
-                >
-                  <LayoutGrid aria-hidden="true" className="h-3.5 w-3.5" />
-                  <span>{copy.minimapTab}</span>
-                </button>
-              </div>
-
-              {/* Tab 1: Smart Hybrid TOC */}
-              {sidebarTab === "toc" ? (
-                <div role="tabpanel" className="flex flex-1 flex-col overflow-y-auto p-3">
-                  {outlineLoading ? (
-                    <div className="flex items-center gap-2 rounded-xl border border-line bg-surface p-3 text-xs text-subtle">
-                      <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                      <span>{copy.tocLoading}</span>
-                    </div>
-                  ) : nativeOutline && nativeOutline.length > 0 ? (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center rounded-full border border-hl-mint-line bg-hl-mint px-2.5 py-0.5 text-xs font-semibold text-hl-mint-ink">
-                          {copy.nativeTocBadge}
-                        </span>
-                      </div>
-                      <TocTree
-                        nodes={nativeOutline}
-                        currentPage={currentPage}
-                        onJump={handleSidebarJump}
-                        copy={copy}
-                      />
-                    </div>
-                  ) : effectiveAiToc && effectiveAiToc.length > 0 ? (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-hl-sky-line bg-hl-sky px-2.5 py-0.5 text-xs font-semibold text-hl-sky-ink">
-                          <Sparkles aria-hidden="true" className="h-3 w-3" />
-                          {copy.aiTocBadge}
-                        </span>
-                        {onGenerateAiToc && (
-                          <button
-                            type="button"
-                            onClick={() => void handleGenerateAiToc(true)}
-                            disabled={aiTocLoading}
-                            title={copy.regenerateAiToc}
-                            className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 text-xs font-medium text-muted transition hover:bg-inset hover:text-ink disabled:opacity-50"
-                          >
-                            <RefreshCw
-                              aria-hidden="true"
-                              className={`h-3 w-3 ${aiTocLoading ? "animate-spin" : ""}`}
-                            />
-                            <span>{copy.regenerateAiToc}</span>
-                          </button>
-                        )}
-                      </div>
-                      {aiTocError && (
-                        <p
-                          role="alert"
-                          className="rounded-lg border border-danger-line bg-danger-soft px-2.5 py-2 text-xs text-danger"
-                        >
-                          {copy.aiTocError}
-                        </p>
-                      )}
-                      <TocTree
-                        nodes={effectiveAiToc}
-                        currentPage={currentPage}
-                        onJump={handleSidebarJump}
-                        copy={copy}
-                      />
-                    </div>
-                  ) : onGenerateAiToc ? (
-                    <div className="paper-card space-y-3 p-3.5">
-                      <div className="space-y-1">
-                        <p className="font-display text-base leading-snug text-ink">
-                          {copy.noNativeTocTitle}
-                        </p>
-                        <p className="text-xs leading-relaxed text-muted">
-                          {aiTocAttempted ? copy.aiTocEmpty : copy.noNativeTocHint}
-                        </p>
-                      </div>
-
-                      {aiTocError && (
-                        <p
-                          role="alert"
-                          className="rounded-lg border border-danger-line bg-danger-soft px-2.5 py-2 text-xs text-danger"
-                        >
-                          {copy.aiTocError}
-                        </p>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => void handleGenerateAiToc(aiTocAttempted)}
-                        disabled={aiTocLoading || !numPages}
-                        className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-semibold text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
-                      >
-                        {aiTocLoading ? (
-                          <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {aiTocLoading
-                            ? copy.generatingAiToc
-                            : aiTocAttempted
-                              ? copy.regenerateAiToc
-                              : copy.generateAiToc}
-                        </span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-line bg-surface p-3 text-xs leading-relaxed text-subtle">
-                      {copy.noTocReadOnly}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* Tab 2: Lazy Minimap Thumbnails */
-                <div role="tabpanel" className="flex flex-1 flex-col overflow-hidden">
-                  <MinimapList
-                    pdfDoc={pdfDoc}
-                    numPages={numPages}
-                    currentPage={currentPage}
-                    aspectRatio={pageAspectRatio}
-                    onSelectPage={handleSidebarJump}
-                    copy={copy}
-                  />
-                </div>
-              )}
-            </aside>
-
-            {/* Mobile scrim backdrop */}
-            <button
-              type="button"
-              aria-label={copy.closeSidebar}
-              onClick={() => setSidebarOpen(false)}
-              className="flex-1 bg-scrim/45 backdrop-blur-[1px] lg:hidden"
-            />
-          </div>
-        )}
-
-        {/* Full-Window PDF Reading Stage */}
         <div ref={stageRef} className="relative flex-1 overflow-hidden">
           <div
             ref={containerRef}
@@ -1837,7 +1500,7 @@ export function PdfViewer({
                           ))}
                       </div>
 
-                      {/* Google-Docs-Style Highlight Notes Overlay (only rendered on mounted pages) */}
+                      {/* Google-Docs-Style Highlight Notes Overlay */}
                       {shouldMountPage &&
                         ((pageClusters && pageClusters.length > 0) ||
                           (isComposingPage && noteComposer && noteComposer.rects.length > 0)) && (
@@ -1860,14 +1523,9 @@ export function PdfViewer({
                                           rectIdx === 0
                                             ? (el) => {
                                                 if (el) {
-                                                  highlightRectRefs.current.set(
-                                                    note.id,
-                                                    el
-                                                  );
+                                                  highlightRectRefs.current.set(note.id, el);
                                                 } else {
-                                                  highlightRectRefs.current.delete(
-                                                    note.id
-                                                  );
+                                                  highlightRectRefs.current.delete(note.id);
                                                 }
                                               }
                                             : undefined
@@ -1876,37 +1534,26 @@ export function PdfViewer({
                                         tabIndex={rectIdx === 0 ? 0 : -1}
                                         aria-label={copy.highlightRegionLabel(
                                           cluster.notes.length,
-                                          pageNum
+                                          pageNum,
                                         )}
                                         data-note-cluster-id={cluster.id}
                                         data-highlight-note-id={note.id}
                                         onMouseEnter={(e) =>
-                                          handleClusterMouseEnter(
-                                            cluster,
-                                            e.currentTarget
-                                          )
+                                          handleClusterMouseEnter(cluster, e.currentTarget)
                                         }
                                         onMouseLeave={handleClusterMouseLeave}
                                         onClick={(e) => {
                                           e.stopPropagation();
-                                          handleClusterClick(
-                                            cluster,
-                                            e.currentTarget
-                                          );
+                                          handleClusterClick(cluster, e.currentTarget);
                                         }}
                                         onKeyDown={(e) => {
                                           if (e.key === "Enter" || e.key === " ") {
                                             e.preventDefault();
-                                            handleClusterClick(
-                                              cluster,
-                                              e.currentTarget
-                                            );
+                                            handleClusterClick(cluster, e.currentTarget);
                                           }
                                         }}
                                         className={`syllokite-note-hl ${overlayColorClass} pointer-events-auto absolute cursor-pointer ${
-                                          isClusterActive
-                                            ? "syllokite-note-hl-active"
-                                            : ""
+                                          isClusterActive ? "syllokite-note-hl-active" : ""
                                         } ${isPulsing ? "syllokite-note-pulse" : ""}`}
                                         style={{
                                           left: `${r.x * 100}%`,
@@ -1918,28 +1565,21 @@ export function PdfViewer({
                                     ));
                                   })}
 
-                                  {/* Subtle count badge when multiple notes overlap on the same passage */}
                                   {cluster.notes.length > 1 && (
                                     <button
                                       type="button"
                                       data-note-cluster-id={cluster.id}
                                       aria-label={copy.highlightRegionLabel(
                                         cluster.notes.length,
-                                        pageNum
+                                        pageNum,
                                       )}
                                       onMouseEnter={(e) =>
-                                        handleClusterMouseEnter(
-                                          cluster,
-                                          e.currentTarget
-                                        )
+                                        handleClusterMouseEnter(cluster, e.currentTarget)
                                       }
                                       onMouseLeave={handleClusterMouseLeave}
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleClusterClick(
-                                          cluster,
-                                          e.currentTarget
-                                        );
+                                        handleClusterClick(cluster, e.currentTarget);
                                       }}
                                       style={{
                                         left: `${cluster.badgeAnchor.x * 100}%`,
@@ -1954,7 +1594,6 @@ export function PdfViewer({
                               );
                             })}
 
-                            {/* Live draft preview highlight while composing a new note */}
                             {isComposingPage &&
                               noteComposer &&
                               noteComposer.rects.map((r, idx) => (
@@ -1972,7 +1611,7 @@ export function PdfViewer({
                           </div>
                         )}
 
-                      {/* Tier 3: Page-level spotlight pulse for visual/unmatched slides */}
+                      {/* Tier 3: Page-level spotlight pulse */}
                       {isCitedPage && visibleCitation?.match_level === "page" && (
                         <div className="syllokite-page-pulse pointer-events-none absolute inset-0 z-20 rounded-sm">
                           <span className="absolute right-3 top-3 rounded-full border border-hl-yellow-line bg-hl-yellow px-2.5 py-1 font-mono text-xs font-semibold text-hl-yellow-ink shadow">
@@ -1987,8 +1626,8 @@ export function PdfViewer({
             </Document>
           </div>
 
-          {/* Select-to-Ask + Add Note Floating Paper Toolbar */}
-          {(onSelectToAsk || onCreateHighlightNote) && selectionPopover && (
+          {/* Focused 2-Button Floating Selection Toolbar: Ask AI + Add Note */}
+          {(onQuickAsk || onCreateHighlightNote) && selectionPopover && (
             <div
               ref={popoverRef}
               role="toolbar"
@@ -1998,59 +1637,242 @@ export function PdfViewer({
                 left: `${selectionPopover.x}px`,
                 top: `${selectionPopover.y}px`,
               }}
-              className={`no-print absolute z-40 flex max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border border-line-strong bg-surface/95 px-1.5 py-1 text-xs shadow-[3px_8px_22px_rgba(43,43,43,0.2)] backdrop-blur-xs sm:flex-nowrap sm:rounded-full ${
+              className={`no-print absolute z-40 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 rounded-full border border-line-strong bg-surface/95 px-1.5 py-1 text-xs shadow-[3px_8px_22px_rgba(43,43,43,0.2)] backdrop-blur-xs ${
                 selectionPopover.placement === "above" ? "-translate-y-full" : ""
               }`}
             >
-              <span className="hidden rounded-full border border-hl-yellow-line bg-hl-yellow px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-hl-yellow-ink sm:inline-block">
+              <span className="hidden rounded-full border border-hl-yellow-line bg-hl-yellow px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-hl-yellow-ink sm:inline-block">
                 {copy.pageShort(selectionPopover.page)}
               </span>
-              {onSelectToAsk && (
-                <>
+
+              {onQuickAsk && (
+                <button
+                  type="button"
+                  onClick={handleOpenQuickAsk}
+                  className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 font-semibold text-ink transition hover:bg-hl-sky hover:text-hl-sky-ink"
+                >
+                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span>{copy.askAi}</span>
+                </button>
+              )}
+
+              {onQuickAsk && onCreateHighlightNote && (
+                <span aria-hidden="true" className="h-4 w-px bg-line" />
+              )}
+
+              {onCreateHighlightNote && (
+                <button
+                  type="button"
+                  onClick={handleOpenNoteComposer}
+                  className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 font-semibold text-ink transition hover:bg-hl-yellow hover:text-hl-yellow-ink"
+                >
+                  <StickyNote aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <span>{copy.addNote}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Inline Quick-Ask Mini Sticky-Note Chat Popover */}
+          {quickAskPopover && onQuickAsk && (
+            <div
+              ref={quickAskRef}
+              role="dialog"
+              aria-label={copy.quickAskTitle}
+              style={{
+                left: `${quickAskPopover.position.left}px`,
+                width: `${quickAskPopover.position.width}px`,
+                maxHeight: `${Math.max(260, Math.min(440, quickAskPopover.position.maxHeight))}px`,
+                ...(quickAskPopover.position.placement === "below"
+                  ? { top: `${quickAskPopover.position.top}px` }
+                  : { bottom: `${quickAskPopover.position.bottom}px` }),
+              }}
+              className="no-print absolute z-50 flex flex-col overflow-hidden rounded-2xl border border-hl-sky-line bg-surface shadow-[3px_10px_28px_rgba(43,43,43,0.22)]"
+            >
+              {/* Pastel Sky Sticky Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-hl-sky-line/80 bg-hl-sky px-3 py-2 text-hl-sky-ink">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <span className="truncate font-display text-base font-semibold leading-none tracking-wide">
+                    {copy.quickAskTitle}
+                  </span>
+                  <span className="shrink-0 rounded-full border border-current/25 bg-surface/75 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink">
+                    {copy.pageShort(quickAskPopover.page)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={quickAskLoading}
+                  onClick={closeQuickAsk}
+                  aria-label={copy.quickAskClose}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition hover:bg-surface/60 disabled:opacity-40"
+                >
+                  <X aria-hidden="true" className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Scrollable Quick-Ask Content */}
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+                <blockquote className="rounded-r-lg border-l-3 border-l-hl-sky-line bg-paper-alt/80 px-2.5 py-1.5 text-xs italic leading-snug text-muted">
+                  <span className="line-clamp-2">
+                    &ldquo;{quickAskPopover.selectedText}&rdquo;
+                  </span>
+                </blockquote>
+
+                {/* 3 One-Tap Prompt Chips */}
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleSelectToAskAction("explain")}
-                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-medium text-ink transition hover:bg-hl-sky hover:text-hl-sky-ink"
+                    disabled={quickAskLoading}
+                    onClick={() => handleQuickAskPreset("explain")}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-sky-line/80 bg-hl-sky/55 px-2.5 py-1 text-xs font-semibold text-hl-sky-ink transition hover:bg-hl-sky disabled:opacity-50"
                   >
-                    <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
                     <span>{copy.explain}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleSelectToAskAction("summarize")}
-                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-medium text-ink transition hover:bg-hl-yellow hover:text-hl-yellow-ink"
+                    disabled={quickAskLoading}
+                    onClick={() => handleQuickAskPreset("summarize")}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-yellow-line/80 bg-hl-yellow/65 px-2.5 py-1 text-xs font-semibold text-hl-yellow-ink transition hover:bg-hl-yellow disabled:opacity-50"
                   >
-                    <FileText aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <FileText aria-hidden="true" className="h-3 w-3 shrink-0" />
                     <span>{copy.summarize}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleSelectToAskAction("flashcard")}
-                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-medium text-ink transition hover:bg-hl-mint hover:text-hl-mint-ink"
+                    disabled={quickAskLoading}
+                    onClick={() => handleQuickAskPreset("flashcard")}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-full border border-hl-mint-line/80 bg-hl-mint/65 px-2.5 py-1 text-xs font-semibold text-hl-mint-ink transition hover:bg-hl-mint disabled:opacity-50"
                   >
-                    <Layers aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    <Layers aria-hidden="true" className="h-3 w-3 shrink-0" />
                     <span>{copy.flashcard}</span>
                   </button>
-                </>
-              )}
-              {onCreateHighlightNote && (
-                <>
-                  {onSelectToAsk && (
-                    <span
-                      aria-hidden="true"
-                      className="hidden h-4 w-px bg-line sm:inline-block"
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleOpenNoteComposer}
-                    className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 font-medium text-ink transition hover:bg-hl-pink hover:text-hl-pink-ink"
+                </div>
+
+                {/* Loading State */}
+                {quickAskLoading && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2.5 text-xs font-medium text-subtle"
                   >
-                    <StickyNote aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                    <span>{copy.addNote}</span>
-                  </button>
-                </>
-              )}
+                    <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin text-accent" />
+                    <span>{copy.quickAskLoading}</span>
+                  </div>
+                )}
+
+                {/* Error State */}
+                {quickAskError && !quickAskLoading && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger"
+                  >
+                    <span>{copy.quickAskError}</span>
+                    {quickAskLastPrompt && (
+                      <button
+                        type="button"
+                        onClick={() => void runQuickAskPrompt(quickAskLastPrompt)}
+                        className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-surface px-2 py-0.5 font-semibold text-danger ring-1 ring-danger-line hover:bg-inset"
+                      >
+                        <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                        <span>{t.retry}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline AI Answer */}
+                {quickAskResult && !quickAskLoading && (
+                  <div className="rounded-xl border border-line bg-canvas/90 p-3 text-xs leading-relaxed text-ink">
+                    <StudyMarkdown
+                      content={quickAskResult.answer}
+                      renderIeeeCitation={(ieeeIndex, _raw, key) => {
+                        const cit = quickAskResult.citations[ieeeIndex - 1];
+                        if (!cit) return null;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => onSelectInlineCitation?.(cit)}
+                            title={
+                              cit.quote
+                                ? `${t.pageNumber(cit.page)} — “${cit.quote}”`
+                                : t.jumpToSource
+                            }
+                            className="mx-0.5 inline-flex -translate-y-0.5 items-center rounded-md border border-hl-yellow-line bg-hl-yellow px-1 py-0 font-mono text-[10px] font-bold leading-4 tabular-nums text-hl-yellow-ink transition hover:brightness-95"
+                          >
+                            [{ieeeIndex}]
+                          </button>
+                        );
+                      }}
+                    />
+
+                    {quickAskResult.ai_fallback && quickAskResult.fallback_reason && (
+                      <p
+                        role="status"
+                        className="mt-2 flex items-start gap-1.5 rounded-lg border border-warning-line/80 bg-warning-soft/75 px-2 py-1 text-[11px] leading-snug text-warning"
+                      >
+                        <AlertTriangle aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span>{quickAskResult.fallback_reason}</span>
+                      </p>
+                    )}
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-line pt-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyQuickAskAnswer()}
+                        className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-muted transition hover:bg-inset hover:text-ink"
+                      >
+                        {quickAskCopied ? (
+                          <Check aria-hidden="true" className="h-3 w-3 text-success" />
+                        ) : (
+                          <Copy aria-hidden="true" className="h-3 w-3" />
+                        )}
+                        <span>{quickAskCopied ? copy.quickAskCopied : copy.quickAskCopy}</span>
+                      </button>
+
+                      {onOpenFullConversation && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            closeQuickAsk();
+                            onOpenFullConversation();
+                          }}
+                          className="inline-flex min-h-7 items-center gap-1 rounded-lg bg-accent-soft px-2.5 py-0.5 text-[11px] font-semibold text-accent transition hover:bg-hl-sky"
+                        >
+                          <span>{copy.quickAskViewFullChat}</span>
+                          <ArrowRight aria-hidden="true" className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Free-form Question Input */}
+              <form
+                onSubmit={handleQuickAskSubmit}
+                className="flex items-center gap-1.5 border-t border-line bg-paper-alt/80 px-2.5 py-2"
+              >
+                <input
+                  ref={quickAskInputRef}
+                  type="text"
+                  value={quickAskInput}
+                  onChange={(e) => setQuickAskInput(e.target.value)}
+                  disabled={quickAskLoading}
+                  aria-label={copy.quickAskPlaceholder}
+                  placeholder={copy.quickAskPlaceholder}
+                  className="min-h-8 flex-1 rounded-xl border border-line-strong bg-surface px-2.5 py-1 text-xs text-ink focus:border-accent disabled:opacity-60"
+                />
+                <button
+                  type="submit"
+                  disabled={quickAskLoading || !quickAskInput.trim()}
+                  aria-label={copy.quickAskSend}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-ink transition hover:bg-primary-hover disabled:opacity-50"
+                >
+                  <Send aria-hidden="true" className="h-3.5 w-3.5" />
+                </button>
+              </form>
             </div>
           )}
 
@@ -2070,7 +1892,6 @@ export function PdfViewer({
               }}
               className="no-print absolute z-50 flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-[3px_10px_28px_rgba(43,43,43,0.22)]"
             >
-              {/* Pastel Sticky Header */}
               <div
                 className={`flex items-center justify-between gap-2 border-b px-3 py-2 ${NOTE_COLOR_STYLES[composerColor].header}`}
               >
@@ -2098,7 +1919,6 @@ export function PdfViewer({
               </div>
 
               <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3">
-                {/* Quoted selected passage */}
                 <blockquote
                   className={`rounded-r-lg border-l-3 bg-paper-alt/80 px-2.5 py-1.5 text-xs italic leading-snug text-muted ${NOTE_COLOR_STYLES[composerColor].accentBorder}`}
                 >
@@ -2107,7 +1927,6 @@ export function PdfViewer({
                   </span>
                 </blockquote>
 
-                {/* Note textarea */}
                 <div className="space-y-1">
                   <textarea
                     ref={composerTextareaRef}
@@ -2133,7 +1952,6 @@ export function PdfViewer({
                   </div>
                 </div>
 
-                {/* 4 Pastel Swatches */}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-muted">
                     {copy.noteColorLabel}
@@ -2176,7 +1994,6 @@ export function PdfViewer({
                   </p>
                 )}
 
-                {/* Actions */}
                 <div className="flex items-center justify-end gap-1.5 pt-0.5">
                   <button
                     type="button"
@@ -2230,7 +2047,6 @@ export function PdfViewer({
               }}
               className="no-print absolute z-50 flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-[3px_10px_28px_rgba(43,43,43,0.22)]"
             >
-              {/* Popover Header */}
               <div
                 className={`flex items-center justify-between gap-2 border-b px-3 py-2 ${NOTE_COLOR_STYLES[activeCluster.primaryColor].header}`}
               >
@@ -2269,7 +2085,6 @@ export function PdfViewer({
                 </div>
               </div>
 
-              {/* Notes List */}
               <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
                 {noteDeleteError && (
                   <p
@@ -2285,8 +2100,7 @@ export function PdfViewer({
                   const styleSet = NOTE_COLOR_STYLES[displayColor];
                   const canDelete =
                     Boolean(onDeleteHighlightNote) &&
-                    ((Boolean(currentUserId) &&
-                      note.author_id === currentUserId) ||
+                    ((Boolean(currentUserId) && note.author_id === currentUserId) ||
                       (note.source === "group" && Boolean(isGroupOwner)));
                   const isDeleting = deletingNoteId === note.id;
                   const isFocused = activeNotePopover.focusedNoteId === note.id;
@@ -2294,7 +2108,7 @@ export function PdfViewer({
                     note.created_at,
                     activeNotePopover.openedAt,
                     locale,
-                    copy
+                    copy,
                   );
                   const prevQuote =
                     idx > 0 ? activeCluster.notes[idx - 1].selected_text : null;
@@ -2349,10 +2163,7 @@ export function PdfViewer({
                             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-subtle transition hover:bg-danger-soft hover:text-danger disabled:opacity-50"
                           >
                             {isDeleting ? (
-                              <Loader2
-                                aria-hidden="true"
-                                className="h-3 w-3 animate-spin"
-                              />
+                              <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />
                             ) : (
                               <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                             )}
@@ -2373,6 +2184,45 @@ export function PdfViewer({
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* Slide-Over Notes Panel inside PDF Reader (toggled by "Notes (N)" button) */}
+          {notesPanel && notesPanelOpen && onToggleNotesPanel && (
+            <div className="no-print absolute inset-0 z-30 flex justify-end">
+              <button
+                type="button"
+                aria-label={copy.closeNotesDrawer}
+                onClick={onToggleNotesPanel}
+                className="flex-1 bg-scrim/25 backdrop-blur-[1px]"
+              />
+              <aside
+                aria-label={notesPanelTitle || copy.notesToolbarButton(notesCount)}
+                className="flex h-full w-[340px] max-w-[92vw] shrink-0 flex-col border-l border-line bg-surface shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--sk-sticky-line)] bg-[var(--sk-sticky-bg)] px-3.5 py-2.5 text-hl-yellow-ink">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <StickyNote aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    <span className="truncate font-display text-lg leading-none tracking-wide text-ink">
+                      {notesPanelTitle || copy.notesToolbarButton(notesCount)}
+                    </span>
+                    {notesCount > 0 && (
+                      <span className="rounded-full border border-hl-yellow-line bg-surface/85 px-1.5 py-0.25 font-mono text-[11px] font-bold tabular-nums text-ink">
+                        {notesCount}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleNotesPanel}
+                    aria-label={copy.closeNotesDrawer}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition hover:bg-surface/75 hover:text-ink"
+                  >
+                    <X aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">{notesPanel}</div>
+              </aside>
             </div>
           )}
         </div>

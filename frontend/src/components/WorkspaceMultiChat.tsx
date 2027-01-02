@@ -5,7 +5,6 @@ import { AlertTriangle, RotateCcw, Send, Sparkles, Trash2 } from "lucide-react";
 import { WashiTape } from "@/components/JournalDecor";
 import { usePreferences } from "@/components/Preferences";
 import { StudyMarkdown } from "@/components/StudyMarkdown";
-import type { PendingChatPrompt } from "@/components/ChatPanel";
 import {
   getApiError,
   getErrorText,
@@ -29,8 +28,7 @@ export interface WorkspaceMultiChatProps {
   folderColor: FolderColor;
   selectedDocIds: string[];
   onJumpToDocumentPage: (documentId: string, page: number) => void;
-  pendingPrompt?: PendingChatPrompt | null;
-  onPendingPromptHandled?: () => void;
+  onMessageCountChange?: (count: number) => void;
   isVisible?: boolean;
 }
 
@@ -40,8 +38,7 @@ export function WorkspaceMultiChat({
   folderColor,
   selectedDocIds,
   onJumpToDocumentPage,
-  pendingPrompt = null,
-  onPendingPromptHandled,
+  onMessageCountChange,
   isVisible = true,
 }: WorkspaceMultiChatProps) {
   const { locale, t } = usePreferences();
@@ -65,15 +62,12 @@ export function WorkspaceMultiChat({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const handledPromptIdRef = useRef<number | null>(null);
   const didScrollInitialRef = useRef(false);
   const prevMessageCountRef = useRef(messages.length);
-  const askQuestionRef = useRef<(questionText: string, appendUser: boolean) => Promise<void>>(
-    async () => {},
-  );
 
   // Persist up to 20 messages per Workspace in localStorage (0 DB bytes)
   useEffect(() => {
+    onMessageCountChange?.(messages.length);
     try {
       if (messages.length === 0) {
         window.localStorage.removeItem(storageKey);
@@ -86,7 +80,7 @@ export function WorkspaceMultiChat({
     } catch {
       // ignore storage quota errors
     }
-  }, [messages, storageKey]);
+  }, [messages, onMessageCountChange, storageKey]);
 
   const askQuestion = async (questionText: string, appendUser: boolean) => {
     const trimmed = questionText.trim();
@@ -135,24 +129,6 @@ export function WorkspaceMultiChat({
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    askQuestionRef.current = askQuestion;
-  });
-
-  useEffect(() => {
-    if (!pendingPrompt || loading || selectedDocIds.length === 0) return;
-    if (handledPromptIdRef.current === pendingPrompt.id) return;
-
-    const timer = window.setTimeout(() => {
-      if (handledPromptIdRef.current === pendingPrompt.id) return;
-      handledPromptIdRef.current = pendingPrompt.id;
-      onPendingPromptHandled?.();
-      void askQuestionRef.current(pendingPrompt.text, true);
-    }, 0);
-
-    return () => window.clearTimeout(timer);
-  }, [pendingPrompt, loading, selectedDocIds.length, onPendingPromptHandled]);
 
   useEffect(() => {
     if (!isVisible) return;

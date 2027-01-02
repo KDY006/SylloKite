@@ -135,6 +135,59 @@ def build_range_excerpt(
     return "\n\n".join(blocks)[:max_chars]
 
 
+def _escape_control_chars_in_json_strings(text: str) -> str:
+    """Escape raw newline/tab/control characters that appear unescaped inside JSON string literals."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                out.append(ch)
+                in_string = False
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ord(ch) < 0x20:
+                out.append(" ")
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_string = True
+            out.append(ch)
+    return "".join(out)
+
+
+def _try_json_loads(candidate: str) -> Any:
+    if not candidate:
+        return None
+    for strict in (True, False):
+        try:
+            return json.loads(candidate, strict=strict)
+        except json.JSONDecodeError:
+            pass
+    sanitized = _escape_control_chars_in_json_strings(candidate)
+    try:
+        return json.loads(sanitized, strict=False)
+    except json.JSONDecodeError:
+        pass
+    no_trailing_commas = re.sub(r",\s*([}\]])", r"\1", sanitized)
+    try:
+        return json.loads(no_trailing_commas, strict=False)
+    except json.JSONDecodeError:
+        return None
+
+
 def _parse_json_payload(raw_text: str | None) -> Any:
     if not raw_text:
         return None
@@ -142,19 +195,89 @@ def _parse_json_payload(raw_text: str | None) -> Any:
     fence = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        pass
-    for open_ch, close_ch in (("[", "]"), ("{", "}")):
+    else:
+        embedded_fence = re.search(
+            r"```(?:json)?\s*\n?(.*?)\n?```", cleaned, flags=re.DOTALL | re.IGNORECASE
+        )
+        if embedded_fence:
+            fenced_parsed = _try_json_loads(embedded_fence.group(1).strip())
+            if fenced_parsed is not None:
+                return fenced_parsed
+
+    direct = _try_json_loads(cleaned)
+    if direct is not None:
+        return direct
+
+    # Try outermost {...} or [...] in order of earliest appearance
+    spans: list[tuple[int, str, str]] = []
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
         start = cleaned.find(open_ch)
         end = cleaned.rfind(close_ch)
         if start != -1 and end > start:
-            try:
-                return json.loads(cleaned[start : end + 1])
-            except json.JSONDecodeError:
-                continue
+            spans.append((start, open_ch, close_ch))
+    spans.sort(key=lambda item: item[0])
+
+    for start, _open_ch, close_ch in spans:
+        end = cleaned.rfind(close_ch)
+        parsed = _try_json_loads(cleaned[start : end + 1])
+        if parsed is not None:
+            return parsed
     return None
+
+
+def rescue_chat_answer_text(raw_text: str | None) -> str:
+    """
+    Recover readable explanatory text when Gemini returned valid prose or lightly broken JSON
+    for a chat reply, so we do not discard a real AI answer that already consumed quota.
+    """
+    if not raw_text:
+        return ""
+    cleaned = raw_text.strip()
+    if not cleaned:
+        return ""
+
+    # Strip surrounding markdown code fences if present
+    cleaned = re.sub(r"^```(?:json|markdown|md|text)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned).strip()
+    if not cleaned:
+        return ""
+
+    # Attempt to extract an `"answer": "..."` field from partially truncated/malformed JSON
+    answer_key = re.search(r'"answer"\s*:\s*"', cleaned)
+    if answer_key:
+        rest = cleaned[answer_key.end() :]
+        # Stop before `"citations"` key if present, else before final closing quote/brace
+        cits_split = re.search(r'"\s*,\s*"citations"\s*:', rest)
+        if cits_split:
+            extracted = rest[: cits_split.start()]
+        else:
+            extracted = re.sub(r'"\s*\}?\s*$', "", rest)
+        extracted = (
+            extracted.replace('\\"', '"')
+            .replace("\\n", "\n")
+            .replace("\\r", "")
+            .replace("\\t", "\t")
+            .replace("\\\\", "\\")
+            .strip()
+        )
+        if len(re.sub(r"[\s{}\[\]\"',:]+", "", extracted)) >= 4:
+            return extracted
+
+    # If the response looks like empty/bare JSON scaffolding with no prose, do not rescue
+    stripped_plain = cleaned.strip()
+    if stripped_plain in {"{}", "[]", "null", "true", "false"}:
+        return ""
+    if stripped_plain.startswith("{") and '"citations"' in stripped_plain and '"answer"' not in stripped_plain:
+        return ""
+    if stripped_plain.startswith("{") and stripped_plain.endswith("}") and len(stripped_plain) < 40:
+        return ""
+
+    # Plain prose response (or prose with trailing broken JSON fragment)
+    if not stripped_plain.startswith("{") and not stripped_plain.startswith("["):
+        if len(re.sub(r"[\s\W]+", "", stripped_plain)) >= 4:
+            return stripped_plain
+
+    return ""
 
 
 def _error_status_code(exc: Exception) -> int | None:
@@ -288,6 +411,7 @@ def _build_generate_config(
     model: str,
     *,
     json_mode: bool,
+    response_mime_type: str | None = None,
     system_instruction: str | None,
     temperature: float | None,
 ) -> types.GenerateContentConfig:
@@ -295,13 +419,15 @@ def _build_generate_config(
     Build GenerateContentConfig safely across Gemini model generations.
     Gemini 3.5* models reject custom `temperature`, so omit it when model starts with `gemini-3.5`.
     """
+    effective_mime = response_mime_type or ("application/json" if json_mode else None)
+    is_json = json_mode or effective_mime == "application/json"
     config_kwargs: dict[str, Any] = {}
     if not model.startswith("gemini-3.5"):
         config_kwargs["temperature"] = (
-            temperature if temperature is not None else (0.2 if json_mode else 0.3)
+            temperature if temperature is not None else (0.2 if is_json else 0.3)
         )
-    if json_mode:
-        config_kwargs["response_mime_type"] = "application/json"
+    if effective_mime:
+        config_kwargs["response_mime_type"] = effective_mime
     if system_instruction:
         config_kwargs["system_instruction"] = system_instruction
     return types.GenerateContentConfig(**config_kwargs)
@@ -313,6 +439,7 @@ def call_gemini_text_with_reason(
     prompt: str,
     *,
     json_mode: bool = False,
+    response_mime_type: str | None = None,
     system_instruction: str | None = None,
     temperature: float | None = None,
     fallback_model: str = "",
@@ -321,6 +448,7 @@ def call_gemini_text_with_reason(
     """
     Call Gemini via google.genai SDK with resilient auto-fallback & retry:
     - Omits `temperature` for `gemini-3.5*` models (rejected by API).
+    - Supports explicit `response_mime_type` (e.g. `"application/json"`) so Gemini auto-escapes JSON.
     - Switches to `fallback_model` on 429, 503 UNAVAILABLE, 500/502/504, timeout, or 404.
     - If both primary and fallback hit transient 503/5xx/timeout errors, waits ~1s and retries once.
     - Logs full traceback (`exc_info=True`) without leaking API keys.
@@ -342,6 +470,7 @@ def call_gemini_text_with_reason(
         config = _build_generate_config(
             target_model,
             json_mode=json_mode,
+            response_mime_type=response_mime_type,
             system_instruction=system_instruction,
             temperature=temperature,
         )
@@ -475,6 +604,7 @@ def call_gemini_text(
     prompt: str,
     *,
     json_mode: bool = False,
+    response_mime_type: str | None = None,
     system_instruction: str | None = None,
     temperature: float | None = None,
     fallback_model: str = "",
@@ -485,6 +615,7 @@ def call_gemini_text(
         model,
         prompt,
         json_mode=json_mode,
+        response_mime_type=response_mime_type,
         system_instruction=system_instruction,
         temperature=temperature,
         fallback_model=fallback_model,
@@ -795,6 +926,7 @@ def generate_toc_with_status(
             model,
             prompt,
             json_mode=True,
+            response_mime_type="application/json",
             fallback_model=fallback_model,
             on_api_call=on_api_call,
         )
@@ -921,6 +1053,7 @@ def generate_mindmap_with_status(
             model,
             prompt,
             json_mode=True,
+            response_mime_type="application/json",
             fallback_model=fallback_model,
             on_api_call=on_api_call,
         )

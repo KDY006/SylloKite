@@ -153,6 +153,8 @@ export interface AiTocNode {
 export interface MindmapNode {
   label: string;
   page?: number | null;
+  document_id?: string | null;
+  document_title?: string | null;
   children?: MindmapNode[];
 }
 
@@ -174,12 +176,6 @@ export interface DocumentSummaryResponse {
 }
 
 export type SelectToAskAction = "explain" | "summarize" | "flashcard";
-
-export interface SelectToAskPayload {
-  action: SelectToAskAction;
-  text: string;
-  page: number;
-}
 
 export type GroupRole = "owner" | "member";
 
@@ -289,6 +285,58 @@ export interface FolderChatMessage {
   role: "user" | "assistant";
   content: string;
   citations?: FolderChatCitation[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+}
+
+export interface FolderStudySource {
+  index: number;
+  document_id: string;
+  document_title: string;
+}
+
+export interface FolderSummaryResponse {
+  summary_md: string;
+  used_document_ids: string[];
+  sources: FolderStudySource[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+}
+
+export interface FolderMindmapResponse {
+  root: MindmapNode;
+  used_document_ids: string[];
+  ai_fallback?: boolean;
+  fallback_reason?: string | null;
+}
+
+export interface FolderStudyCitation {
+  document_id: string;
+  document_title: string;
+  page: number;
+  quote: string;
+}
+
+export interface FolderStudyFlashcard {
+  q: string;
+  a: string;
+  citation: FolderStudyCitation;
+}
+
+export interface FolderStudyQuizQuestion {
+  question: string;
+  options: string[];
+  answer_idx: number;
+  explanation: string;
+  citation: FolderStudyCitation;
+}
+
+export interface FolderStudyPackResponse {
+  title: string;
+  summary: string;
+  flashcards: FolderStudyFlashcard[];
+  quizzes: FolderStudyQuizQuestion[];
+  used_document_ids: string[];
   ai_fallback?: boolean;
   fallback_reason?: string | null;
 }

@@ -215,14 +215,8 @@ function FolderWorkspaceContent() {
     setSelectedDocIds([]);
   }, []);
 
-  const handleEnsureDocSelectedForAi = useCallback((docId: string) => {
-    setSelectedDocIds((prev) => {
-      if (prev.length === 0) return [docId];
-      if (prev.length === 1 && prev[0] !== docId) return [docId];
-      if (prev.includes(docId)) return prev;
-      if (prev.length < MAX_AI_SELECTED_DOCS) return [...prev, docId];
-      return prev;
-    });
+  const handleFocusSingleDocForAi = useCallback((docId: string) => {
+    setSelectedDocIds([docId]);
   }, []);
 
   // Upload 1 or multiple PDFs sequentially into this Workspace (safe for 512MB Free Tier RAM)
@@ -511,7 +505,7 @@ function FolderWorkspaceContent() {
         leftSidebarNode,
         emptyCenterNode,
         onSelectActiveDoc: handleSelectActiveDoc,
-        onEnsureDocSelectedForAi: handleEnsureDocSelectedForAi,
+        onFocusSingleDocForAi: handleFocusSingleDocForAi,
         onActivePageChange: handleActivePageChange,
       }}
     />

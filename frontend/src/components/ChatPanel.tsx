@@ -9,18 +9,13 @@ import { StudyMarkdown } from "@/components/StudyMarkdown";
 import { fetchChat, getApiError, getErrorText, sendChat, type ErrorMessage } from "@/lib/api";
 import type { ChatMessage, Citation } from "@/lib/types";
 
-export interface PendingChatPrompt {
-  id: number;
-  text: string;
-}
-
 interface ChatPanelProps {
   documentId: string;
   documentTitle: string;
   isSample: boolean;
   onSelectCitation: (citation: Citation) => void;
-  pendingPrompt?: PendingChatPrompt | null;
-  onPendingPromptHandled?: () => void;
+  registerAppendMessages?: (docId: string, fn: ((msgs: ChatMessage[]) => void) | null) => void;
+  onMessageCountChange?: (count: number) => void;
   isVisible?: boolean;
 }
 
@@ -29,8 +24,8 @@ export function ChatPanel({
   documentTitle,
   isSample,
   onSelectCitation,
-  pendingPrompt = null,
-  onPendingPromptHandled,
+  registerAppendMessages,
+  onMessageCountChange,
   isVisible = true,
 }: ChatPanelProps) {
   const { locale, t } = usePreferences();
@@ -41,12 +36,8 @@ export function ChatPanel({
   const [loading, setLoading] = useState(false);
   const [historyReady, setHistoryReady] = useState(!accountId);
   const [error, setError] = useState<ErrorMessage | "">("");
-  const handledPromptIdRef = useRef<number | null>(null);
   const didScrollInitialHistoryRef = useRef(false);
   const prevMessageCountRef = useRef(0);
-  const askQuestionRef = useRef<(questionText: string, appendUser: boolean) => Promise<void>>(
-    async () => {},
-  );
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     if (typeof window === "undefined" || accountId) return [];
@@ -66,6 +57,24 @@ export function ChatPanel({
       // ignore storage errors
     }
   }, [accountId, messages, storageKey]);
+
+  useEffect(() => {
+    onMessageCountChange?.(messages.length);
+  }, [messages.length, onMessageCountChange]);
+
+  // Expose live append callback so Inline Quick-Ask syncs straight into ChatPanel history
+  useEffect(() => {
+    if (!registerAppendMessages) return;
+    registerAppendMessages(documentId, (incoming) => {
+      if (incoming.length === 0) return;
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const fresh = incoming.filter((m) => !seen.has(m.id));
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+    });
+    return () => registerAppendMessages(documentId, null);
+  }, [documentId, registerAppendMessages]);
 
   useEffect(() => {
     if (!accountId) return;
@@ -119,24 +128,6 @@ export function ChatPanel({
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    askQuestionRef.current = askQuestion;
-  });
-
-  useEffect(() => {
-    if (!pendingPrompt || !historyReady || loading) return;
-    if (handledPromptIdRef.current === pendingPrompt.id) return;
-
-    const timer = window.setTimeout(() => {
-      if (handledPromptIdRef.current === pendingPrompt.id) return;
-      handledPromptIdRef.current = pendingPrompt.id;
-      onPendingPromptHandled?.();
-      void askQuestionRef.current(pendingPrompt.text, true);
-    }, 0);
-
-    return () => window.clearTimeout(timer);
-  }, [pendingPrompt, historyReady, loading, onPendingPromptHandled]);
 
   useEffect(() => {
     if (!isVisible) return;

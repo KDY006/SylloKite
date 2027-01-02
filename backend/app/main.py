@@ -33,6 +33,7 @@ from app.storage.repository import SAMPLE_DOC_ID, SAMPLE_PACK_ID, StoredStudyPac
 from app.study_tools.localization import study_language, vietnamese_sample_content
 from app.library import router as library_router
 from app.routers.folder_chat import router as folder_chat_router
+from app.routers.folder_study import router as folder_study_router
 from app.routers.groups import router as groups_router
 from app.routers.insights import router as insights_router
 from app.routers.notes import router as notes_router
@@ -144,6 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(library_router)
     app.include_router(folder_chat_router)
+    app.include_router(folder_study_router)
     app.include_router(insights_router)
     app.include_router(groups_router)
     app.include_router(notes_router)

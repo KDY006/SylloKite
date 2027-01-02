@@ -1,34 +1,30 @@
 import type { Locale } from "@/lib/preferences";
 
 export interface PdfViewerCopy {
-  toggleSidebar: string;
-  closeSidebar: string;
-  sidebarTitle: string;
-  tocTab: string;
-  minimapTab: string;
   fitWidth: string;
   fitWidthActive: string;
   enterFullscreen: string;
   exitFullscreen: string;
-  nativeTocBadge: string;
-  aiTocBadge: string;
-  tocLoading: string;
-  noNativeTocTitle: string;
-  noNativeTocHint: string;
-  noTocReadOnly: string;
-  generateAiToc: string;
-  generatingAiToc: string;
-  regenerateAiToc: string;
-  aiTocError: string;
-  aiTocEmpty: string;
-  minimapEmpty: string;
   pageShort: (page: number) => string;
   pageLabel: (page: number) => string;
+  notesToolbarButton: (count: number) => string;
+  closeNotesDrawer: string;
   selectToAskLabel: string;
+  askAi: string;
   explain: string;
   summarize: string;
   flashcard: string;
   addNote: string;
+  quickAskTitle: string;
+  quickAskPlaceholder: string;
+  quickAskSend: string;
+  quickAskLoading: string;
+  quickAskError: string;
+  quickAskCopy: string;
+  quickAskCopied: string;
+  quickAskViewFullChat: string;
+  quickAskClose: string;
+  quickAskCustomPrompt: (page: number, text: string, question: string) => string;
   newNoteTitle: string;
   notePlaceholder: string;
   noteColorLabel: string;
@@ -61,34 +57,31 @@ export interface PdfViewerCopy {
 
 export const pdfCopy: Record<Locale, PdfViewerCopy> = {
   en: {
-    toggleSidebar: "Toggle outline & thumbnails",
-    closeSidebar: "Close sidebar",
-    sidebarTitle: "Navigator",
-    tocTab: "Outline",
-    minimapTab: "Pages",
     fitWidth: "Fit width",
     fitWidthActive: "Fitting width",
     enterFullscreen: "Fullscreen",
     exitFullscreen: "Exit fullscreen",
-    nativeTocBadge: "PDF outline",
-    aiTocBadge: "AI outline",
-    tocLoading: "Reading PDF outline...",
-    noNativeTocTitle: "No embedded outline",
-    noNativeTocHint: "Generate a clickable section outline with AI to jump straight to any topic.",
-    noTocReadOnly: "This PDF has no embedded outline.",
-    generateAiToc: "Generate AI TOC",
-    generatingAiToc: "Generating outline...",
-    regenerateAiToc: "Regenerate",
-    aiTocError: "Could not generate an AI outline. Please try again.",
-    aiTocEmpty: "No distinct sections were found in this PDF.",
-    minimapEmpty: "Loading page thumbnails...",
     pageShort: (page) => `p. ${page}`,
     pageLabel: (page) => `Page ${page}`,
+    notesToolbarButton: (count) => (count > 0 ? `Notes (${count})` : "Notes"),
+    closeNotesDrawer: "Close notes panel",
     selectToAskLabel: "Ask AI or add note for selected text",
+    askAi: "Ask AI",
     explain: "Explain",
     summarize: "Summarize",
     flashcard: "Make flashcard",
     addNote: "Add note",
+    quickAskTitle: "Ask AI",
+    quickAskPlaceholder: "Ask anything about this passage…",
+    quickAskSend: "Send",
+    quickAskLoading: "Thinking through this passage…",
+    quickAskError: "Could not get an answer. Try again.",
+    quickAskCopy: "Copy",
+    quickAskCopied: "Copied",
+    quickAskViewFullChat: "View full conversation",
+    quickAskClose: "Close Ask AI",
+    quickAskCustomPrompt: (page, text, question) =>
+      `Regarding this passage on page ${page}:\n\n"${text}"\n\nQuestion: ${question}`,
     newNoteTitle: "Highlight note",
     notePlaceholder: "Write a study note about this passage...",
     noteColorLabel: "Highlight color",
@@ -120,34 +113,31 @@ export const pdfCopy: Record<Locale, PdfViewerCopy> = {
     clearHighlight: "Clear highlight",
   },
   vi: {
-    toggleSidebar: "Ẩn/hiện mục lục & trang thu nhỏ",
-    closeSidebar: "Đóng thanh điều hướng",
-    sidebarTitle: "Điều hướng",
-    tocTab: "Mục lục",
-    minimapTab: "Trang",
     fitWidth: "Vừa chiều rộng",
     fitWidthActive: "Đang vừa chiều rộng",
     enterFullscreen: "Toàn màn hình",
     exitFullscreen: "Thoát toàn màn hình",
-    nativeTocBadge: "Mục lục gốc",
-    aiTocBadge: "Mục lục AI",
-    tocLoading: "Đang đọc mục lục PDF...",
-    noNativeTocTitle: "PDF chưa có mục lục gốc",
-    noNativeTocHint: "Tạo mục lục theo chương bằng AI để nhảy trang nhanh hơn.",
-    noTocReadOnly: "Tài liệu PDF này không có mục lục nhúng sẵn.",
-    generateAiToc: "Tạo mục lục bằng AI",
-    generatingAiToc: "Đang tạo mục lục...",
-    regenerateAiToc: "Tạo lại",
-    aiTocError: "Không thể tạo mục lục AI. Vui lòng thử lại.",
-    aiTocEmpty: "Không tìm thấy chương mục rõ ràng trong tài liệu này.",
-    minimapEmpty: "Đang tải trang thu nhỏ...",
     pageShort: (page) => `tr. ${page}`,
     pageLabel: (page) => `Trang ${page}`,
+    notesToolbarButton: (count) => (count > 0 ? `Ghi chú (${count})` : "Ghi chú"),
+    closeNotesDrawer: "Đóng bảng ghi chú",
     selectToAskLabel: "Hỏi AI hoặc ghi chú đoạn văn đã chọn",
+    askAi: "Hỏi AI",
     explain: "Giải thích",
     summarize: "Tóm tắt",
     flashcard: "Tạo thẻ nhớ",
     addNote: "Ghi chú",
+    quickAskTitle: "Hỏi AI",
+    quickAskPlaceholder: "Hỏi bất kỳ điều gì về đoạn này…",
+    quickAskSend: "Gửi",
+    quickAskLoading: "Đang phân tích đoạn vừa chọn…",
+    quickAskError: "Không thể lấy câu trả lời. Vui lòng thử lại.",
+    quickAskCopy: "Sao chép",
+    quickAskCopied: "Đã chép",
+    quickAskViewFullChat: "Xem toàn bộ hội thoại",
+    quickAskClose: "Đóng hộp Hỏi AI",
+    quickAskCustomPrompt: (page, text, question) =>
+      `Về đoạn sau ở trang ${page}:\n\n"${text}"\n\nCâu hỏi: ${question}`,
     newNoteTitle: "Ghi chú đoạn chọn",
     notePlaceholder: "Viết ghi chú học tập cho đoạn này...",
     noteColorLabel: "Màu tô sáng",

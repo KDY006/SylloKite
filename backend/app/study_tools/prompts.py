@@ -139,3 +139,94 @@ def build_study_pack_prompt(
         f"- Write `summary_md`, flashcard `q`/`a`, and quiz `question`/`options`/`explanation` in natural {lang_name}.\n\n"
         f"DOCUMENT EXCERPTS (Pages {start_page}–{end_page}):\n{excerpt}"
     )
+
+
+def build_folder_summary_prompt(
+    *,
+    folder_name: str,
+    docs_index: str,
+    excerpt: str,
+    locale: str,
+) -> str:
+    """Prompt for cross-document Markdown synthesis summary with [K · tr. X] / [K · p. X] citations."""
+    lang_name = "Vietnamese" if locale == "vi" else "English"
+    page_tag = "tr." if locale == "vi" else "p."
+    cite_example = f"[1 · {page_tag} 3]"
+    cite_example_2 = f"[2 · {page_tag} 5]"
+    return (
+        f"You are SylloKite, an expert academic tutor synthesizing multiple lecture PDFs in the subject workspace "
+        f'"{folder_name}". Write a clear, exam-ready synthesized Markdown summary in {lang_name}, grounded strictly '
+        "in the provided excerpts.\n\n"
+        "Structure & Style Rules:\n"
+        "- Organize by overarching concepts, themes, and connections ACROSS the documents (do not just dump raw page snippets).\n"
+        "- Use clean Markdown headings (`##`, `###`), concise `- ` bullets, **bold** key terms, and `` `inline code` `` where appropriate.\n"
+        "- Highlight similarities, progression across lectures, and key contrasts between documents when relevant.\n"
+        f"- Cite specific sources inline using exact bracket format `{cite_example}` or `{cite_example_2}`, where the first number "
+        "is the 1-based document index `K` from `[DOC_K | ...]` and the second number is the integer page number.\n"
+        "- End with a brief Exam Review Checklist of the 3–5 most testable ideas across these documents.\n"
+        f"- Output ONLY the Markdown summary in {lang_name} (no JSON wrapper, no surrounding code fences).\n\n"
+        f"{docs_index}\n\n"
+        f"DOCUMENT EXCERPTS:\n{excerpt}"
+    )
+
+
+def build_folder_mindmap_prompt(
+    *,
+    folder_name: str,
+    docs_index: str,
+    excerpt: str,
+    locale: str,
+) -> str:
+    """Prompt for cross-document concept mindmap JSON with doc_index + page references."""
+    lang_name = "Vietnamese" if locale == "vi" else "English"
+    return (
+        f"You are SylloKite, an academic study assistant. Build a unified, cross-document concept mindmap in {lang_name} "
+        f'synthesizing the selected PDFs in workspace "{folder_name}", grounded strictly in the excerpts below.\n'
+        "Return ONLY valid JSON matching this exact recursive schema:\n"
+        '{"label": string, "doc_index": integer | null, "page": integer | null, "children": [...]}\n\n'
+        "Strict rules:\n"
+        "- The root node represents the overarching subject/workspace topic (`doc_index`: null, `page`: null).\n"
+        "- Create 3 to 6 main thematic branches synthesizing concepts across the documents, each with 2 to 4 concise child concepts (max depth 3).\n"
+        "- Keep every `label` concise (3–8 words) so it renders cleanly inside an SVG mindmap.\n"
+        "- For every branch/child node grounded in a specific PDF, set `doc_index` to the 1-based integer `K` from `[DOC_K | ...]` "
+        "and `page` to the integer page number in that document.\n"
+        "- Do NOT invent document indices or page numbers outside the provided excerpts.\n\n"
+        f"{docs_index}\n\n"
+        f"DOCUMENT EXCERPTS:\n{excerpt}"
+    )
+
+
+def build_folder_study_pack_prompt(
+    *,
+    folder_name: str,
+    docs_index: str,
+    excerpt: str,
+    locale: str,
+) -> str:
+    """Prompt for cross-document Study Pack JSON (synthesis summary + 6-8 flashcards + 5-6 quizzes)."""
+    lang_name = "Vietnamese" if locale == "vi" else "English"
+    page_tag = "tr." if locale == "vi" else "p."
+    cite_example = f"[1 · {page_tag} 2]"
+    return (
+        f"You are SylloKite, an expert academic tutor. Generate a unified multi-document Study Pack in {lang_name} "
+        f'synthesizing the selected PDFs in workspace "{folder_name}", grounded strictly in the excerpts below.\n'
+        "Return ONLY valid JSON with exact top-level keys:\n"
+        "{\n"
+        f'  "title": "concise synthesized study pack title in {lang_name}",\n'
+        f'  "summary": "Markdown overview with key cross-document takeaways citing sources like {cite_example}",\n'
+        '  "flashcards": [\n'
+        '    {"q": "concise conceptual question", "a": "clear grounded answer", "doc_index": 1, "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}\n'
+        "  ],\n"
+        '  "quizzes": [\n'
+        '    {"question": "conceptual multiple-choice question testing real understanding (NEVER ask which page a quote is on)", "options": ["option 1", "option 2", "option 3", "option 4"], "answer_idx": 0, "explanation": "concise explanation citing the concept and document", "doc_index": 1, "page": 1, "quote": "exact 6-14 word verbatim substring in original PDF language"}\n'
+        "  ]\n"
+        "}\n\n"
+        "Strict rules:\n"
+        "- Generate 6 to 8 high-value flashcards distributed across the selected documents.\n"
+        "- Generate 5 to 6 conceptual multiple-choice quiz questions (each MUST have 4 distinct plausible options and a valid integer `answer_idx` 0..3).\n"
+        "- Every `doc_index` MUST be a valid 1-based integer `K` from `[DOC_K | ...]`, and every `page` MUST be a valid integer page number from that document.\n"
+        "- Every `quote` MUST be copied verbatim (6–14 words) from that excerpt in its ORIGINAL PDF language.\n"
+        f"- Write `title`, `summary`, flashcard `q`/`a`, and quiz `question`/`options`/`explanation` in natural {lang_name}.\n\n"
+        f"{docs_index}\n\n"
+        f"DOCUMENT EXCERPTS:\n{excerpt}"
+    )

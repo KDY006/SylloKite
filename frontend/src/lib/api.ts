@@ -1,6 +1,5 @@
 import type {
   AiQuotaStatus,
-  AiTocNode,
   CardProgress,
   ChatMessage,
   ChatResponse,
@@ -11,6 +10,9 @@ import type {
   FolderChatHistoryItem,
   FolderChatResponse,
   FolderColor,
+  FolderMindmapResponse,
+  FolderStudyPackResponse,
+  FolderSummaryResponse,
   LibraryDocument,
   MindmapNode,
   NoteRect,
@@ -40,7 +42,7 @@ function notifyAiUsed(): void {
 
 type ErrorFallback = "pdfOnly" | "fileTooLarge" | "uploadFailed" | "sampleFailed"
   | "workspaceError" | "chatError" | "packError" | "deleteError" | "copyError"
-  | "summaryError" | "mindmapError" | "tocError";
+  | "summaryError" | "mindmapError";
 export type ErrorMessage = ErrorFallback | { code: string; fallback: ErrorFallback };
 
 class ApiError extends Error {
@@ -249,6 +251,72 @@ export async function sendFolderChat(
   return data;
 }
 
+export async function generateFolderSummary(
+  folderId: string,
+  params: { document_ids: string[]; force?: boolean },
+  locale: Locale = "en",
+): Promise<FolderSummaryResponse> {
+  const res = await accountFetch(
+    `/api/folders/${encodeURIComponent(folderId)}/summary`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify({
+        document_ids: params.document_ids,
+        force: Boolean(params.force),
+      }),
+    },
+    true,
+  );
+  const data = await handleJson<FolderSummaryResponse>(res);
+  notifyAiUsed();
+  return data;
+}
+
+export async function generateFolderMindmap(
+  folderId: string,
+  params: { document_ids: string[]; force?: boolean },
+  locale: Locale = "en",
+): Promise<FolderMindmapResponse> {
+  const res = await accountFetch(
+    `/api/folders/${encodeURIComponent(folderId)}/mindmap`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify({
+        document_ids: params.document_ids,
+        force: Boolean(params.force),
+      }),
+    },
+    true,
+  );
+  const data = await handleJson<FolderMindmapResponse>(res);
+  notifyAiUsed();
+  return data;
+}
+
+export async function generateFolderStudyPack(
+  folderId: string,
+  params: { document_ids: string[]; force?: boolean },
+  locale: Locale = "en",
+): Promise<FolderStudyPackResponse> {
+  const res = await accountFetch(
+    `/api/folders/${encodeURIComponent(folderId)}/study-pack`,
+    {
+      method: "POST",
+      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
+      body: JSON.stringify({
+        document_ids: params.document_ids,
+        force: Boolean(params.force),
+      }),
+    },
+    true,
+  );
+  const data = await handleJson<FolderStudyPackResponse>(res);
+  notifyAiUsed();
+  return data;
+}
+
 export async function generateStudyPack(params: {
   document_id: string;
   start_page: number;
@@ -275,25 +343,6 @@ export async function fetchDocumentInsights(id: string): Promise<DocumentInsight
     false,
   );
   return handleJson(res);
-}
-
-export async function generateDocumentToc(
-  id: string,
-  options: { force?: boolean } = {},
-  locale: Locale = "en",
-): Promise<{ toc: AiTocNode[]; cached: boolean }> {
-  const res = await accountFetch(
-    `/api/documents/${id}/toc`,
-    {
-      method: "POST",
-      headers: buildHeaders({ "Content-Type": "application/json", "Accept-Language": locale }),
-      body: JSON.stringify({ force: Boolean(options.force) }),
-    },
-    false,
-  );
-  const data = await handleJson<{ toc: AiTocNode[]; cached: boolean }>(res);
-  notifyAiUsed();
-  return data;
 }
 
 export async function generateDocumentSummary(

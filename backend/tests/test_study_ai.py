@@ -432,3 +432,95 @@ def test_503_auto_fallback_and_delayed_retry_with_ieee_prompt(tmp_path, monkeypa
             "gemini-3.1-flash-lite",
         ]
         assert sleeps == [1.0]
+
+
+def test_parse_json_payload_handles_code_snippets_fences_and_unescaped_newlines() -> None:
+    raw_with_unescaped_newline = (
+        'Here is the result:\n```json\n'
+        '{"answer": "Use <header> for semantics.\nExample: const x = \\"ok\\";", "citations": [{"page": 1, "quote": "HTML5 semantic tags"}]}\n'
+        '```\nHope this helps!'
+    )
+    parsed = insights_service._parse_json_payload(raw_with_unescaped_newline)
+    assert isinstance(parsed, dict)
+    assert "<header>" in parsed["answer"]
+    assert parsed["citations"][0]["page"] == 1
+
+
+def test_chat_passes_response_mime_type_and_rescues_malformed_json_answer(tmp_path, monkeypatch) -> None:
+    seen_mime_types: list[str | None] = []
+
+    class BrokenJsonModels:
+        def generate_content(self, *, model, contents, config):
+            seen_mime_types.append(getattr(config, "response_mime_type", None))
+            # Malformed JSON (broken escaping inside answer, truncated before closing brace)
+            return SimpleNamespace(
+                text='{"answer": "Thẻ `<article>` dùng cho nội dung độc lập như bài viết blog.\\nVí dụ: `<article><h2>Tiêu đề</h2></article>`", "citations": [{"page": 1, "quote": "broken'
+            )
+
+    class BrokenJsonClient:
+        def __init__(self, api_key: str) -> None:
+            self.models = BrokenJsonModels()
+
+    monkeypatch.setattr(insights_service.genai, "Client", BrokenJsonClient)
+
+    test_app, _, _ = _build_client(tmp_path, monkeypatch, gemini_api_key="server-key")
+    pdf_bytes = _make_pdf_bytes(["Semantic HTML elements such as article and header improve accessibility."])
+
+    with TestClient(test_app) as client:
+        doc_id = client.post(
+            "/api/documents/upload",
+            files={"file": ("html.pdf", pdf_bytes, "application/pdf")},
+        ).json()["document_id"]
+
+        res = client.post(
+            "/api/chat",
+            json={"document_id": doc_id, "question": "Giải thích thẻ article"},
+            headers={"Accept-Language": "vi"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert seen_mime_types == ["application/json"]
+        assert body["ai_fallback"] is False
+        assert body["fallback_reason"] is None
+        assert "<article>" in body["answer"]
+        assert body["citations"] == []
+
+
+def test_fallback_chat_reply_recognizes_page_number_without_keyword_overlap(tmp_path, monkeypatch) -> None:
+    test_app, _, _ = _build_client(tmp_path, monkeypatch, gemini_api_key="")
+    pdf_bytes = _make_pdf_bytes(
+        [
+            "Introduction to CSS Flexbox layout containers.",
+            "Backpropagation computes gradients via the chain rule across neural network layers.",
+        ]
+    )
+
+    with TestClient(test_app) as client:
+        doc_id = client.post(
+            "/api/documents/upload",
+            files={"file": ("notes.pdf", pdf_bytes, "application/pdf")},
+        ).json()["document_id"]
+
+        # Vietnamese page query with zero English keyword overlap
+        res_vi = client.post(
+            "/api/chat",
+            json={"document_id": doc_id, "question": "trang 2 nói về gì?"},
+            headers={"Accept-Language": "vi"},
+        )
+        assert res_vi.status_code == 200
+        body_vi = res_vi.json()
+        assert body_vi["ai_fallback"] is True
+        assert "Backpropagation" in body_vi["answer"]
+        assert len(body_vi["citations"]) == 1
+        assert body_vi["citations"][0]["page"] == 2
+
+        # English page query with zero keyword overlap
+        res_en = client.post(
+            "/api/chat",
+            json={"document_id": doc_id, "question": "What is on page 2?"},
+            headers={"Accept-Language": "en"},
+        )
+        assert res_en.status_code == 200
+        body_en = res_en.json()
+        assert "Backpropagation" in body_en["answer"]
+        assert body_en["citations"][0]["page"] == 2
